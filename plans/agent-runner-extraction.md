@@ -1,0 +1,592 @@
+# Agent runner extraction
+
+Status: Active. On branch `calummoore/rust-agent-runner-normalization-93nr`, no pull request yet. The pull request that completes the work deletes this plan, as the `plans` skill says.
+
+## Summary
+
+The Conductive agent runner runs Claude Code and Codex agents in each
+workspace sandbox. It lives in `Firna-AI/conductive`, at commit
+`e3a55a956cc4ac78c3ceefcf4eb90dd2d3811292` (27 November 2026), in the crates
+`cnd-runner` and `cnd-runner-interface`, the helper `runner/sdk-helper`, and
+parts of `cnd-cli` and `cnd-credential`. It depends on the Cloudflare Worker
+in these places: an outbound WebSocket to a Durable Object, the workspace
+token, the model gateway, the secrets, the workspace tool calls, the Git
+credential route, the attachment downloads through the sandbox provider,
+and the R2 release host.
+
+This change builds a standalone Rust workspace in this repository. It holds
+a runner library and binary that run in a sandbox or on a user's own device,
+a receiver library for any backend, and a credential sidecar. The runner
+sends messages to agents, streams agent messages, runs many threads, runs
+approved commands with secrets, reports CPU, memory, and disk stats, and
+reports the files of the repository and of other configured folders. The
+change does not edit Conductive. Conductive adopts the library in a
+separate change.
+
+Contract owners:
+
+- [Architecture](../docs/architecture.md).
+- [Runner protocol](../docs/protocol.md).
+- [Credential sidecar](../docs/credential-sidecar.md).
+- [Secrets](../docs/secrets.md).
+- [Files and stats](../docs/files-and-stats.md).
+- [Updates](../docs/updates.md).
+
+## Decisions
+
+The user answered these items on 27 November 2026 in the brainstorm of this
+workspace. The notes are in `.context/agent-runner-extraction/notes.md`.
+
+- **Decision 2. How the library drives Claude and Codex: B.** Rust talks to
+  the `claude` program through its stream-json input, output, and control
+  messages, and to `codex app-server` through its JSON-RPC. There is no
+  Node helper. Rejected: A, a ported Node helper, because each device then
+  needs Node and two languages. Rejected: C, a native Rust agent loop on the
+  `ai` repository, because it loses the Claude Code and Codex tools,
+  skills, and subscription logins.
+- **Decision 3. How the runner and the backend connect: B.** One protocol
+  over a transport trait. The runner dials out over WebSocket by default.
+  Stdio and a Unix socket let a desktop app embed or start the runner.
+  Rejected: A, WebSocket only, because an app on the same device then needs
+  a network socket. Rejected: C, HTTP batches and long polls, because of
+  latency. Rejected: D, a listening runner, because it fails behind NAT in
+  sandboxes.
+- **Decision 4. What the credential sidecar does: A.** The runner takes a
+  gateway URL and a turn token for each turn. A separate sidecar holds the
+  real logins, refreshes OAuth tokens, and swaps the turn token for the
+  login on each model request. A backend can host the same gateway.
+  Rejected: B, a sidecar that only supplies the login, because the agent
+  and its tools can then read the login. Deferred: C, policy in the
+  sidecar, which can come later on top of A.
+- **Decision 5. What secrets mean: B.** Approval-gated runs. A runner MCP
+  tool asks the backend to approve. The runner then runs one command with
+  the values in its environment and masks the values in its output.
+  Rejected: A, secrets in the agent environment, because the agent and a
+  prompt injection can read every value. Rejected: C, values from the
+  sidecar, because B is simpler and C can come later.
+- **Decision 6. What agent threads mean: B.** Many independent sessions,
+  each a thread, plus subagent threads as read-only child threads with a
+  parent thread ID. Rejected: A, sessions only, because a parent ID is
+  costly to add later. Deferred: C, a fork of a thread from a past point.
+
+### Decision 1. Which other runner features join
+
+Status: partly answered. On 27 November 2026 the user chose F20 In, F29 In,
+and F27 In behind a `boat` Cargo feature. The user also put every other
+Boat-specific behaviour behind that feature. The other rows are open. The
+milestones below follow the **Rec** column for the open rows. A milestone
+that holds an open row waits for its answer. The options check of 27
+November 2026 added options D, E, and F, the rows F30 to F34, and the split
+of F17. It also corrected the sources of F5, F9, F13, F19, F25, and F26.
+
+Answer codes: **In** (core), **Opt** (a Cargo feature), **Run** (compiled
+in, off by default, turned on by a runner setting, announced in `hello`),
+**Ext** (out of the library, but the core gives an extension point that an
+adopter fills), **Side** (the sidecar or the receiver owns it), **Out**.
+
+| ID | Feature | Conductive source | Rec | Answer |
+| --- | --- | --- | --- | --- |
+| F1 | Outbox: numbered events, confirm, resend after a crash or a reconnect | `state/`, `link/` | In | Open |
+| F2 | Exactly one end per turn, turn records across a restart, Stop of pending and unknown turns | `engine/`, `state/turns.rs` | In | Open |
+| F3 | Steering: messages into a running turn, interrupt, model, effort, and fast-mode changes | `engine/input.rs`, `engine/routing.rs` | In | Open |
+| F4 | Session resume after a restart | `state/records.rs` | In | Open |
+| F5 | Output filter for turn tokens. Masking secret values is new work from Decision 5. | `filter/` | In | Open |
+| F6 | Event size limits and tool details in parts | `limits.rs`, `link/tool_detail.rs` | In | Open |
+| F7 | Protocol version and capability flags | `runner_handshake.rs` | In | Open |
+| F8 | Agent instructions saved per session, with caller text | `engine/instructions.rs` | In | Open |
+| F9 | Files attached to a message. In Conductive the Worker copies them in. Here the runner takes the bytes over the connection. Needs F18 or a set folder. | helper `attachments`, `docs/protocol/attachment-transfers.md` | In | Open |
+| F10 | Claude background-work wait and its note | `runner/background-work.md` | In | Open |
+| F11 | Claude dropped-answer continue | helper `claude-continue*` | In | Open |
+| F12 | Commit author per turn | `engine/provider.rs` | In | Open |
+| F13 | MCP servers per thread. New work: Conductive has two fixed servers. | helper `codex-mcp.ts`, `computer-mcp.ts` | In | Open |
+| F14 | Codex resume or fork after a login kind change. Without it, each later turn of such a thread fails. | `runner/codex-logins.md` | In | Open |
+| F15 | Files: tree, changes, read, diff, watches, for a list of roots | `repository/`, `watcher/`, `reports/` | In | Open |
+| F16 | Listening-port report | `ports/` | Run | Open |
+| F17a | Skills of the repository: report, `skill.read`, and the Codex skill input | `skills/reporter.rs`, helper `skill-*` | Run | Open |
+| F17b | Org skills: copy a skills repository and its trust policy | `skills/`, helper `skill-org.ts` | Opt | Open |
+| F18 | `.context/` folder setup | `repository/setup.rs` | Run | Open |
+| F19 | GitHub credential helper for Git and `gh` | `cnd-credential` | Side, in the sidecar | Open |
+| F20 | Self-update | `cnd-cli/src/update/`, `runner_update/` | In | In |
+| F21 | Repository move without a restart | `relocation.rs` | Ext | Open |
+| F22 | HTML file server | `file_server/` | Ext | Open |
+| F23 | Preview relay | `cnd-relay` | Ext | Open |
+| F24 | Services in systemd units | `cnd-services` | Ext | Open |
+| F25 | Terminal | `worker/terminal/` | Out | Open |
+| F26 | Conductive message text, and the title and start events | `runner/agent-input.md`, `reports/` | Ext | Open |
+| F27 | Boat restore marker and re-watch | `runner/behavior.md` | In | In, `boat` feature |
+| F28 | Out-of-memory unit settings | `conductive-runner.service` | Out, as a deployment doc | Open |
+| F29 | First-start measure tool | helper `measure.ts` | In | In |
+| F30 | Backend tool relay: tools that the backend defines reach the agent over the runner connection, with no backend token in the agent environment | `crates/cnd-tools/` | In | Open |
+| F31 | App notes: the backend tells a running agent about a change, with read receipts | `engine/notices.rs` | In | Open |
+| F32 | Changed files of each turn on `turn.completed`, with the omitted count and the unavailable mark | `repository/checkpoint.rs` | In | Open |
+| F33 | Receiver refusal markers for a too-large, invalid, or not-active event, and the report repair request | `docs/protocol/agent-runner.md` | In | Open |
+| F34 | Rollback of a release that never gets a `welcome` | `docs/protocol/sandbox-software.md` | In, with F20 | Open |
+
+- **Severity:** High. **Effort:** Large.
+- **Source:** Design.
+- **Category:** Process.
+- **Location:** None.
+- **Background:** The Conductive runner does about 34 things that the task
+  message does not name. Each one that joins adds code and tests. The rows
+  are not independent: F9 needs a folder, F17a feeds the Codex input, and
+  F14 follows from the two Codex login kinds.
+- **Problem:** The open rows have no answer.
+- **Impact if no action:** The milestones that hold open rows cannot start.
+- **Root question:** Which part owns each runner behaviour: the runner core,
+  an optional part, the sidecar or the receiver, an adopter's own code, or
+  none?
+- **Options:** For each row, one answer code:
+  - **A. In.** The core. Effort: grows with the rows.
+  - **B. Opt.** A Cargo feature. Each feature adds a build that F20 must
+    publish. Effort: Small for each row.
+  - **C. Out.** Effort: none.
+  - **D. Run.** Compiled in, off by default, turned on by a setting, and
+    announced in `hello`. One build for each target. A larger binary.
+    Effort: Small for each row.
+  - **E. Ext.** The core gets an extension point: commands and events with
+    their own prefix, agreed in `hello`, a reporter trait, and a hook at
+    agent start. Conductive keeps its own rows in its own crate. Effort:
+    Medium, once.
+  - **F. Side.** The sidecar or the receiver owns the row. Effort: Medium
+    for F19.
+- **Left out:** Every row In, because the Conductive-only rows tie the
+  library to one backend.
+- **Wider fix:** E. It covers each later feature that only an adopter
+  needs.
+- **Previous examples:** Conductive's `services` traffic already uses a
+  separate prefixed transport, in `crates/cnd-runner/src/link/services.rs`.
+- **Recommendation:** The **Rec** column. The first Rec column used only
+  In, Opt, and Out. The options check moved F14 to In, F16, F17a, and F18 to
+  Run, F19 to Side, and F21 to F24 and F26 to Ext. Ext applies only while
+  Conductive adoption stays a goal. Otherwise those rows are Out.
+- **Action:** Ask the user, because the user asked to choose this scope.
+
+### Decision 7. Where updates come from, and how they are trusted
+
+Status: open.
+
+- **Severity:** High. **Effort:** Medium.
+- **Source:** Design.
+- **Category:** Security.
+- **Location:** Conductive `crates/cnd-cli/src/update/`.
+- **Background:** Conductive checks a fixed manifest URL at each start and
+  every 10 minutes. The manifest gives only the SHA-256 of the program. A
+  root service runs the downloaded program with `--version` and
+  `update parts` to learn the other parts. So whoever controls the feed runs
+  code as root within 10 minutes. Conductive put off a release signature
+  until a key other than the deploy token can write releases. A
+  configurable feed makes that condition true.
+- **Problem:** Here the feed URL is a setting, on users' devices. A digest
+  in the manifest proves only that a download matches the manifest. Cargo
+  features also make each builder publish its own builds.
+- **Impact if no action:** Whoever controls the feed, or a wrong URL
+  setting, can install code on each runner.
+- **Root question:** Who chooses the release that a runner installs, and
+  what proves, before any downloaded code runs, that the builder of that
+  build signed it?
+- **Options:**
+  - **A.** A configurable HTTPS manifest with SHA-256 per part, as in
+    Conductive. Effort: Small.
+  - **B.** A, plus an Ed25519 signature on the manifest, checked against a
+    public key in the build or the config. A config writer can then install
+    code. Effort: Medium.
+  - **D.** B, narrowed. Only the build holds the keys, as a short list for
+    rotation. The signed manifest names the version, the protocol version,
+    the target, the feature set, and the digest of each part. The runner
+    checks it before it runs any download. It refuses a lower version or
+    another feature set. A lost key leaves runners stuck until a reinstall.
+    Effort: Medium.
+  - **E.** D, and the backend picks the release through `update.check`. The
+    runner then stays compatible with its backend, and the backend can roll
+    out in stages. A backend that never offers a release keeps old runners.
+    Effort: Medium.
+  - **F.** TUF metadata, for example with the `tough` crate: role keys,
+    signed expiry, and checks against rollback and freeze attacks. A CI job
+    must sign again before each expiry. Effort: Large.
+  - **G.** Keyless build provenance with GitHub artifact attestations. This
+    ties releases to GitHub Actions and Sigstore. Effort: Large.
+  - **H.** An off switch: self-update stays for standalone installs, and a
+    host that ships the runner, such as a desktop app or an image, turns it
+    off. Combine it with any option above. Effort: Small.
+- **Left out:**
+  - C, no self-update, because it breaks the F20 answer. H keeps its
+    benefit.
+  - GitHub Releases as the only source, because it is a feed, not a proof.
+  - TLS pinning of the feed host, because D is better on every point.
+  - A digest from the backend alone, because the backend then decides the
+    code, not the builder.
+- **Wider fix:** F. It also holds after a leaked key or a replayed old
+  manifest.
+- **Previous examples:** Conductive `crates/cnd-cli/src/update/`, and
+  Conductive `docs/protocol/sandbox-software.md` on the deferred signature.
+- **Recommendation:** D with H. The first recommendation was B. A key in the
+  config lets whoever writes the config install code. F is wider, but its
+  re-signing duty is not yet worth the cost.
+- **Action:** Ask the user, because this chooses the trust model of code
+  that runs on users' devices.
+
+### Decision 8. Which platforms the runner supports
+
+Status: open. The options check of 27 November 2026 found this gap.
+
+- **Severity:** High. **Effort:** Medium.
+- **Source:** Design.
+- **Category:** Process.
+- **Location:** None.
+- **Background:** The task message says the runner runs in a sandbox or on
+  a user's own device. Conductive runs only on Linux. Its file watches use
+  inotify, its port scan reads `/proc/net`, and its updater uses root and
+  systemd. The stats design reads cgroup v2 and `/proc`.
+- **Problem:** A user's own device is often a Mac. The plan names no
+  platform.
+- **Impact if no action:** Milestones 12, 13, 14, and 15 can build
+  Linux-only code that a Mac cannot run.
+- **Root question:** On which operating systems must the runner work?
+- **Options:**
+  - **A.** Linux only. A Mac user runs it in a container or a VM. Effort:
+    Small.
+  - **B.** Linux first, and macOS for the core: turns, threads, files with
+    FSEvents watches, and stats from `sysctl` and `statvfs`. The port
+    report and the updater stay Linux-only at first. Effort: Medium.
+  - **C.** Linux and macOS for every feature, and Windows later. Effort:
+    Large.
+- **Left out:** Windows now, because neither agent program is a first
+  target there, and no user asked for it.
+- **Wider fix:** B. Platform traits for watches, stats, and ports keep each
+  later platform to one new implementation.
+- **Previous examples:** None found.
+- **Recommendation:** B. It meets "the user's own device" for the main
+  features, and it keeps the first release small.
+- **Action:** Ask the user, because the task message does not name the
+  platforms.
+
+## Design
+
+### Crates
+
+My call, 27 November 2026: one Cargo workspace with small crates, as in the
+`sandbox` and `ai` repositories. Names stay product-neutral. Reason: each
+part then has one owner, and the receiver needs only the protocol and the
+transport.
+
+| Crate | Purpose |
+| --- | --- |
+| `runner-protocol` | Wire types, versions, capabilities, the event envelope, limits, and the JSON codec. No IO. |
+| `runner-transport` | The transport trait and its WebSocket client and server, stdio, and Unix socket implementations. |
+| `runner-core` | Threads, turns, the outbox and state file, the output filter, steering, secret runs, and the agent driver trait. |
+| `runner-agents` | The Claude and Codex drivers: process start, stream parsing, control messages, credentials, MCP settings. |
+| `runner-files` | Roots, tree snapshots, Git changes, reads, diffs, and watches. |
+| `runner-stats` | CPU, memory, and disk stats. |
+| `runner-update` | Release manifest, download, staging, apply, rollback, and idle swap. |
+| `runner-receiver` | The backend library: handshake, confirms, deduplication, cursor storage trait, typed events, commands, secret approvals. |
+| `runner-sidecar` | The credential sidecar library and binary. |
+| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`. |
+| `xtask` | The gate: format, lint, tests, file length, smoke test. |
+
+The dependency direction: `runner-cli -> runner-core -> runner-protocol`,
+`runner-receiver -> runner-transport -> runner-protocol`. The receiver never
+depends on `runner-core`.
+
+### Protocol
+
+- One JSON message per frame. `hello` from the runner carries the protocol
+  version, capabilities, the runner ID, and the process-start ID.
+  `welcome` from the backend accepts the version and the capabilities.
+- The runner numbers each event in one stream. The backend confirms the
+  highest event number that it stored. The runner resends each unconfirmed
+  event after a reconnect. The backend drops a duplicate.
+- Commands: `turn`, `message`, `interrupt`, `stop`, `settings` (model,
+  effort, fast mode), `notice`, `attachment.put`, `files.read`, `files.diff`,
+  `report.refresh`, `stats.read`, `secret.grant`, `secret.deny`,
+  `tool.result`, `update.check`.
+- Events: `turn.started`, `turn.completed`, `turn.failed`, `assistant.delta`,
+  `assistant.completed`, `turn.thinking`, `tool.updated`,
+  `tool.detail.part`, `thread.started`, `files.snapshot`, `files.changed`,
+  `files.unavailable`, `stats.updated`, `secret.request`, `tool.call`,
+  `notice.read`, `runner.ready`, `runner.warning`.
+- `turn.completed` lists the files that the turn changed, with the omitted
+  count and the unavailable mark (F32).
+- The receiver stores a refusal marker for a too-large, invalid, or
+  not-active event, and confirms it, so one bad event never blocks the
+  stream (F33).
+- Extension traffic uses its own name prefix, agreed in `hello`, and never
+  enters the chat events (Decision 1, option E).
+- Each event and command names its thread. A subagent thread names its
+  parent thread. A backend sends no command to a subagent thread.
+- Each turn command carries the gateway URL and the turn token of its agent.
+  No command carries a real login.
+- My call: the backend creates thread IDs and turn IDs, as the Conductive
+  Worker does. Reason: the backend owns the order of user input.
+
+### Agent drivers
+
+- Claude: start `claude` with `--input-format stream-json` and
+  `--output-format stream-json`. Send control requests for initialize,
+  interrupt, model, and flag settings. Write the gateway URL and the turn
+  token to a private profile folder, as Conductive does.
+- Codex: start `codex app-server` and speak its JSON-RPC. Use the generated
+  JSON schema of the pinned version for the Rust types.
+- Both drivers forward subagent events as child threads.
+- My call: the library pins the version of each program that it supports,
+  and the docs name how to check a new version. Reason: the control
+  messages of `claude` have little public documentation.
+
+### Credential sidecar
+
+- My call: the sidecar runs outside the trust boundary of the agents, in
+  another container, another user, or another host. Reason: a process of
+  the agent user can read the files of that user.
+- My call: the backend signs each turn token with an Ed25519 key. The
+  sidecar checks the signature, the expiry, the agent, and the login ID.
+  Reason: the sidecar then needs no call to the backend for each request.
+- A Milestone 9 TODO checks which token prefixes `claude` and `codex` need,
+  as Conductive passes a token with the prefix of the real login kind.
+
+### Secrets
+
+- The `agent-runner mcp` command is a stdio MCP server for each agent
+  process. It talks to the runner over a private Unix socket. It holds no
+  backend token.
+- It serves `run_with_secrets` and the tools that the backend defines in
+  `welcome` (F30). A backend tool call goes out as `tool.call`, and the
+  answer comes back as `tool.result`.
+- Its `run_with_secrets` tool sends `secret.request` with the names, the
+  command, and the thread. The backend answers `secret.grant` with the
+  values, or `secret.deny`.
+- The runner runs one command with the values in its environment. It adds
+  the values to the output filter, and returns the masked output.
+- The state file never holds a value.
+
+### Files and stats
+
+- My call: the runner reports a list of roots. The first root is the
+  repository. Git data applies only when a root is a Git work tree.
+- My call: stats read cgroup v2 limits first, then `/proc` and `statvfs`.
+  The runner sends `stats.updated` on a configurable interval and on
+  `stats.read`. Reason: in a sandbox the cgroup limit is the real limit.
+
+### Provider features
+
+- The `boat` Cargo feature holds the restore marker poll and the re-watch.
+  Each path is a setting with the Boat default. Reason: the user put Boat
+  behaviour behind a feature on 27 November 2026.
+- My call: the env file `/run/ascii-secrets/env.sh` is not Boat-only. The
+  Worker writes it on E2B too, and the launcher reads it, not the runner. So
+  the runner takes an optional env file setting, with no default. Reason:
+  the options check found it on both providers.
+- My call: one generic reader takes MCP server entries from a JSON file in
+  the `mcpServers` shape, such as `~/.claude.json`. It serves the computer
+  tools of both providers, so no `e2b` feature is needed. Reason: Conductive
+  reads both entries with one reader.
+
+### Agent programs
+
+- My call: the runner does not bundle the `claude` and `codex` programs.
+  Settings give their paths, and the runner checks each version against its
+  supported range at start. The update manifest can list them as optional
+  parts. Reason: Conductive ships them inside its Node helper part, which
+  Decision 2 removes.
+- My call: the updater never replaces the sidecar. Reason: the sidecar runs
+  outside the trust boundary of the agents, under another owner.
+
+## Milestone 1: Documentation and protocol
+
+Depends on: none
+
+Write the docs that state the requirements and the decisions above.
+
+- [ ] Write `docs/architecture.md`: the crates, the dependency direction,
+      the trust boundaries, and the terms.
+- [ ] Write `docs/protocol.md`: the handshake, the versions, the
+      capabilities, the outbox, the commands, the events, the threads, and
+      the limits.
+- [ ] Write `docs/credential-sidecar.md`: the turn token, its signature,
+      the gateway routes, and the accepted risks.
+- [ ] Write `docs/secrets.md`: the request, the approval, the run, and the
+      filter.
+- [ ] Write `docs/files-and-stats.md`: the roots, the reports, the limits,
+      and the stats.
+- [ ] Write `docs/updates.md` after Decision 7 has an answer.
+- [ ] Write the supported platforms in `docs/architecture.md` after
+      Decision 8 has an answer.
+- [ ] Write `README.md` with the purpose, the crates, and a Provenance
+      section with the Conductive source commit.
+
+## Milestone 2: Workspace and gate
+
+Depends on: 1
+
+- [ ] Create the Cargo workspace, `rust-toolchain.toml`, and empty crates
+      with a `README.md` each.
+- [ ] Add `xtask` with `check`, `rust-file-length-lint`, and `smoke-test`,
+      as in the `sandbox` repository.
+- [ ] Add CI that runs `cargo xtask check`.
+- [ ] Write `AGENTS.md` with the commands, the repository rules, and the
+      review focus.
+
+## Milestone 3: Protocol types
+
+Depends on: 2
+
+- [ ] Define the wire types, the version, and the capabilities in
+      `runner-protocol`.
+- [ ] Define the event envelope, its limits, and tool details in parts
+      (F6).
+- [ ] Add snapshot tests for each message.
+
+## Milestone 4: Transports
+
+Depends on: 3
+
+- [ ] Define the transport trait in `runner-transport`.
+- [ ] Add the WebSocket client and server, with bearer auth and reconnect.
+- [ ] Add stdio and Unix socket transports.
+
+## Milestone 5: Receiver
+
+Depends on: 4
+
+- [ ] Accept a connection, check `hello`, and send `welcome` (F7).
+- [ ] Confirm stored events, drop duplicates, and keep the cursor through a
+      storage trait (F1).
+- [ ] Store and confirm refusal markers (F33).
+- [ ] Give typed events and a command sender to the backend.
+- [ ] Add an in-memory example backend.
+
+## Milestone 6: Runner core with a fake agent
+
+Depends on: 5
+
+- [ ] Add the state file and the outbox, with atomic saves (F1).
+- [ ] Add threads and turns: one end per turn, records across a restart,
+      Stop of pending and unknown turns (F2), and resume (F4).
+- [ ] Add the agent driver trait and a fake driver for tests.
+- [ ] Add the output filter for turn tokens and secret values (F5).
+- [ ] Add app notes and their read receipts (F31).
+- [ ] Add the extension point if Decision 1 chooses Ext for any row.
+- [ ] Add `agent-runner run` in `runner-cli`.
+- [ ] Add an end-to-end test with the receiver and the fake driver.
+
+## Milestone 7: Claude turns
+
+Depends on: 6
+
+- [ ] Start `claude` with stream-json and the private profile folder.
+- [ ] Map Claude output to events, with text joined across frames.
+- [ ] Send the instructions (F8), attachments (F9), commit author (F12), and
+      MCP servers (F13).
+- [ ] Map the effort, the fast mode, and the prompt cache setting.
+
+## Milestone 8: Claude steering and long turns
+
+Depends on: 7
+
+- [ ] Add messages into a running turn, interrupt, and settings changes
+      (F3).
+- [ ] Add the background-work wait and its note (F10).
+- [ ] Add the dropped-answer continue (F11).
+- [ ] Forward subagent events as child threads.
+
+## Milestone 9: Codex turns
+
+Depends on: 6
+
+- [ ] Start `codex app-server` and generate types from its JSON schema.
+- [ ] Add the API key login request and the ChatGPT temporary login file.
+- [ ] Map threads, turns, the service tier, the instructions, and the MCP
+      servers.
+- [ ] Add steering (F3) and subagent child threads.
+- [ ] Add the resume or fork after a login kind change (F14).
+
+## Milestone 10: Credential sidecar
+
+Depends on: 6
+
+- [ ] Check the token prefixes that `claude` and `codex` need.
+- [ ] Check the signature, the expiry, the agent, and the login of each
+      turn token.
+- [ ] Proxy Anthropic and OpenAI requests with the real login.
+- [ ] Refresh the Claude and ChatGPT OAuth tokens.
+- [ ] Add the GitHub credential helper, as Decision 1 chooses for F19.
+
+## Milestone 11: Secrets
+
+Depends on: 6
+
+- [ ] Add `agent-runner mcp` and its private socket to the runner.
+- [ ] Add `secret.request`, `secret.grant`, and `secret.deny`.
+- [ ] Run the command, mask its output, and return it to the agent.
+- [ ] Add secret approvals to the receiver.
+- [ ] Relay the backend tools over `tool.call` and `tool.result` (F30).
+
+## Milestone 12: Files
+
+Depends on: 6, Decision 8
+
+- [ ] Add roots, tree snapshots, Git changes, reads, and diffs (F15).
+- [ ] Add file watches and their limits, behind a platform trait.
+- [ ] Add the changed files of each turn (F32).
+- [ ] Add `attachment.put` and the attachment folder (F9).
+- [ ] Add the `.context/` setup, as Decision 1 chooses for F18.
+
+## Milestone 13: Stats
+
+Depends on: 6, Decision 8
+
+- [ ] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
+      platform trait. Add macOS if Decision 8 chooses it.
+- [ ] Send `stats.updated` on an interval and on `stats.read`.
+
+## Milestone 14: Optional reports
+
+Depends on: 12, Decision 8
+
+- [ ] Add the listening-port report, as Decision 1 chooses for F16.
+- [ ] Add the skills report, `skill.read`, and the Codex skill input, as
+      Decision 1 chooses for F17a.
+- [ ] Add org skills, as Decision 1 chooses for F17b.
+
+## Milestone 15: Self-update
+
+Depends on: 6, Decisions 7 and 8
+
+- [ ] Check the manifest, download changed parts, and stage them (F20).
+- [ ] Apply at the next start, go back after a failed start, and swap when
+      idle.
+- [ ] Go back when a new release gets no `welcome` in time (F34).
+- [ ] Add the trust check that Decision 7 chooses, before any downloaded
+      code runs.
+
+## Milestone 16: Provider features and measure tool
+
+Depends on: 8, 9, 12
+
+- [ ] Add the `boat` feature: the restore marker, the env file, and the
+      computer MCP entry (F27).
+- [ ] Add the generic MCP entry reader for the computer tools of both
+      providers.
+- [ ] Add `agent-runner measure` for the first agent start (F29).
+- [ ] Add a deployment doc with an example systemd unit and its
+      out-of-memory settings (F28).
+
+## Milestone 17: Verification, commit, review, and pull request
+
+Depends on: every other milestone
+
+- [ ] Run the targeted tests and `cargo xtask check`.
+- [ ] Commit with Conventional Commits and push the branch.
+- [ ] Review the complete local diff against `origin/main` with the
+      `implementation-review` skill after the push. Report the findings,
+      then apply the fix rule: fix the `fix now` findings, record
+      follow-up items under `plans/follow-ups/` for the rest, re-review
+      once, and report.
+- [ ] Delete this plan when the `plans` skill says, under "Deleting the
+      plan".
+- [ ] Open the pull request. Its description gives the decisions and the
+      design calls of this plan with their dates, a permalink to this plan,
+      and the follow-up items that the change adds.
+
+## Post-merge follow-up (non-blocking)
+
+- [ ] Run one live Claude turn and one live Codex turn through the sidecar
+      in a sandbox.

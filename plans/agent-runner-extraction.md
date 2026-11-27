@@ -397,22 +397,22 @@ Depends on: none
 
 Write the docs that state the requirements and the decisions above.
 
-- [ ] Write `docs/architecture.md`: the crates, the dependency direction,
+- [x] Write `docs/architecture.md`: the crates, the dependency direction,
       the trust boundaries, and the terms.
-- [ ] Write `docs/protocol.md`: the handshake, the versions, the
+- [x] Write `docs/protocol.md`: the handshake, the versions, the
       capabilities, the outbox, the commands, the events, the threads, and
       the limits.
-- [ ] Write `docs/credential-sidecar.md`: the turn token, its signature,
+- [x] Write `docs/credential-sidecar.md`: the turn token, its signature,
       the gateway routes, and the accepted risks.
-- [ ] Write `docs/secrets.md`: the request, the approval, the run, and the
+- [x] Write `docs/secrets.md`: the request, the approval, the run, and the
       filter.
-- [ ] Write `docs/files-and-stats.md`: the roots, the reports, the limits,
+- [x] Write `docs/files-and-stats.md`: the roots, the reports, the limits,
       and the stats.
-- [ ] Write `docs/updates.md`: the signed manifest, the keys of the build,
+- [x] Write `docs/updates.md`: the signed manifest, the keys of the build,
       the refusals, rollback, and the off switch (Decision 7).
-- [ ] Write the supported platforms in `docs/architecture.md`: Linux, and
+- [x] Write the supported platforms in `docs/architecture.md`: Linux, and
       macOS for the core (Decision 8).
-- [ ] Write `README.md` with the purpose, the crates, and a Provenance
+- [x] Write `README.md` with the purpose, the crates, and a Provenance
       section with the Conductive source commit.
 
 ## Milestone 2: Workspace and gate

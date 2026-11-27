@@ -1,1 +1,111 @@
-# agent-runner
+# Agent runner
+
+A standalone Rust workspace that runs Claude and Codex agents in a sandbox
+or on a user's own device. It holds a runner library with its
+`agent-runner` binary, a receiver library for any backend, and a
+credential sidecar.
+
+```text
+backend + receiver <---- one connection ----> agent-runner ----> claude, codex
+                                                                     |
+                                     model requests with a turn token v
+                    provider APIs <---- real login ---- credential sidecar
+```
+
+The runner:
+
+- Runs many threads at once. Each thread is one conversation of Claude or
+  Codex. Each subagent shows as a read-only child thread.
+- Streams the output of the agents as numbered events. A dropped
+  connection or a restart loses no event, and each turn gets exactly one
+  end.
+- Takes messages into a running turn, interrupts, stops, and model,
+  effort, and fast mode changes.
+- Holds no real login. A sidecar swaps the turn token of each turn for the
+  login, outside the reach of the agents.
+- Runs approved commands with secret values, and masks the values in all
+  output.
+- Reports the files of the repository and of other folders, and the CPU,
+  memory, and disk use of its machine.
+- Updates itself from signed releases on Linux. A host that ships the
+  runner can turn this off.
+
+The repository holds no code yet. The docs below state the requirements
+of each crate.
+
+## Crates
+
+| Crate | Purpose |
+| --- | --- |
+| `runner-protocol` | Wire types, versions, capabilities, the event envelope, limits, and the JSON codec. No IO. |
+| `runner-transport` | The transport trait and its WebSocket client and server, stdio, and Unix socket implementations. |
+| `runner-core` | Threads, turns, the outbox and state file, the output filter, steering, secret runs, and the agent driver trait. |
+| `runner-agents` | The Claude and Codex drivers: process start, stream parsing, control messages, credentials, MCP settings. |
+| `runner-files` | Roots, tree snapshots, Git changes, reads, diffs, and watches. |
+| `runner-stats` | CPU, memory, and disk stats. |
+| `runner-update` | Release manifest, download, staging, apply, rollback, and idle swap. |
+| `runner-receiver` | The backend library: handshake, confirms, deduplication, cursor storage trait, typed events, commands, secret approvals. |
+| `runner-sidecar` | The credential sidecar library and binary. |
+| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`. |
+| `xtask` | The gate: format, lint, tests, file length, smoke test. |
+
+A backend depends on `runner-receiver`, which needs only the protocol and
+the transport. It never depends on `runner-core`.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `agent-runner run --config <file>` | Runs the runner with the settings of a TOML file. |
+| `agent-runner mcp` | The stdio MCP server that each agent process starts. It serves secret runs and backend tools. |
+| `agent-runner git-credential` | The Git credential helper of each agent process. |
+| `agent-runner update check`, `agent-runner update apply` | Stage a newer signed release, and make it active. |
+| `agent-runner measure` | Times the first agent start with a login that a developer gives. |
+| `agent-runner-sidecar` | Runs the credential sidecar. |
+
+## Supported platforms
+
+| Platform | Support |
+| --- | --- |
+| Linux | Each feature. |
+| macOS | Threads, turns, agents, secrets, file reports with FSEvents watches, and stats from `sysctl` and `statvfs`. No listening-port report and no self-update. |
+
+Windows is not supported.
+
+## Docs
+
+- [Architecture](docs/architecture.md): the components, the crates, the
+  trust boundaries, the platforms, the gates, and the terms.
+- [Runner protocol](docs/protocol.md): the handshake, the outbox, the
+  commands, the events, the threads, the turns, and the agents.
+- [Credential sidecar](docs/credential-sidecar.md): the turn token, the
+  gateway routes, the logins, and the accepted risks.
+- [Secrets](docs/secrets.md): the request, the approval, the run, backend
+  tools, and the output filter.
+- [Files and stats](docs/files-and-stats.md): the roots, the reports, the
+  limits, the attachments, the optional reports, and the stats.
+- [Updates](docs/updates.md): the signed manifest, the keys of the build,
+  the refusals, the rollback, and the off switch.
+
+## Provenance
+
+The design comes from the agent runner of
+[`Firna-AI/conductive`](https://github.com/Firna-AI/conductive), at commit
+`e3a55a956cc4ac78c3ceefcf4eb90dd2d3811292` of 27 November 2026. Conductive
+is also the first consumer.
+
+The sources are the crates `cnd-runner` and `cnd-runner-interface`, the
+Node helper `runner/sdk-helper`, and parts of `cnd-cli` and
+`cnd-credential`. The protocol docs under `docs/protocol/` and the runner
+guides under `runner/` gave the guarantees that carry over.
+
+The extraction adapts those guarantees to any backend. The drivers talk
+to the agent programs directly, with no Node helper. The backend
+connection, the model gateway, the secrets, the tools, the Git
+credentials, the attachments, and the release feed now work with any
+backend. Names stay product-neutral: no package, identifier, path, or
+message carries the brand of a consumer. Docs may name Conductive only as
+the source and as a consumer.
+
+This workspace does not edit Conductive. Conductive adopts the library in
+a separate change.

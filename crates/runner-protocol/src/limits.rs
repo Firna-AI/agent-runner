@@ -38,8 +38,8 @@ pub const MAX_OPTIONAL_REPORT_BYTES: usize = 524_288;
 pub const MAX_PORTS: usize = 64;
 /// Maximum reported skills per agent.
 pub const MAX_SKILLS_PER_AGENT: usize = 200;
-/// Maximum description bytes per reported skill.
-pub const MAX_SKILL_DESCRIPTION_BYTES: usize = 4_096;
+/// Maximum description length per reported skill, in Unicode scalar values.
+pub const MAX_SKILL_DESCRIPTION_CHARS: usize = 4_096;
 /// Maximum skill file bytes.
 pub const MAX_SKILL_CONTENT_BYTES: usize = 1_048_576;
 

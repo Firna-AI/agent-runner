@@ -19,9 +19,9 @@ The receiver refuses an event for good for one of three reasons:
 These rules apply to a refusal:
 
 - The receiver stores one refusal marker before it confirms the event. The
-  marker names the stream, the event number, the event type, and the
-  reason. An unreadable type shows as `unknown`. The marker never copies
-  the payload.
+  marker holds `streamId`, `eventNumber`, `eventType`, `reason`, and
+  `repairFailed`. An unreadable type shows as `unknown`. The marker never
+  copies the payload.
 - A confirmed marker advances the cursor, so one bad event never blocks
   the stream. A duplicate gives no second marker.
 - A refused `turn.completed` or `turn.failed` still ends its turn.

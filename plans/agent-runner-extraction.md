@@ -503,9 +503,9 @@ Depends on: 2
 
 Depends on: 3
 
-- [ ] Define the transport trait in `runner-transport`.
-- [ ] Add the WebSocket client and server, with bearer auth and reconnect.
-- [ ] Add stdio and Unix socket transports.
+- [x] Define the transport trait in `runner-transport`.
+- [x] Add the WebSocket client and server, with bearer auth and reconnect.
+- [x] Add stdio and Unix socket transports.
 
 ## Milestone 5: Receiver
 

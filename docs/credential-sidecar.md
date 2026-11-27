@@ -234,6 +234,7 @@ sidecar forwards only these routes:
 - A copy of a turn token works until its expiry, also after its turn ends
   and also from another machine. The sidecar cannot tell that a turn
   ended.
+- Decision 9 of the plan may change the risk of a copied turn token.
 - A settings file of the repository, such as `.claude/settings.json`, can
   send the model requests of Claude and the turn token to another
   address.

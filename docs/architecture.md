@@ -6,13 +6,17 @@ flows, the platforms, the gates, and the terms that the other docs use.
 These docs hold the requirements:
 
 - [Runner protocol](protocol.md): the connection between a runner and its
-  backend, the threads, the turns, and the agents.
+  backend, and its messages. [Refusals and repairs](refusals.md) gives the
+  events that the receiver refuses.
+- [Turns and agents](turns-and-agents.md): the threads, the turns,
+  steering, app notes, and the agents.
 - [Credential sidecar](credential-sidecar.md): the turn token, the
   gateway, and the real logins.
 - [Secrets](secrets.md): approved runs with secret values, backend tools,
   and the output filter.
 - [Files and stats](files-and-stats.md): the roots, the file reports, the
-  attachments, the optional reports, and the stats.
+  attachments, and the stats. [Optional reports](optional-reports.md)
+  gives the ports, the skills, and the org skills.
 - [Updates](updates.md): signed releases and self-update.
 
 ## Components
@@ -67,7 +71,7 @@ transport.
 | `runner-update` | Release manifest, download, staging, apply, rollback, and idle swap. |
 | `runner-receiver` | The backend library: handshake, confirms, deduplication, cursor storage trait, typed events, commands, secret approvals. |
 | `runner-sidecar` | The credential sidecar library and binary. |
-| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`. |
+| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`, `git-credential`. |
 | `xtask` | The gate: format, lint, tests, file length, smoke test. |
 
 The dependency direction:
@@ -152,10 +156,10 @@ settings with their TOML keys, such as `ports.enabled`.
 | Gate | Kind | Default | Doc |
 | --- | --- | --- | --- |
 | `boat` | Cargo feature | Off | [Files and stats](files-and-stats.md#the-boat-feature) |
-| `org-skills` | Cargo feature | Off | [Files and stats](files-and-stats.md#org-skills) |
+| `org-skills` | Cargo feature | Off | [Optional reports](optional-reports.md#org-skills) |
 | `files.context_folder` | Setting | Off | [Files and stats](files-and-stats.md#the-context-folder) |
-| `ports.enabled` | Setting | Off | [Files and stats](files-and-stats.md#listening-ports) |
-| `skills.enabled` | Setting | Off | [Files and stats](files-and-stats.md#skills) |
+| `ports.enabled` | Setting | Off | [Optional reports](optional-reports.md#listening-ports) |
+| `skills.enabled` | Setting | Off | [Optional reports](optional-reports.md#skills) |
 | `update.enabled` | Setting | On | [Updates](updates.md#the-off-switch) |
 
 - A Cargo feature changes the build. The release of each feature set is

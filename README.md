@@ -46,7 +46,7 @@ of each crate.
 | `runner-update` | Release manifest, download, staging, apply, rollback, and idle swap. |
 | `runner-receiver` | The backend library: handshake, confirms, deduplication, cursor storage trait, typed events, commands, secret approvals. |
 | `runner-sidecar` | The credential sidecar library and binary. |
-| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`. |
+| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`, `git-credential`. |
 | `xtask` | The gate: format, lint, tests, file length, smoke test. |
 
 A backend depends on `runner-receiver`, which needs only the protocol and
@@ -76,14 +76,20 @@ Windows is not supported.
 
 - [Architecture](docs/architecture.md): the components, the crates, the
   trust boundaries, the platforms, the gates, and the terms.
-- [Runner protocol](docs/protocol.md): the handshake, the outbox, the
-  commands, the events, the threads, the turns, and the agents.
+- [Runner protocol](docs/protocol.md): the transports, the handshake, the
+  capabilities, the outbox, the commands, the events, and the limits.
+- [Refusals and repairs](docs/refusals.md): the events that the receiver
+  refuses, and the repair of a refused report.
+- [Turns and agents](docs/turns-and-agents.md): the threads, the turns,
+  steering, app notes, and the agents.
 - [Credential sidecar](docs/credential-sidecar.md): the turn token, the
   gateway routes, the logins, and the accepted risks.
 - [Secrets](docs/secrets.md): the request, the approval, the run, backend
   tools, and the output filter.
 - [Files and stats](docs/files-and-stats.md): the roots, the reports, the
-  limits, the attachments, the optional reports, and the stats.
+  limits, the attachments, and the stats.
+- [Optional reports](docs/optional-reports.md): the listening ports, the
+  skills, and the org skills.
 - [Updates](docs/updates.md): the signed manifest, the keys of the build,
   the refusals, the rollback, and the off switch.
 

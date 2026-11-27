@@ -1,0 +1,41 @@
+# Refusals and repairs
+
+This doc holds the requirements and the decisions in force for refused
+events. It covers the events that the receiver refuses for good, and the
+repair of a refused report. The terms are those of the
+[architecture doc](architecture.md#terms). The
+[outbox](protocol.md#the-outbox) gives the confirms and the cursor.
+
+## Refusals
+
+The receiver refuses an event for good for one of three reasons:
+
+- `too_large`: the envelope passes the event limit.
+- `invalid`: the receiver cannot read the event, or does not know its type.
+- `turn_not_active`: the event names a turn that the backend does not
+  know. The backend knows each turn that it sent, and each subagent turn
+  after its `turn.started`.
+
+These rules apply to a refusal:
+
+- The receiver stores one refusal marker before it confirms the event. The
+  marker names the stream, the event number, the event type, and the
+  reason. An unreadable type shows as `unknown`. The marker never copies
+  the payload.
+- A confirmed marker advances the cursor, so one bad event never blocks
+  the stream. A duplicate gives no second marker.
+- A refused `turn.completed` or `turn.failed` still ends its turn.
+- A refused `tool.detail.part` gives a marker with the type `tool.updated`.
+- A late event of a turn that started and ended is not refused. The
+  backend stores it in that turn. It never reopens the turn or changes its
+  end. Reason: after a reconnect, the runner resends the unconfirmed
+  events of ended turns.
+
+## Repairs
+
+- After the receiver refuses a full file report, a tree delta, a
+  `ports.updated`, or a `skills.updated`, it sends one `report.refresh`
+  of that kind. A refused delta asks for a full tree. Each kind has at
+  most one open request.
+- When the receiver refuses the replacement too, the repair fails. That
+  marker carries `repairFailed: true`, and no new request follows.

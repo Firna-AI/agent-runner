@@ -29,6 +29,8 @@ Gate: setting `ports.enabled`, on Linux only. Capability `ports`.
   budget of the report becomes null.
 - The runner sends the list when it changes, once after each connect, and
   for `report.refresh` of kind `ports`.
+- A report that answers `report.refresh` includes `refreshCommandId` with
+  that request's `commandId`. Other reports omit it.
 
 ## Skills
 
@@ -54,6 +56,8 @@ Gate: setting `skills.enabled`. Capability `skills`.
   empty too.
 - The runner sends the report after each connect, after each change of a
   list, and for `report.refresh` of kind `skills`.
+- A report that answers `report.refresh` includes `refreshCommandId` with
+  that request's `commandId`. Other reports omit it.
 - `skill.read` holds `agent`, `name`, and `maxBytes`. `skill.read.result`
   holds `commandId` and `ok` at its top level. With `ok: true`, it holds
   the `text` of the `SKILL.md`. With `ok: false`, it holds an `error`.

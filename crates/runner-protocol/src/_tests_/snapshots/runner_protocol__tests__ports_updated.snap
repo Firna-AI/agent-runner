@@ -19,6 +19,7 @@ expression: wire
         "port": 8080
       }
     ],
+    "refreshCommandId": "ports-refresh",
     "type": "ports.updated"
   },
   "eventNumber": 42,

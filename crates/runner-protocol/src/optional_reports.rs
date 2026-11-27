@@ -34,6 +34,9 @@ pub struct ListeningPort {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortsUpdated {
+    /// The refresh request this report answers, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_command_id: Option<CommandId>,
     /// The current listening ports in port order.
     pub ports: Vec<ListeningPort>,
 }
@@ -55,6 +58,9 @@ pub struct Skill {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillsUpdated {
+    /// The refresh request this report answers, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_command_id: Option<CommandId>,
     /// The skills visible to Claude.
     pub claude: Vec<Skill>,
     /// The skills visible to Codex.

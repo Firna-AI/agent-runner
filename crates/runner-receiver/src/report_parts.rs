@@ -1,6 +1,7 @@
 //! Validate file report revisions, multipart continuity, and entry counts.
 
 use runner_protocol::files::reports::{FileSnapshot, FileTotals, FilesChanged, SnapshotReport};
+use runner_protocol::ids::CommandId;
 use runner_protocol::limits::{MAX_CHANGES_FILES, MAX_TREE_DELTA_CHANGES, MAX_TREE_ENTRIES};
 use runner_protocol::refusals::RefusalReason;
 use runner_protocol::wire::{Count, PositiveCount};
@@ -19,6 +20,8 @@ struct Pending {
     through_part: PositiveCount,
     items: usize,
     metadata: Metadata,
+    #[serde(default)]
+    refresh_command_id: Option<CommandId>,
 }
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +65,7 @@ impl ReportParts {
                 || part.part_count != pending.part_count
                 || part.part_number.get() != pending.through_part.get() + 1
                 || metadata != pending.metadata
+                || snapshot.refresh_command_id != pending.refresh_command_id
             {
                 return Err(RefusalReason::Invalid);
             }
@@ -82,6 +86,7 @@ impl ReportParts {
                 through_part: part.part_number,
                 items: total,
                 metadata,
+                refresh_command_id: snapshot.refresh_command_id.clone(),
             });
         }
         Ok(complete)
@@ -98,13 +103,6 @@ impl ReportParts {
         }
         self.applied = Some(delta.revision);
         Ok(())
-    }
-
-    pub(crate) fn latest(&self) -> Option<PositiveCount> {
-        self.pending
-            .as_ref()
-            .map(|pending| pending.revision)
-            .or(self.applied)
     }
 
     pub(crate) fn discard(&mut self, revision: Option<PositiveCount>) {

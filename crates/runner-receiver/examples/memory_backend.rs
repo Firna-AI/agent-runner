@@ -168,12 +168,21 @@ async fn runner(transport: Box<dyn Transport>, hello: Hello) -> Result<(), Box<d
         .send(&event(&stream_id, PositiveCount::new(2)?, delta)?)
         .await?;
     confirm(&*transport, 2).await?;
-    if !matches!(receive(&*transport).await?, Message::Command(Command::Builtin(BuiltinCommand::ReportRefresh(repair))) if repair.report == (RefreshReport::Tree { root_id: root_id.clone() }))
+    let Message::Command(Command::Builtin(BuiltinCommand::ReportRefresh(repair))) =
+        receive(&*transport).await?
+    else {
+        return Err(io::Error::other("expected a full tree repair request").into());
+    };
+    if repair.report
+        != (RefreshReport::Tree {
+            root_id: root_id.clone(),
+        })
     {
         return Err(io::Error::other("expected a full tree repair request").into());
     }
 
     let tree = BuiltinEvent::FileSnapshot(FileSnapshot {
+        refresh_command_id: Some(repair.command_id),
         part: ReportPart {
             root_id,
             revision: PositiveCount::new(3)?,

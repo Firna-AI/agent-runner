@@ -36,8 +36,6 @@ struct FileReport {
 #[derive(Serialize, Deserialize)]
 struct Repair {
     command: ReportRefresh,
-    cause_revision: Option<PositiveCount>,
-    replacement_revision: Option<PositiveCount>,
     failed: bool,
 }
 
@@ -66,8 +64,12 @@ impl Reports {
                 let root = self.roots.entry(delta.root_id.clone()).or_default();
                 root.tree.parts.accept_delta(delta)?;
             }
-            BuiltinEvent::PortsUpdated(_) => self.ports = None,
-            BuiltinEvent::SkillsUpdated(_) => self.skills = None,
+            BuiltinEvent::PortsUpdated(report) => {
+                Repair::complete(&mut self.ports, report.refresh_command_id.as_ref())
+            }
+            BuiltinEvent::SkillsUpdated(report) => {
+                Repair::complete(&mut self.skills, report.refresh_command_id.as_ref())
+            }
             _ => {}
         }
         Ok(())
@@ -79,7 +81,12 @@ impl Reports {
         stream: &StreamId,
         number: PositiveCount,
     ) -> Result<(Option<ReportRefresh>, bool), StoreError> {
-        let Some(ReportHint { target, source }) = hint else {
+        let Some(ReportHint {
+            target,
+            source,
+            refresh_command_id,
+        }) = hint
+        else {
             return Ok((None, false));
         };
         let namespace = Uuid::new_v5(&Uuid::NAMESPACE_OID, stream.as_str().as_bytes());
@@ -95,15 +102,19 @@ impl Reports {
                 .entry(root_id.clone())
                 .or_default()
                 .tree
-                .refuse(command, source),
+                .refuse(command, source, refresh_command_id.as_ref()),
             RefreshReport::Changes { root_id } => self
                 .roots
                 .entry(root_id.clone())
                 .or_default()
                 .changes
-                .refuse(command, source),
-            RefreshReport::Ports => Repair::refuse(&mut self.ports, command, &source, None),
-            RefreshReport::Skills => Repair::refuse(&mut self.skills, command, &source, None),
+                .refuse(command, source, refresh_command_id.as_ref()),
+            RefreshReport::Ports => {
+                Repair::refuse(&mut self.ports, command, refresh_command_id.as_ref())
+            }
+            RefreshReport::Skills => {
+                Repair::refuse(&mut self.skills, command, refresh_command_id.as_ref())
+            }
         };
         Ok(outcome)
     }
@@ -111,14 +122,8 @@ impl Reports {
 
 impl FileReport {
     fn accept_snapshot(&mut self, snapshot: &FileSnapshot) -> Result<(), RefusalReason> {
-        let complete = self.parts.accept_snapshot(snapshot)?;
-        if let Some(repair) = &mut self.repair {
-            if snapshot.part.part_number == PositiveCount::ONE {
-                repair.replacement_revision = Some(snapshot.part.revision);
-            }
-            if complete && repair.replacement_revision == Some(snapshot.part.revision) {
-                self.repair = None;
-            }
+        if self.parts.accept_snapshot(snapshot)? {
+            Repair::complete(&mut self.repair, snapshot.refresh_command_id.as_ref());
         }
         Ok(())
     }
@@ -127,58 +132,42 @@ impl FileReport {
         &mut self,
         command: ReportRefresh,
         source: ReportSource,
+        request: Option<&CommandId>,
     ) -> (Option<ReportRefresh>, bool) {
-        let revision = match source {
-            ReportSource::Snapshot { revision, .. } | ReportSource::Delta(revision) => revision,
-            ReportSource::Optional => None,
-        };
-        let cause = std::cmp::max(self.parts.latest(), revision);
-        let outcome = Repair::refuse(&mut self.repair, command, &source, cause);
-        if matches!(source, ReportSource::Snapshot { .. }) {
+        if let ReportSource::Snapshot(revision) = source {
             self.parts.discard(revision);
         }
-        outcome
+        Repair::refuse(&mut self.repair, command, request)
     }
 }
 
 impl Repair {
+    fn complete(slot: &mut Option<Self>, request: Option<&CommandId>) {
+        if slot.as_ref().is_some_and(|repair| repair.matches(request)) {
+            *slot = None;
+        }
+    }
+
     fn refuse(
         slot: &mut Option<Self>,
         command: ReportRefresh,
-        source: &ReportSource,
-        cause_revision: Option<PositiveCount>,
+        request: Option<&CommandId>,
     ) -> (Option<ReportRefresh>, bool) {
         let Some(repair) = slot else {
             *slot = Some(Self {
                 command: command.clone(),
-                cause_revision,
-                replacement_revision: None,
                 failed: false,
             });
             return (Some(command), false);
         };
-        if repair.failed || !repair.is_replacement(source) {
+        if repair.failed || !repair.matches(request) {
             return (None, false);
         }
         repair.failed = true;
         (None, true)
     }
 
-    fn is_replacement(&self, source: &ReportSource) -> bool {
-        match *source {
-            ReportSource::Delta(_) => false,
-            ReportSource::Optional => true,
-            ReportSource::Snapshot {
-                revision,
-                part_number,
-            } => {
-                let old_tail = part_number.is_some_and(|part| part > PositiveCount::ONE)
-                    && revision
-                        .zip(self.cause_revision)
-                        .is_some_and(|(revision, cause)| revision <= cause)
-                    && self.replacement_revision != revision;
-                !old_tail
-            }
-        }
+    fn matches(&self, request: Option<&CommandId>) -> bool {
+        request == Some(&self.command.command_id)
     }
 }

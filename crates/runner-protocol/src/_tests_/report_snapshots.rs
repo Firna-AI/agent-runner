@@ -18,6 +18,7 @@ event_snapshot!(
     files_snapshot_changes,
     json!({
         "type": "files.snapshot", "rootId": "repo", "report": "changes", "revision": 3,
+        "refreshCommandId": "changes-refresh",
         "partNumber": 2, "partCount": 2, "baseBranch": "preview-main", "displayBaseBranch": "[redacted]",
         "files": [{
             "path": "src/new.rs", "previousPath": "src/old.rs", "change": "renamed",
@@ -63,7 +64,7 @@ event_snapshot!(
 event_snapshot!(
     ports_updated,
     json!({
-        "type": "ports.updated", "ports": [
+        "type": "ports.updated", "refreshCommandId": "ports-refresh", "ports": [
             {"port": 3000, "name": "preview", "folder": {"rootId": "repo", "path": ""}},
             {"port": 8080, "name": null, "folder": null}
         ]
@@ -74,6 +75,7 @@ event_snapshot!(
     skills_updated,
     json!({
         "type": "skills.updated",
+        "refreshCommandId": "skills-refresh",
         "claude": [{"name": "review", "description": "Review a change.", "manualOnly": true}],
         "codex": [{"name": "check", "description": ""}]
     })

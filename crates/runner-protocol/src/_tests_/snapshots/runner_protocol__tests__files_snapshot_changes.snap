@@ -23,6 +23,7 @@ expression: wire
     },
     "partCount": 2,
     "partNumber": 2,
+    "refreshCommandId": "changes-refresh",
     "report": "changes",
     "revision": 3,
     "rootId": "repo",

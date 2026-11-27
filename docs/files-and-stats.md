@@ -55,6 +55,7 @@ Three events carry the file reports of each root:
 | `files.snapshot` field | Report | Meaning |
 | --- | --- | --- |
 | `rootId`, `report`, `revision`, `partNumber`, `partCount` | Both | The report and the part. |
+| `refreshCommandId` | Both | Optional. The `commandId` of the `report.refresh` that this report answers. |
 | `entries` | `tree` | Each entry: `path`, `name`, `kind`, and `change` or null. `kind` is `file` or `directory`. |
 | `omittedEntryCount` | `tree` | The entries that the scan found and the report left out. |
 | `baseBranch` | `changes` | The base branch, or null with no base. |
@@ -91,6 +92,8 @@ Three events carry the file reports of each root:
 - Parts run from 1 to the fixed `partCount`, in order, from one captured
   state. A single or empty report has one part. The runner does not
   interleave revisions of one report.
+- Each part of a full report that answers `report.refresh` repeats its
+  `refreshCommandId`. Reports sent on connect or after a change omit it.
 - Each changes part repeats the base branch, the totals, and the counts.
   The `summary` counts the listed files of all parts.
 - The backend uses a full report only after it stores each part. It keeps

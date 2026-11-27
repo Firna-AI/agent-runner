@@ -7,15 +7,16 @@ use runner_receiver::protocol::files::reports::{
     FileSnapshot, RefreshReport, ReportPart, SnapshotReport, TreeReport,
 };
 use runner_receiver::protocol::handshake::{Capability, KnownCapability};
-use runner_receiver::protocol::ids::RootId;
+use runner_receiver::protocol::ids::{CommandId, RootId};
 use runner_receiver::protocol::refusals::RefusalReason;
 use runner_receiver::protocol::wire::{Count, PositiveCount};
-use runner_receiver::{MemoryStore, StoredEvent};
+use runner_receiver::{MemoryStore, RunnerStore, StoredEvent};
 
 use crate::support::{bounded, connected, delivery, envelope, hello, refused};
 
 fn tree(root: &str, revision: u64, part_number: u64, part_count: u64) -> BuiltinEvent {
     BuiltinEvent::FileSnapshot(FileSnapshot {
+        refresh_command_id: None,
         part: ReportPart {
             root_id: RootId::new(root).unwrap(),
             revision: PositiveCount::new(revision).unwrap(),
@@ -27,6 +28,14 @@ fn tree(root: &str, revision: u64, part_number: u64, part_count: u64) -> Builtin
             omitted_entry_count: Count::ZERO,
         }),
     })
+}
+
+fn with_request(mut report: BuiltinEvent, request: &CommandId) -> BuiltinEvent {
+    let BuiltinEvent::FileSnapshot(snapshot) = &mut report else {
+        panic!("expected a file snapshot");
+    };
+    snapshot.refresh_command_id = Some(request.clone());
+    report
 }
 
 #[tokio::test]
@@ -43,10 +52,14 @@ async fn repair_ignores_old_parts_and_marks_only_the_refused_replacement_failed(
     ));
     peer.confirm(&hello, 1).await;
 
-    for (number, report, expected_failed) in [
-        (2, tree("repo", 1, 2, 4), false),
-        (3, tree("repo", 1, 3, 3), false),
-        (4, tree("notes", 1, 2, 2), false),
+    let mut repairs = Vec::new();
+    for (number, report) in [
+        (2, tree("repo", 1, 2, 4)),
+        (
+            3,
+            with_request(tree("repo", 1, 3, 3), &CommandId::new("other").unwrap()),
+        ),
+        (4, tree("notes", 1, 2, 2)),
     ] {
         peer.send(&envelope(&hello, number, report)).await;
         let marker = refused(
@@ -54,22 +67,30 @@ async fn repair_ignores_old_parts_and_marks_only_the_refused_replacement_failed(
             "files.snapshot",
             RefusalReason::Invalid,
         );
-        assert_eq!(marker.repair_failed.is_some(), expected_failed);
+        assert!(marker.repair_failed.is_none());
         peer.confirm(&hello, number).await;
         let root = match number {
             2 => "repo",
             4 => "notes",
             _ => continue,
         };
+        let repair = peer.repair().await;
         assert_eq!(
-            peer.repair().await.report,
+            repair.report,
             RefreshReport::Tree {
                 root_id: RootId::new(root).unwrap()
             }
         );
+        repairs.push(repair.command_id);
     }
+    let request = &repairs[0];
 
-    peer.send(&envelope(&hello, 5, tree("repo", 1, 1, 2))).await;
+    peer.send(&envelope(
+        &hello,
+        5,
+        with_request(tree("repo", 1, 1, 2), request),
+    ))
+    .await;
     assert!(matches!(
         delivery(&mut receiver).await.event,
         StoredEvent::Builtin(_)
@@ -77,8 +98,12 @@ async fn repair_ignores_old_parts_and_marks_only_the_refused_replacement_failed(
     peer.confirm(&hello, 5).await;
 
     for (number, expected_failed) in [(6, true), (7, false)] {
-        peer.send(&envelope(&hello, number, tree("repo", 1, 2, 3)))
-            .await;
+        peer.send(&envelope(
+            &hello,
+            number,
+            with_request(tree("repo", 1, 2, 3), request),
+        ))
+        .await;
         let marker = refused(
             delivery(&mut receiver).await,
             "files.snapshot",
@@ -117,7 +142,12 @@ async fn a_refused_delta_replays_the_same_full_tree_request_until_a_report_compl
         }
     );
 
-    peer.send(&envelope(&hello, 2, tree("repo", 3, 1, 2))).await;
+    peer.send(&envelope(
+        &hello,
+        2,
+        with_request(tree("repo", 3, 1, 2), &command.command_id),
+    ))
+    .await;
     assert!(matches!(
         delivery(&mut first).await.event,
         StoredEvent::Builtin(_)
@@ -129,7 +159,12 @@ async fn a_refused_delta_replays_the_same_full_tree_request_until_a_report_compl
     let (mut second, mut peer) = connected(store.clone(), &hello).await;
     assert_eq!(second.welcome().confirmed_through.get(), 2);
     assert_eq!(peer.repair().await, command);
-    peer.send(&envelope(&hello, 3, tree("repo", 3, 2, 2))).await;
+    peer.send(&envelope(
+        &hello,
+        3,
+        with_request(tree("repo", 3, 2, 2), &command.command_id),
+    ))
+    .await;
     assert!(matches!(
         delivery(&mut second).await.event,
         StoredEvent::Builtin(_)
@@ -155,23 +190,74 @@ async fn optional_report_kinds_repair_independently() {
         Capability::Known(KnownCapability::Ports),
         Capability::Known(KnownCapability::Skills),
     ];
-    let (mut receiver, mut peer) = connected(Arc::new(MemoryStore::default()), &hello).await;
-    let ports = r#"{"type":"ports.updated","ports":false}"#;
-    let skills = r#"{"type":"skills.updated","claude":[],"codex":false}"#;
-    for (number, event, name, target) in [
-        (1, ports, "ports.updated", Some(RefreshReport::Ports)),
-        (2, skills, "skills.updated", Some(RefreshReport::Skills)),
-        (3, ports, "ports.updated", None),
-        (4, skills, "skills.updated", None),
+    let store = Arc::new(MemoryStore::default());
+    let (mut receiver, mut peer) = connected(store.clone(), &hello).await;
+    let mut requests = Vec::new();
+    for (number, name, fields, target) in [
+        (1, "ports.updated", r#""ports":false"#, RefreshReport::Ports),
+        (
+            2,
+            "skills.updated",
+            r#""claude":[],"codex":false"#,
+            RefreshReport::Skills,
+        ),
     ] {
-        peer.send_event_json(&hello, number, event).await;
+        let event = format!(r#"{{"type":"{name}",{fields}}}"#);
+        peer.send_event_json(&hello, number, &event).await;
         let marker = refused(delivery(&mut receiver).await, name, RefusalReason::Invalid);
-        assert_eq!(marker.repair_failed.is_some(), target.is_none());
+        assert!(marker.repair_failed.is_none());
         peer.confirm(&hello, number).await;
-        if let Some(target) = target {
-            assert_eq!(peer.repair().await.report, target);
-        }
+        let repair = peer.repair().await;
+        assert_eq!(repair.report, target);
+        requests.push(repair.command_id);
     }
+    peer.send_event_json(&hello, 3, r#"{"type":"ports.updated","ports":[]}"#)
+        .await;
+    assert!(matches!(
+        delivery(&mut receiver).await.event,
+        StoredEvent::Builtin(_)
+    ));
+    peer.confirm(&hello, 3).await;
+    assert_eq!(
+        store
+            .load_stream(&hello.runner_id, &hello.stream_id)
+            .await
+            .unwrap()
+            .pending_repairs
+            .len(),
+        2
+    );
+
+    let skills_id = serde_json::to_string(&requests[1]).unwrap();
+    let invalid_skills = format!(
+        r#"{{"type":"skills.updated","refreshCommandId":{skills_id},"claude":[],"codex":false}}"#
+    );
+    peer.send_event_json(&hello, 4, &invalid_skills).await;
+    let marker = refused(
+        delivery(&mut receiver).await,
+        "skills.updated",
+        RefusalReason::Invalid,
+    );
+    assert!(marker.repair_failed.is_some());
+    peer.confirm(&hello, 4).await;
+
+    let ports_id = serde_json::to_string(&requests[0]).unwrap();
+    let valid_ports =
+        format!(r#"{{"type":"ports.updated","refreshCommandId":{ports_id},"ports":[]}}"#);
+    peer.send_event_json(&hello, 5, &valid_ports).await;
+    assert!(matches!(
+        delivery(&mut receiver).await.event,
+        StoredEvent::Builtin(_)
+    ));
+    peer.confirm(&hello, 5).await;
+    assert!(
+        store
+            .load_stream(&hello.runner_id, &hello.stream_id)
+            .await
+            .unwrap()
+            .pending_repairs
+            .is_empty()
+    );
     drop(receiver);
     assert!(peer.read().await.is_none());
 }

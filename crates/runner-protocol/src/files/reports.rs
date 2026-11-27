@@ -169,6 +169,9 @@ pub struct FileSnapshot {
     /// The root, revision, and part identity.
     #[serde(flatten)]
     pub part: ReportPart,
+    /// The refresh request this part answers, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_command_id: Option<CommandId>,
     /// The report data.
     #[serde(flatten)]
     pub report: SnapshotReport,

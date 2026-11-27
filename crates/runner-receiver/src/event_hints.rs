@@ -2,6 +2,7 @@
 
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::files::reports::{RefreshReport, SnapshotReport};
+use runner_protocol::ids::CommandId;
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::wire::PositiveCount;
 use serde::Deserialize;
@@ -16,15 +17,12 @@ pub(crate) struct EventHints {
 pub(crate) struct ReportHint {
     pub(crate) target: RefreshReport,
     pub(crate) source: ReportSource,
+    pub(crate) refresh_command_id: Option<CommandId>,
 }
 
 pub(crate) enum ReportSource {
-    Snapshot {
-        revision: Option<PositiveCount>,
-        part_number: Option<PositiveCount>,
-    },
-    Delta(Option<PositiveCount>),
-    Optional,
+    Snapshot(Option<PositiveCount>),
+    Other,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +48,7 @@ struct WireHints<'a> {
     #[serde(borrow)]
     revision: Option<&'a RawValue>,
     #[serde(borrow)]
-    part_number: Option<&'a RawValue>,
+    refresh_command_id: Option<&'a RawValue>,
 }
 
 impl EventHints {
@@ -73,10 +71,8 @@ impl EventHints {
                 };
                 hints.report = Some(ReportHint {
                     target,
-                    source: ReportSource::Snapshot {
-                        revision: Some(snapshot.part.revision),
-                        part_number: Some(snapshot.part.part_number),
-                    },
+                    source: ReportSource::Snapshot(Some(snapshot.part.revision)),
+                    refresh_command_id: snapshot.refresh_command_id.clone(),
                 });
             }
             BuiltinEvent::FilesChanged(delta) => {
@@ -84,14 +80,21 @@ impl EventHints {
                     target: RefreshReport::Tree {
                         root_id: delta.root_id.clone(),
                     },
-                    source: ReportSource::Delta(Some(delta.revision)),
+                    source: ReportSource::Other,
+                    refresh_command_id: None,
                 });
             }
-            BuiltinEvent::PortsUpdated(_) => {
-                hints.report = Some(ReportHint::optional(RefreshReport::Ports))
+            BuiltinEvent::PortsUpdated(ports) => {
+                hints.report = Some(ReportHint::optional(
+                    RefreshReport::Ports,
+                    ports.refresh_command_id.clone(),
+                ))
             }
-            BuiltinEvent::SkillsUpdated(_) => {
-                hints.report = Some(ReportHint::optional(RefreshReport::Skills))
+            BuiltinEvent::SkillsUpdated(skills) => {
+                hints.report = Some(ReportHint::optional(
+                    RefreshReport::Skills,
+                    skills.refresh_command_id.clone(),
+                ))
             }
             _ => {}
         }
@@ -134,7 +137,7 @@ impl WireHints<'_> {
     }
 
     fn report(&self, event_type: &str) -> Option<ReportHint> {
-        let revision = read_field(self.revision);
+        let refresh_command_id = read_field(self.refresh_command_id);
         let (target, source) = match event_type {
             "files.snapshot" => {
                 let root_id = read_field(self.root_id)?;
@@ -142,33 +145,44 @@ impl WireHints<'_> {
                     FileKind::Tree => RefreshReport::Tree { root_id },
                     FileKind::Changes => RefreshReport::Changes { root_id },
                 };
-                (
-                    target,
-                    ReportSource::Snapshot {
-                        revision,
-                        part_number: read_field(self.part_number),
-                    },
-                )
+                (target, ReportSource::Snapshot(read_field(self.revision)))
             }
-            "files.changed" => (
-                RefreshReport::Tree {
-                    root_id: read_field(self.root_id)?,
-                },
-                ReportSource::Delta(revision),
-            ),
-            "ports.updated" => return Some(ReportHint::optional(RefreshReport::Ports)),
-            "skills.updated" => return Some(ReportHint::optional(RefreshReport::Skills)),
+            "files.changed" => {
+                return Some(ReportHint::optional(
+                    RefreshReport::Tree {
+                        root_id: read_field(self.root_id)?,
+                    },
+                    None,
+                ));
+            }
+            "ports.updated" => {
+                return Some(ReportHint::optional(
+                    RefreshReport::Ports,
+                    refresh_command_id,
+                ));
+            }
+            "skills.updated" => {
+                return Some(ReportHint::optional(
+                    RefreshReport::Skills,
+                    refresh_command_id,
+                ));
+            }
             _ => return None,
         };
-        Some(ReportHint { target, source })
+        Some(ReportHint {
+            target,
+            source,
+            refresh_command_id,
+        })
     }
 }
 
 impl ReportHint {
-    fn optional(target: RefreshReport) -> Self {
+    fn optional(target: RefreshReport, refresh_command_id: Option<CommandId>) -> Self {
         Self {
             target,
-            source: ReportSource::Optional,
+            source: ReportSource::Other,
+            refresh_command_id,
         }
     }
 }

@@ -17,6 +17,7 @@ expression: wire
         "name": "check"
       }
     ],
+    "refreshCommandId": "skills-refresh",
     "type": "skills.updated"
   },
   "eventNumber": 42,

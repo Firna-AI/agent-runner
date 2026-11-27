@@ -390,6 +390,14 @@ depends on `runner-core`.
 - Milestone 4 call, 28 November 2026: the WebSocket client and server use
   `tokio-websockets` with Rustls. Reason: `tungstenite` 0.30 traces the raw
   upgrade request, with its `Authorization` header.
+- My call, 28 November 2026: after a `welcome` whose `confirmedThrough` is
+  above its last event, the runner starts a new stream, closes the
+  connection, and connects again with a fresh `hello`. Reason: the
+  receiver already needs a fresh `hello` for a new stream.
+- My call, 28 November 2026: a full report that answers `report.refresh`
+  carries an optional `refreshCommandId`. Reason: the receiver can then
+  match a repair to its request with no guess from revisions. A new
+  optional field needs no new protocol version.
 
 ### Agent drivers
 
@@ -531,6 +539,11 @@ Depends on: 4
 
 Depends on: 5
 
+- [ ] Add the optional `refreshCommandId` to full reports in
+      `runner-protocol` and the docs, and match repairs by it in
+      `runner-receiver`.
+- [ ] Rotate the stream after a stale `welcome`, and connect again with a
+      fresh `hello`.
 - [ ] Add the state file and the outbox, with atomic saves (F1).
 - [ ] Add threads and turns: one end per turn, records across a restart,
       Stop of pending and unknown turns (F2), and resume (F4).

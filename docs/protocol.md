@@ -166,6 +166,8 @@ The runner sends each event in an envelope:
   whose `confirmedThrough` is above the last event number of the stream.
   Reason: a restored copy of an old state file must not reuse numbers
   that the backend stored.
+- After such a `welcome`, the runner closes the connection. It connects
+  again with a fresh `hello` that names the new stream.
 - File results and skill reads are replies outside the outbox. A reply
   goes only on the connection of its request. A lost reply is not sent
   again.

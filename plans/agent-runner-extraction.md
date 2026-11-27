@@ -381,6 +381,15 @@ depends on `runner-core`.
   Reason: both docs passed the length target of the `documentation` skill.
   The thread rules also move to `docs/turns-and-agents.md`, and the
   receiver refusal rules move to `docs/refusals.md`, for the same reason.
+- My call, 28 November 2026: `docs/protocol.md` and `docs/files-and-stats.md`
+  stay a little over 250 lines. Reason: most of the extra lines are tables,
+  and another split adds pages with no gain for the reader.
+- My call, 28 November 2026: a `welcome` with an invalid backend tool name
+  keeps the connection. The runner drops that tool and sends
+  `runner.warning`. Reason: one bad name must not block every command.
+- Milestone 4 call, 28 November 2026: the WebSocket client and server use
+  `tokio-websockets` with Rustls. Reason: `tungstenite` 0.30 traces the raw
+  upgrade request, with its `Authorization` header.
 
 ### Agent drivers
 
@@ -590,6 +599,8 @@ Depends on: 6
 - [ ] Run the command, mask its output, and return it to the agent.
 - [ ] Add secret approvals to the receiver.
 - [ ] Relay the backend tools over `tool.call` and `tool.result` (F30).
+- [ ] Drop a backend tool with an invalid name from `welcome`, and send
+      `runner.warning`.
 
 ## Milestone 12: Files
 

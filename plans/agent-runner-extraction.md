@@ -71,11 +71,10 @@ workspace. The notes are in `.context/agent-runner-extraction/notes.md`.
 
 ### Decision 1. Which other runner features join
 
-Status: partly answered. On 27 November 2026 the user chose F20 In, F29 In,
-and F27 In behind a `boat` Cargo feature. The user also put every other
-Boat-specific behaviour behind that feature. The other rows are open. The
-milestones below follow the **Rec** column for the open rows. A milestone
-that holds an open row waits for its answer. The options check of 27
+Status: answered. On 27 November 2026 the user chose F20 In, F29 In, and
+F27 In behind a `boat` Cargo feature. The user also put every other
+Boat-specific behaviour behind that feature. On 28 November 2026 the user
+accepted the **Rec** column for every other row. The options check of 27
 November 2026 added options D, E, and F, the rows F30 to F34, and the split
 of F17. It also corrected the sources of F5, F9, F13, F19, F25, and F26.
 
@@ -86,41 +85,41 @@ adopter fills), **Side** (the sidecar or the receiver owns it), **Out**.
 
 | ID | Feature | Conductive source | Rec | Answer |
 | --- | --- | --- | --- | --- |
-| F1 | Outbox: numbered events, confirm, resend after a crash or a reconnect | `state/`, `link/` | In | Open |
-| F2 | Exactly one end per turn, turn records across a restart, Stop of pending and unknown turns | `engine/`, `state/turns.rs` | In | Open |
-| F3 | Steering: messages into a running turn, interrupt, model, effort, and fast-mode changes | `engine/input.rs`, `engine/routing.rs` | In | Open |
-| F4 | Session resume after a restart | `state/records.rs` | In | Open |
-| F5 | Output filter for turn tokens. Masking secret values is new work from Decision 5. | `filter/` | In | Open |
-| F6 | Event size limits and tool details in parts | `limits.rs`, `link/tool_detail.rs` | In | Open |
-| F7 | Protocol version and capability flags | `runner_handshake.rs` | In | Open |
-| F8 | Agent instructions saved per session, with caller text | `engine/instructions.rs` | In | Open |
-| F9 | Files attached to a message. In Conductive the Worker copies them in. Here the runner takes the bytes over the connection. Needs F18 or a set folder. | helper `attachments`, `docs/protocol/attachment-transfers.md` | In | Open |
-| F10 | Claude background-work wait and its note | `runner/background-work.md` | In | Open |
-| F11 | Claude dropped-answer continue | helper `claude-continue*` | In | Open |
-| F12 | Commit author per turn | `engine/provider.rs` | In | Open |
-| F13 | MCP servers per thread. New work: Conductive has two fixed servers. | helper `codex-mcp.ts`, `computer-mcp.ts` | In | Open |
-| F14 | Codex resume or fork after a login kind change. Without it, each later turn of such a thread fails. | `runner/codex-logins.md` | In | Open |
-| F15 | Files: tree, changes, read, diff, watches, for a list of roots | `repository/`, `watcher/`, `reports/` | In | Open |
-| F16 | Listening-port report | `ports/` | Run | Open |
-| F17a | Skills of the repository: report, `skill.read`, and the Codex skill input | `skills/reporter.rs`, helper `skill-*` | Run | Open |
-| F17b | Org skills: copy a skills repository and its trust policy | `skills/`, helper `skill-org.ts` | Opt | Open |
-| F18 | `.context/` folder setup | `repository/setup.rs` | Run | Open |
-| F19 | GitHub credential helper for Git and `gh` | `cnd-credential` | Side, in the sidecar | Open |
+| F1 | Outbox: numbered events, confirm, resend after a crash or a reconnect | `state/`, `link/` | In | In |
+| F2 | Exactly one end per turn, turn records across a restart, Stop of pending and unknown turns | `engine/`, `state/turns.rs` | In | In |
+| F3 | Steering: messages into a running turn, interrupt, model, effort, and fast-mode changes | `engine/input.rs`, `engine/routing.rs` | In | In |
+| F4 | Session resume after a restart | `state/records.rs` | In | In |
+| F5 | Output filter for turn tokens. Masking secret values is new work from Decision 5. | `filter/` | In | In |
+| F6 | Event size limits and tool details in parts | `limits.rs`, `link/tool_detail.rs` | In | In |
+| F7 | Protocol version and capability flags | `runner_handshake.rs` | In | In |
+| F8 | Agent instructions saved per session, with caller text | `engine/instructions.rs` | In | In |
+| F9 | Files attached to a message. In Conductive the Worker copies them in. Here the runner takes the bytes over the connection. Needs F18 or a set folder. | helper `attachments`, `docs/protocol/attachment-transfers.md` | In | In |
+| F10 | Claude background-work wait and its note | `runner/background-work.md` | In | In |
+| F11 | Claude dropped-answer continue | helper `claude-continue*` | In | In |
+| F12 | Commit author per turn | `engine/provider.rs` | In | In |
+| F13 | MCP servers per thread. New work: Conductive has two fixed servers. | helper `codex-mcp.ts`, `computer-mcp.ts` | In | In |
+| F14 | Codex resume or fork after a login kind change. Without it, each later turn of such a thread fails. | `runner/codex-logins.md` | In | In |
+| F15 | Files: tree, changes, read, diff, watches, for a list of roots | `repository/`, `watcher/`, `reports/` | In | In |
+| F16 | Listening-port report | `ports/` | Run | Run |
+| F17a | Skills of the repository: report, `skill.read`, and the Codex skill input | `skills/reporter.rs`, helper `skill-*` | Run | Run |
+| F17b | Org skills: copy a skills repository and its trust policy | `skills/`, helper `skill-org.ts` | Opt | Opt |
+| F18 | `.context/` folder setup | `repository/setup.rs` | Run | Run |
+| F19 | GitHub credential helper for Git and `gh` | `cnd-credential` | Side, in the sidecar | Side, in the sidecar |
 | F20 | Self-update | `cnd-cli/src/update/`, `runner_update/` | In | In |
-| F21 | Repository move without a restart | `relocation.rs` | Ext | Open |
-| F22 | HTML file server | `file_server/` | Ext | Open |
-| F23 | Preview relay | `cnd-relay` | Ext | Open |
-| F24 | Services in systemd units | `cnd-services` | Ext | Open |
-| F25 | Terminal | `worker/terminal/` | Out | Open |
-| F26 | Conductive message text, and the title and start events | `runner/agent-input.md`, `reports/` | Ext | Open |
+| F21 | Repository move without a restart | `relocation.rs` | Ext | Ext |
+| F22 | HTML file server | `file_server/` | Ext | Ext |
+| F23 | Preview relay | `cnd-relay` | Ext | Ext |
+| F24 | Services in systemd units | `cnd-services` | Ext | Ext |
+| F25 | Terminal | `worker/terminal/` | Out | Out |
+| F26 | Conductive message text, and the title and start events | `runner/agent-input.md`, `reports/` | Ext | Ext |
 | F27 | Boat restore marker and re-watch | `runner/behavior.md` | In | In, `boat` feature |
-| F28 | Out-of-memory unit settings | `conductive-runner.service` | Out, as a deployment doc | Open |
+| F28 | Out-of-memory unit settings | `conductive-runner.service` | Out, as a deployment doc | Out, as a deployment doc |
 | F29 | First-start measure tool | helper `measure.ts` | In | In |
-| F30 | Backend tool relay: tools that the backend defines reach the agent over the runner connection, with no backend token in the agent environment | `crates/cnd-tools/` | In | Open |
-| F31 | App notes: the backend tells a running agent about a change, with read receipts | `engine/notices.rs` | In | Open |
-| F32 | Changed files of each turn on `turn.completed`, with the omitted count and the unavailable mark | `repository/checkpoint.rs` | In | Open |
-| F33 | Receiver refusal markers for a too-large, invalid, or not-active event, and the report repair request | `docs/protocol/agent-runner.md` | In | Open |
-| F34 | Rollback of a release that never gets a `welcome` | `docs/protocol/sandbox-software.md` | In, with F20 | Open |
+| F30 | Backend tool relay: tools that the backend defines reach the agent over the runner connection, with no backend token in the agent environment | `crates/cnd-tools/` | In | In |
+| F31 | App notes: the backend tells a running agent about a change, with read receipts | `engine/notices.rs` | In | In |
+| F32 | Changed files of each turn on `turn.completed`, with the omitted count and the unavailable mark | `repository/checkpoint.rs` | In | In |
+| F33 | Receiver refusal markers for a too-large, invalid, or not-active event, and the report repair request | `docs/protocol/agent-runner.md` | In | In |
+| F34 | Rollback of a release that never gets a `welcome` | `docs/protocol/sandbox-software.md` | In, with F20 | In, with F20 |
 
 - **Severity:** High. **Effort:** Large.
 - **Source:** Design.
@@ -160,10 +159,12 @@ adopter fills), **Side** (the sidecar or the receiver owns it), **Out**.
   Run, F19 to Side, and F21 to F24 and F26 to Ext. Ext applies only while
   Conductive adoption stays a goal. Otherwise those rows are Out.
 - **Action:** Ask the user, because the user asked to choose this scope.
+- **Answer:** The **Rec** column, 28 November 2026.
 
 ### Decision 7. Where updates come from, and how they are trusted
 
-Status: open.
+Status: answered. On 28 November 2026 the user chose D with H. The user
+noted that the library can turn self-update off, so it is optional.
 
 - **Severity:** High. **Effort:** Medium.
 - **Source:** Design.
@@ -227,7 +228,8 @@ Status: open.
 
 ### Decision 8. Which platforms the runner supports
 
-Status: open. The options check of 27 November 2026 found this gap.
+Status: answered. The options check of 27 November 2026 found this gap. On
+28 November 2026 the user chose B: Linux first, and macOS for the core.
 
 - **Severity:** High. **Effort:** Medium.
 - **Source:** Design.
@@ -406,9 +408,10 @@ Write the docs that state the requirements and the decisions above.
       filter.
 - [ ] Write `docs/files-and-stats.md`: the roots, the reports, the limits,
       and the stats.
-- [ ] Write `docs/updates.md` after Decision 7 has an answer.
-- [ ] Write the supported platforms in `docs/architecture.md` after
-      Decision 8 has an answer.
+- [ ] Write `docs/updates.md`: the signed manifest, the keys of the build,
+      the refusals, rollback, and the off switch (Decision 7).
+- [ ] Write the supported platforms in `docs/architecture.md`: Linux, and
+      macOS for the core (Decision 8).
 - [ ] Write `README.md` with the purpose, the crates, and a Provenance
       section with the Conductive source commit.
 
@@ -463,7 +466,9 @@ Depends on: 5
 - [ ] Add the agent driver trait and a fake driver for tests.
 - [ ] Add the output filter for turn tokens and secret values (F5).
 - [ ] Add app notes and their read receipts (F31).
-- [ ] Add the extension point if Decision 1 chooses Ext for any row.
+- [ ] Add the extension point for the Ext rows: prefixed commands and
+      events agreed in `hello`, a reporter trait, and a hook at agent start
+      (Decision 1 E).
 - [ ] Add `agent-runner run` in `runner-cli`.
 - [ ] Add an end-to-end test with the receiver and the fake driver.
 
@@ -507,7 +512,7 @@ Depends on: 6
       turn token.
 - [ ] Proxy Anthropic and OpenAI requests with the real login.
 - [ ] Refresh the Claude and ChatGPT OAuth tokens.
-- [ ] Add the GitHub credential helper, as Decision 1 chooses for F19.
+- [ ] Add the GitHub credential helper, in the sidecar (F19 Side).
 
 ## Milestone 11: Secrets
 
@@ -521,41 +526,43 @@ Depends on: 6
 
 ## Milestone 12: Files
 
-Depends on: 6, Decision 8
+Depends on: 6
 
 - [ ] Add roots, tree snapshots, Git changes, reads, and diffs (F15).
 - [ ] Add file watches and their limits, behind a platform trait.
 - [ ] Add the changed files of each turn (F32).
 - [ ] Add `attachment.put` and the attachment folder (F9).
-- [ ] Add the `.context/` setup, as Decision 1 chooses for F18.
+- [ ] Add the `.context/` setup, as a runtime setting (F18 Run).
 
 ## Milestone 13: Stats
 
-Depends on: 6, Decision 8
+Depends on: 6
 
 - [ ] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
-      platform trait. Add macOS if Decision 8 chooses it.
+      platform trait. Add macOS (Decision 8).
 - [ ] Send `stats.updated` on an interval and on `stats.read`.
 
 ## Milestone 14: Optional reports
 
-Depends on: 12, Decision 8
+Depends on: 12
 
-- [ ] Add the listening-port report, as Decision 1 chooses for F16.
+- [ ] Add the listening-port report, as a runtime setting (F16 Run).
 - [ ] Add the skills report, `skill.read`, and the Codex skill input, as
-      Decision 1 chooses for F17a.
-- [ ] Add org skills, as Decision 1 chooses for F17b.
+      a runtime setting (F17a Run).
+- [ ] Add org skills, behind the `org-skills` Cargo feature (F17b Opt).
 
 ## Milestone 15: Self-update
 
-Depends on: 6, Decisions 7 and 8
+Depends on: 6
 
 - [ ] Check the manifest, download changed parts, and stage them (F20).
 - [ ] Apply at the next start, go back after a failed start, and swap when
       idle.
 - [ ] Go back when a new release gets no `welcome` in time (F34).
-- [ ] Add the trust check that Decision 7 chooses, before any downloaded
-      code runs.
+- [ ] Check the signed manifest against the keys of the build before any
+      downloaded code runs (Decision 7 D).
+- [ ] Add the setting that turns self-update off, for a host that ships
+      the runner (Decision 7 H).
 
 ## Milestone 16: Provider features and measure tool
 

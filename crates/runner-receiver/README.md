@@ -1,21 +1,44 @@
 # runner-receiver
 
-Backends use this crate to communicate with runners over a transport.
+Backends use `runner-receiver` to accept connections from runners and
+exchange typed protocol messages. The crate re-exports `runner-protocol`
+as `protocol`, `runner-transport` as `transport`, and the `async_trait`
+attribute for implementing its traits.
 
 ## Responsibilities
 
-- Accept connections, confirm and deduplicate events, and give backends
-  typed events and commands.
+- Hand the runner's hello and any WebSocket bearer to backend policy.
+- Commit each numbered event or refusal with its cursor and confirm it.
+- Track turn ends, assemble tool details, and request report repairs.
 
 ## What This Crate Does
 
-The library builds with no public API.
+Implement `Acceptance` to authorize the runner and choose the welcome
+options. Call `Receiver::accept` on a Tokio runtime with the accepted
+transport, an `Arc<dyn RunnerStore>`, and the policy. Pass the token from
+`transport::websocket::AcceptedWebSocket` for a WebSocket, or `None` for
+a local transport. Use `Receiver::next` for committed event notifications
+and connection-local replies. Clone `CommandSender` to send typed commands
+while reading notifications.
+
+Implement `RunnerStore` with a transaction per receipt. `RunnerState`
+provides the transitions for the cursor, turn identities, pending tool
+details, file report revisions, and repair commands. Commit the updated
+state and `StoredReceipt` together. The receipt history is the durable
+source for application processing after a restart and across overlapping
+connections. Apply a multipart file report when its final accepted part
+arrives, using the stored parts of that revision. `EventDelivery::ended_turn`
+identifies the first end, including one recorded by a refusal.
 
 ## Quick Start
 
 ```bash
-cargo check --locked -p runner-receiver
+cargo run --locked -p runner-receiver --example memory_backend
 ```
+
+The example connects a simulated runner to a `MemoryStore` over an
+in-process pipe and shows the handshake, typed commands, confirmation,
+deduplication, and repair of a refused report.
 
 ## Development
 
@@ -25,7 +48,10 @@ cargo test --locked -p runner-receiver
 
 ### Key Code
 
-- [src/lib.rs](src/lib.rs) is the library root.
+- [`Receiver`](src/receiver.rs) accepts a hello and exposes the notification stream.
+- [`RunnerStore` and `RunnerState`](src/store.rs) define the storage boundary and receipt transitions.
+- [`CommandSender`](src/command.rs) sends commands and registers new turn identities.
+- [`MemoryStore`](src/memory.rs) implements the storage boundary for tests and examples.
 
 ### Related Docs
 

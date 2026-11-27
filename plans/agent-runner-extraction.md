@@ -520,12 +520,12 @@ Depends on: 3
 
 Depends on: 4
 
-- [ ] Accept a connection, check `hello`, and send `welcome` (F7).
-- [ ] Confirm stored events, drop duplicates, and keep the cursor through a
+- [x] Accept a connection, check `hello`, and send `welcome` (F7).
+- [x] Confirm stored events, drop duplicates, and keep the cursor through a
       storage trait (F1).
-- [ ] Store and confirm refusal markers (F33).
-- [ ] Give typed events and a command sender to the backend.
-- [ ] Add an in-memory example backend.
+- [x] Store and confirm refusal markers (F33).
+- [x] Give typed events and a command sender to the backend.
+- [x] Add an in-memory example backend.
 
 ## Milestone 6: Runner core with a fake agent
 

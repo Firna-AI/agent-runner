@@ -1,0 +1,110 @@
+//! Send typed backend commands on an accepted connection.
+
+use std::sync::Weak;
+
+use runner_protocol::codec::{self, Message};
+use runner_protocol::commands::{BuiltinCommand, Command};
+use runner_protocol::files::reports::RefreshReport;
+use runner_protocol::handshake::{Capability, KnownCapability};
+use runner_protocol::ids::{ThreadId, TurnId};
+
+use crate::connection::Connection;
+use crate::error::Error;
+use crate::store::ThreadCommand;
+
+/// A cloneable handle for sending commands while its receiver is connected.
+#[derive(Clone)]
+pub struct CommandSender(pub(crate) Weak<Connection>);
+
+impl CommandSender {
+    /// Send and flush one typed command. `turn` and `stop` record the target
+    /// identity first, so a runner reply can be recognized as soon as it arrives.
+    pub async fn send(&self, command: Command) -> Result<(), Error> {
+        let connection = self.0.upgrade().ok_or(Error::Closed)?;
+        connection.while_open(send(&connection, command)).await?
+    }
+}
+
+async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
+    let target = match &command {
+        Command::Builtin(command) => {
+            if let Some(capability) = required_capability(command)
+                && !connection
+                    .hello
+                    .capabilities
+                    .contains(&Capability::Known(capability))
+            {
+                return Err(Error::CapabilityNotOffered);
+            }
+            thread_target(command)
+        }
+        Command::Extension(command) => {
+            if !connection
+                .welcome
+                .extensions
+                .iter()
+                .any(|extension| extension.as_str() == command.message_type.extension_name())
+            {
+                return Err(Error::ExtensionNotActive);
+            }
+            None
+        }
+    };
+    let message = Message::Command(command);
+    let _order = connection.command_order.lock().await;
+    if let Some(target) = target {
+        if target.register_turn.is_some()
+            && let Err(source) = codec::encode(&message)
+        {
+            return Err(Error::CommandEncoding(source));
+        }
+        match connection
+            .store
+            .prepare_command(
+                &connection.hello.runner_id,
+                &connection.hello.stream_id,
+                &target,
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return Err(Error::ReadOnlyThread),
+            Err(source) => {
+                connection.close();
+                return Err(Error::Store(source));
+            }
+        }
+    }
+    connection.send(&message).await
+}
+
+fn thread_target(command: &BuiltinCommand) -> Option<ThreadCommand> {
+    let (thread, turn): (&ThreadId, Option<&TurnId>) = match command {
+        BuiltinCommand::Turn(command) => (&command.thread_id, Some(&command.turn_id)),
+        BuiltinCommand::Stop(command) => (&command.thread_id, Some(&command.turn_id)),
+        BuiltinCommand::Message(command) => (&command.thread_id, None),
+        BuiltinCommand::Interrupt(command) => (&command.thread_id, None),
+        BuiltinCommand::Settings(command) => (&command.thread_id, None),
+        BuiltinCommand::Notice(command) => (&command.thread_id, None),
+        BuiltinCommand::AttachmentPut(command) => (&command.thread_id, None),
+        _ => return None,
+    };
+    Some(ThreadCommand {
+        thread_id: thread.clone(),
+        register_turn: turn.cloned(),
+    })
+}
+
+fn required_capability(command: &BuiltinCommand) -> Option<KnownCapability> {
+    match command {
+        BuiltinCommand::AttachmentPut(_) => Some(KnownCapability::Attachments),
+        BuiltinCommand::SkillRead(_) => Some(KnownCapability::Skills),
+        BuiltinCommand::UpdateCheck(_) => Some(KnownCapability::Update),
+        BuiltinCommand::ReportRefresh(command) => match command.report {
+            RefreshReport::Ports => Some(KnownCapability::Ports),
+            RefreshReport::Skills => Some(KnownCapability::Skills),
+            _ => None,
+        },
+        _ => None,
+    }
+}

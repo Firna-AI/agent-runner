@@ -658,8 +658,15 @@ dependencies = [
 name = "runner-receiver"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "runner-protocol",
  "runner-transport",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "unimock",
+ "uuid",
 ]
 
 [[package]]
@@ -845,6 +852,12 @@ dependencies = [
  "cpufeatures",
  "digest",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "shlex"
@@ -1092,6 +1105,15 @@ name = "utf8parse"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
+
+[[package]]
+name = "uuid"
+version = "1.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+dependencies = [
+ "sha1_smol",
+]
 
 [[package]]
 name = "wasi"

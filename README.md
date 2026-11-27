@@ -30,9 +30,9 @@ The runner:
 - Updates itself from signed releases on Linux. A host that ships the
   runner can turn this off.
 
-The work is in progress. `runner-protocol` and `runner-transport` are
-built. The other crates hold skeletons. The docs below state the
-requirements of each crate.
+The work is in progress. `runner-protocol`, `runner-transport`, and
+`runner-receiver` are built. The other crates hold skeletons. The docs below
+state the requirements of each crate.
 
 ## Crates
 

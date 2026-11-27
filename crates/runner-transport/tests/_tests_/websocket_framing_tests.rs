@@ -6,13 +6,65 @@ use runner_protocol::codec;
 use runner_protocol::ids::StreamId;
 use runner_protocol::limits::MAX_TRANSPORT_BYTES;
 use runner_transport::error::Error;
-use runner_transport::websocket::AcceptedWebSocket;
+use runner_transport::websocket::{self, AcceptedWebSocket};
+use tempfile::tempdir;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::{WebSocketStream, client_async};
+use tokio_tungstenite::tungstenite::handshake::server::Request;
+use tokio_tungstenite::{WebSocketStream, accept_hdr_async, client_async};
 
 use super::common::{accept_websocket, confirmation, loopback, transport_pair, within};
+
+#[tokio::test]
+async fn websocket_client_exchanges_frames_with_a_tungstenite_server() {
+    within(async {
+        let (listener, url) = loopback().await;
+        let url = format!("{url}?source=test");
+        let temp = tempdir().unwrap();
+        let token_file = temp.path().join("token");
+        tokio::fs::write(&token_file, "sample-client-token")
+            .await
+            .unwrap();
+        let to_client = confirmation(19);
+        let to_server = confirmation(20);
+        let client = async {
+            let runner = websocket::connect(&url, &token_file).await.unwrap();
+            let frame = runner.receive().await.unwrap().unwrap();
+            assert_eq!(frame.decode().unwrap(), to_client);
+            runner.send(&to_server).await.unwrap();
+        };
+        let server = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            #[expect(
+                clippy::result_large_err,
+                reason = "Tungstenite requires its HTTP response error in the handshake callback"
+            )]
+            let mut peer = accept_hdr_async(stream, |request: &Request, response| {
+                assert_eq!(
+                    request.uri().path_and_query().unwrap().as_str(),
+                    "/runner?source=test"
+                );
+                assert_eq!(
+                    request.headers()[AUTHORIZATION],
+                    "Bearer sample-client-token"
+                );
+                Ok(response)
+            })
+            .await
+            .unwrap();
+            let text = String::from_utf8(codec::encode(&to_client).unwrap()).unwrap();
+            peer.send(Message::Text(text.into())).await.unwrap();
+            let expected = String::from_utf8(codec::encode(&to_server).unwrap()).unwrap();
+            assert_eq!(
+                peer.next().await.unwrap().unwrap(),
+                Message::Text(expected.into())
+            );
+        };
+        tokio::join!(client, server);
+    })
+    .await;
+}
 
 #[tokio::test]
 async fn websocket_message_at_the_payload_limit_survives_the_upgrade_budget() {

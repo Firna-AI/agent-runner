@@ -11,7 +11,9 @@ repair of a refused report. The terms are those of the
 The receiver refuses an event for good for one of three reasons:
 
 - `too_large`: the envelope passes the event limit.
-- `invalid`: the receiver cannot read the event, or does not know its type.
+- `invalid`: the receiver cannot read the event or does not know its type,
+  or the event belongs to a capability or extension that `welcome` did
+  not accept.
 - `turn_not_active`: the event names a turn that the backend does not
   know. The backend knows each turn that it sent, and each subagent turn
   after its `turn.started`.

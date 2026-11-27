@@ -149,9 +149,14 @@ async fn websocket_rejects_an_http_request_target_with_a_fragment() {
         let mut peer = TcpStream::connect(listener.local_addr().unwrap())
             .await
             .unwrap();
-        peer.write_all(b"GET /runner#fragment HTTP/1.1\r\n")
-            .await
-            .unwrap();
+        peer.write_all(
+            b"GET /runner#fragment HTTP/1.1\r\nHost: localhost\r\n\
+              Upgrade: websocket\r\nConnection: Upgrade\r\n\
+              Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+              Authorization: Bearer sample-peer-token\r\n\r\n",
+        )
+        .await
+        .unwrap();
         let (stream, _) = listener.accept().await.unwrap();
 
         assert_eq!(

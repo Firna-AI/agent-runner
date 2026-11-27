@@ -100,6 +100,46 @@ async fn closes_without_welcome_when_policy_declines() {
 }
 
 #[tokio::test]
+async fn refuses_events_for_a_capability_and_an_extension_omitted_from_welcome() {
+    let (transport, mut peer) = pipe();
+    let mut hello = hello();
+    hello.capabilities = vec![Capability::Known(KnownCapability::Skills)];
+    hello.extensions = vec![ExtensionName::new("unaccepted").unwrap()];
+    peer.send(&Message::Hello(hello.clone())).await;
+    let mut receiver = bounded(Receiver::accept(
+        transport,
+        None,
+        Arc::new(MemoryStore::default()),
+        &Policy,
+    ))
+    .await
+    .unwrap();
+    let Some(Message::Welcome(welcome)) = peer.read().await else {
+        panic!("expected welcome");
+    };
+    assert!(welcome.capabilities.is_empty());
+    assert!(welcome.extensions.is_empty());
+
+    for (number, event, event_type) in [
+        (
+            1,
+            r#"{"type":"skills.updated","claude":[],"codex":[]}"#,
+            "skills.updated",
+        ),
+        (2, r#"{"type":"ext.unaccepted.updated"}"#, "unknown"),
+    ] {
+        peer.send_event_json(&hello, number, event).await;
+        let marker = refused(
+            delivery(&mut receiver).await,
+            event_type,
+            RefusalReason::Invalid,
+        );
+        assert_eq!(marker.event_number.get(), number);
+        peer.confirm(&hello, number).await;
+    }
+}
+
+#[tokio::test]
 async fn overlapping_connections_commit_once_and_confirm_the_current_cursor() {
     let store = Arc::new(MemoryStore::default());
     let hello = hello();

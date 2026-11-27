@@ -10,6 +10,7 @@ mod bearer;
 mod frame;
 mod line;
 mod tls;
+mod upgrade;
 mod upgrade_io;
 mod websocket_io;
 mod writer;

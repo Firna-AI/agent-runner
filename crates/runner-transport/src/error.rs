@@ -40,7 +40,7 @@ pub enum Error {
     /// The address is not a supported WebSocket URL.
     #[error("[runner-transport] invalid WebSocket URL")]
     InvalidWebSocketUrl,
-    /// The peer sent an invalid HTTP upgrade request line.
+    /// The peer sent an invalid WebSocket upgrade request.
     #[error("[runner-transport] invalid WebSocket upgrade request")]
     InvalidUpgradeRequest,
     /// An unencrypted WebSocket URL did not name a loopback host.

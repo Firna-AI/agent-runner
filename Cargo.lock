@@ -724,9 +724,12 @@ name = "runner-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64",
  "futures",
  "http",
+ "httparse",
  "log",
+ "ring",
  "runner-protocol",
  "rustls-native-certs",
  "tempfile",
@@ -1092,10 +1095,8 @@ dependencies = [
  "httparse",
  "rand",
  "ring",
- "rustls-pki-types",
  "simdutf8",
  "tokio",
- "tokio-rustls",
  "tokio-util",
 ]
 

@@ -20,7 +20,7 @@ use runner_receiver::{Error, MemoryStore, Receiver, StoredEvent, TurnStatus};
 
 use crate::support::{Peer, bounded, connected, delivery, envelope, hello, refused};
 
-fn turn(thread_id: &str, turn_id: &str) -> TurnContext {
+pub(super) fn turn(thread_id: &str, turn_id: &str) -> TurnContext {
     TurnContext {
         thread_id: ThreadId::new(thread_id).unwrap(),
         turn_id: TurnId::new(turn_id).unwrap(),
@@ -45,7 +45,7 @@ fn started(turn: &TurnContext) -> BuiltinEvent {
     })
 }
 
-async fn register(receiver: &Receiver, peer: &Peer, turn: &TurnContext) {
+pub(super) async fn register(receiver: &Receiver, peer: &Peer, turn: &TurnContext) {
     let command = Command::Builtin(BuiltinCommand::Turn(Box::new(TurnCommand {
         command_id: CommandId::new("start-turn").unwrap(),
         thread_id: turn.thread_id.clone(),
@@ -75,7 +75,7 @@ async fn register(receiver: &Receiver, peer: &Peer, turn: &TurnContext) {
     assert_eq!(peer.read().await, Some(Message::Command(command)));
 }
 
-async fn send_start(
+pub(super) async fn send_start(
     receiver: &mut Receiver,
     peer: &mut Peer,
     hello: &Hello,

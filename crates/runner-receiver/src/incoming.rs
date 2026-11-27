@@ -39,6 +39,20 @@ impl IncomingEvent {
     pub fn event_number(&self) -> PositiveCount {
         self.event_number
     }
+
+    fn refused(frame: &Frame, reason: RefusalReason) -> Result<Self, Error> {
+        let WireEvent {
+            envelope_type: WireEventType::Event,
+            stream_id,
+            event_number,
+            event,
+        } = read_object(frame.as_bytes()).ok_or(Error::UnreadableEvent)?;
+        Ok(Self {
+            stream_id,
+            event_number,
+            payload: Payload::Refused(EventHints::from_wire(event), reason),
+        })
+    }
 }
 
 pub(crate) enum Payload {
@@ -77,29 +91,19 @@ struct TurnFiles<'a> {
 impl Incoming {
     pub(crate) fn decode(frame: &Frame, welcome: &Welcome) -> Result<Self, Error> {
         let mut event = match frame.decode() {
-            Ok(Message::Event(envelope)) => IncomingEvent {
-                stream_id: envelope.header.stream_id.clone(),
-                event_number: envelope.header.event_number,
-                payload: if valid_event(&envelope.event, welcome, frame.as_bytes()) {
-                    Payload::Event(Box::new(envelope))
-                } else {
-                    Payload::Refused(
-                        EventHints::from_event(&envelope.event),
-                        RefusalReason::Invalid,
-                    )
-                },
-            },
+            Ok(Message::Event(envelope))
+                if valid_event(&envelope.event, welcome, frame.as_bytes()) =>
+            {
+                IncomingEvent {
+                    stream_id: envelope.header.stream_id.clone(),
+                    event_number: envelope.header.event_number,
+                    payload: Payload::Event(Box::new(envelope)),
+                }
+            }
+            Ok(Message::Event(_)) => IncomingEvent::refused(frame, RefusalReason::Invalid)?,
             Ok(Message::Reply(reply)) => return Ok(Self::Reply(reply)),
             Ok(_) => return Err(Error::UnexpectedMessage),
             Err(runner_transport::error::Error::Protocol { source }) => {
-                let wire: WireEvent<'_> =
-                    read_object(frame.as_bytes()).ok_or(Error::UnreadableEvent)?;
-                let WireEvent {
-                    envelope_type: WireEventType::Event,
-                    stream_id,
-                    event_number,
-                    event,
-                } = wire;
                 let reason = match source {
                     error::Error::TooLarge {
                         kind: SizeKind::Event,
@@ -107,11 +111,7 @@ impl Incoming {
                     } => RefusalReason::TooLarge,
                     _ => RefusalReason::Invalid,
                 };
-                IncomingEvent {
-                    stream_id,
-                    event_number,
-                    payload: Payload::Refused(EventHints::from_wire(event), reason),
-                }
+                IncomingEvent::refused(frame, reason)?
             }
             Err(source) => return Err(Error::Transport(source)),
         };

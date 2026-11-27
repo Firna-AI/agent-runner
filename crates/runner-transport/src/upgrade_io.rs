@@ -1,57 +1,71 @@
-//! Bound incoming bytes during the HTTP upgrade.
+//! Bound HTTP upgrade reads and carry buffered bytes into WebSocket framing.
 
-use std::io::{self, Cursor};
+use std::io::{self, Cursor, ErrorKind};
 use std::pin::Pin;
-use std::str;
 use std::task::{Context, Poll};
 
-use http::Uri;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader, ReadBuf, Take};
+use tokio::io::{
+    AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf,
+};
 
 use crate::error::{Error, Operation};
 
 pub(crate) const MAX_UPGRADE_BYTES: u64 = 32 * 1024;
 
+/// The connection and any frame bytes read with the HTTP headers.
 pub(crate) struct UpgradeIo<S> {
-    reader: Take<S>,
+    stream: S,
     prefix: Cursor<Vec<u8>>,
 }
 
-impl<S: AsyncRead + Unpin> UpgradeIo<S> {
-    pub(crate) fn new(stream: S) -> Self {
-        Self {
-            reader: stream.take(MAX_UPGRADE_BYTES),
-            prefix: Cursor::new(Vec::new()),
+/// Read through the blank line that terminates the HTTP headers.
+pub(crate) async fn read_head<S: AsyncRead + Unpin>(
+    stream: S,
+) -> Result<(UpgradeIo<S>, Vec<u8>), Error> {
+    let mut reader = BufReader::new(stream.take(MAX_UPGRADE_BYTES));
+    let mut head = Vec::new();
+    let mut started = false;
+    loop {
+        let line_start = head.len();
+        match reader.read_until(b'\n', &mut head).await {
+            Ok(0) if reader.get_ref().limit() == 0 => return Err(io_error(ErrorKind::InvalidData)),
+            Ok(0) => return Err(io_error(ErrorKind::UnexpectedEof)),
+            Ok(_) => {}
+            Err(error) => return Err(io_error(error.kind())),
+        }
+        if matches!(&head[line_start..], b"\r\n" | b"\n") {
+            if started {
+                break;
+            }
+        } else {
+            started = true;
         }
     }
 
-    /// Validate and replay the HTTP request line for the upgrade parser.
-    ///
-    /// The WebSocket library assumes its HTTP parser always yields a valid URI.
-    pub(crate) async fn server(stream: S) -> Result<Self, Error> {
-        let mut reader = BufReader::new(Self::new(stream));
-        let mut prefix = Vec::new();
-        if let Err(error) = reader.read_until(b'\n', &mut prefix).await {
-            return Err(Error::Io {
-                operation: Operation::Upgrade,
-                kind: error.kind(),
-            });
-        }
-        let target = str::from_utf8(&prefix)
-            .ok()
-            .and_then(|line| line.strip_prefix("GET "))
-            .and_then(|line| line.strip_suffix(" HTTP/1.1\r\n"));
-        if !target.is_some_and(|target| !target.contains('#') && target.parse::<Uri>().is_ok()) {
-            return Err(Error::InvalidUpgradeRequest);
-        }
-        prefix.extend_from_slice(reader.buffer());
-        let mut stream = reader.into_inner();
-        stream.prefix = Cursor::new(prefix);
-        Ok(stream)
-    }
+    let prefix = Cursor::new(reader.buffer().to_vec());
+    let stream = reader.into_inner().into_inner();
+    Ok((UpgradeIo { stream, prefix }, head))
+}
 
-    pub(crate) fn begin_frames(&mut self) {
-        self.reader.set_limit(u64::MAX);
+/// Write and flush an HTTP upgrade request or response.
+pub(crate) async fn write_head(
+    stream: &mut (impl AsyncWrite + Unpin),
+    bytes: &[u8],
+) -> Result<(), Error> {
+    if let Err(error) = stream.write_all(bytes).await {
+        return Err(io_error(error.kind()));
+    }
+    match stream.flush().await {
+        Ok(()) => Ok(()),
+        Err(error) => Err(io_error(error.kind())),
+    }
+}
+
+/// Convert an upgrade I/O error without retaining peer data.
+pub(crate) fn io_error(kind: ErrorKind) -> Error {
+    Error::Io {
+        operation: Operation::Upgrade,
+        kind,
     }
 }
 
@@ -64,27 +78,24 @@ impl<S: AsyncRead + Unpin> AsyncRead for UpgradeIo<S> {
         if self.prefix.position() < self.prefix.get_ref().len() as u64 {
             return Pin::new(&mut self.prefix).poll_read(context, buf);
         }
-        if self.reader.limit() == 0 && buf.remaining() != 0 {
-            return Poll::Ready(Err(io::ErrorKind::InvalidData.into()));
-        }
-        Pin::new(&mut self.reader).poll_read(context, buf)
+        Pin::new(&mut self.stream).poll_read(context, buf)
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for UpgradeIo<S> {
+impl<S: AsyncWrite + Unpin> AsyncWrite for UpgradeIo<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(self.reader.get_mut()).poll_write(context, buf)
+        Pin::new(&mut self.stream).poll_write(context, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(self.reader.get_mut()).poll_flush(context)
+        Pin::new(&mut self.stream).poll_flush(context)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(self.reader.get_mut()).poll_shutdown(context)
+        Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }

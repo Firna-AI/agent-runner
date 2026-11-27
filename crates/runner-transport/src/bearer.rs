@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use http::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use http::header::HeaderValue;
 use runner_protocol::sensitive::SensitiveString;
 use tokio::fs;
 use tokio::io::AsyncReadExt;
@@ -44,11 +44,9 @@ pub(crate) fn authorization(token: &SensitiveString) -> Result<HeaderValue, Erro
     Ok(header)
 }
 
-pub(crate) fn from_headers(headers: &HeaderMap) -> Result<SensitiveString, Error> {
-    let header = headers
-        .get(AUTHORIZATION)
-        .ok_or(Error::MissingBearerToken)?;
-    let Ok(value) = header.to_str() else {
+/// Read the bearer credential from the parsed header value.
+pub(crate) fn from_header(value: &[u8]) -> Result<SensitiveString, Error> {
+    let Ok(value) = str::from_utf8(value) else {
         return Err(Error::InvalidBearerToken);
     };
     let Some((scheme, token)) = value.split_once(' ') else {

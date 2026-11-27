@@ -6,7 +6,6 @@ use futures::{SinkExt, StreamExt};
 use runner_protocol::codec::Message;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Mutex;
-use tokio_websockets::upgrade;
 use tokio_websockets::{self, WebSocketStream};
 
 use crate::error::{Error, Operation};
@@ -65,16 +64,13 @@ impl<S: AsyncRead + AsyncWrite + Send + Unpin> Transport for WebSocketTransport<
     }
 }
 
-pub(crate) fn error(operation: Operation, failure: tokio_websockets::Error) -> Error {
+fn error(operation: Operation, failure: tokio_websockets::Error) -> Error {
     match failure {
         tokio_websockets::Error::PayloadTooLong { .. } => Error::FrameTooLarge,
         tokio_websockets::Error::Io(error) => Error::Io {
             operation,
             kind: error.kind(),
         },
-        tokio_websockets::Error::Upgrade(upgrade::Error::DidNotSwitchProtocols(status)) => {
-            Error::UpgradeRefused { status }
-        }
         _ => Error::WebSocket { operation },
     }
 }

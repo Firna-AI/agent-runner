@@ -5,19 +5,23 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 
 use http::Uri;
-use http::header::AUTHORIZATION;
+use http::header::HeaderValue;
 use runner_protocol::limits::MAX_TRANSPORT_BYTES;
 use runner_protocol::sensitive::SensitiveString;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, ToSocketAddrs};
-use tokio_websockets::{ClientBuilder, Config, Limits, MaybeTlsStream, ServerBuilder};
+use tokio_websockets::{ClientBuilder, Config, Limits, ServerBuilder};
 
 use crate::bearer;
 use crate::error::{Error, Operation};
 use crate::frame::Transport;
 use crate::tls;
-use crate::upgrade_io::UpgradeIo;
-use crate::websocket_io::{self, WebSocketTransport};
+use crate::upgrade;
+use crate::websocket_io::WebSocketTransport;
+
+#[cfg(test)]
+#[path = "_tests_/websocket_upgrade_tests.rs"]
+mod websocket_upgrade_tests;
 
 /// Dial a WebSocket endpoint with the runner token from a file.
 ///
@@ -28,23 +32,30 @@ pub async fn connect(url: &str, token_file: &Path) -> Result<Box<dyn Transport>,
     let Endpoint { uri, address } = Endpoint::parse(url)?;
     let token = bearer::read_token(token_file).await?;
     let header = bearer::authorization(&token)?;
-    let client = match ClientBuilder::from_uri(uri)
+    match address {
+        Address::Loopback(addresses) => {
+            connect_stream(dial(addresses.as_slice()).await?, &uri, &header).await
+        }
+        Address::Secure { host, port } => {
+            let connector = tls::connector()?;
+            let stream = dial((host.as_str(), port)).await?;
+            let stream = tls::wrap(connector, host, stream).await?;
+            connect_stream(stream, &uri, &header).await
+        }
+    }
+}
+
+async fn connect_stream(
+    stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    uri: &Uri,
+    authorization: &HeaderValue,
+) -> Result<Box<dyn Transport>, Error> {
+    let stream = upgrade::client(stream, uri, authorization).await?;
+    let stream = ClientBuilder::new()
         .config(config())
         .limits(limits())
-        .add_header(AUTHORIZATION, header)
-    {
-        Ok(client) => client,
-        Err(_) => return Err(Error::InvalidBearerToken),
-    };
-
-    let stream = address.connect().await?;
-    match client.connect_on(UpgradeIo::new(stream)).await {
-        Ok((mut stream, _)) => {
-            stream.get_mut().begin_frames();
-            Ok(Box::new(WebSocketTransport::new(stream)))
-        }
-        Err(error) => Err(websocket_io::error(Operation::Upgrade, error)),
-    }
+        .take_over(stream);
+    Ok(Box::new(WebSocketTransport::new(stream)))
 }
 
 /// An upgraded connection and the bearer credential presented by its peer.
@@ -72,27 +83,11 @@ impl fmt::Debug for AcceptedWebSocket {
 pub async fn accept(
     stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
 ) -> Result<AcceptedWebSocket, Error> {
-    let stream = UpgradeIo::server(stream).await?;
-    let (token, mut stream) = match ServerBuilder::new()
+    let (stream, token) = upgrade::server(stream).await?;
+    let stream = ServerBuilder::new()
         .config(config())
         .limits(limits())
-        .accept(stream)
-        .await
-    {
-        Ok((request, stream)) => {
-            let token = bearer::from_headers(request.headers())?;
-            (token, stream)
-        }
-        Err(error) => return Err(websocket_io::error(Operation::Upgrade, error)),
-    };
-
-    if let Err(error) = stream.get_mut().flush().await {
-        return Err(Error::Io {
-            operation: Operation::Upgrade,
-            kind: error.kind(),
-        });
-    }
-    stream.get_mut().begin_frames();
+        .serve(stream);
     Ok(AcceptedWebSocket {
         token,
         transport: Box::new(WebSocketTransport::new(stream)),
@@ -144,24 +139,6 @@ impl Endpoint {
 enum Address {
     Secure { host: String, port: u16 },
     Loopback(Vec<SocketAddr>),
-}
-
-impl Address {
-    async fn connect(self) -> Result<MaybeTlsStream<TcpStream>, Error> {
-        match self {
-            Self::Loopback(addresses) => {
-                Ok(MaybeTlsStream::Plain(dial(addresses.as_slice()).await?))
-            }
-            Self::Secure { host, port } => {
-                let connector = tls::connector()?;
-                let stream = dial((host.as_str(), port)).await?;
-                match connector.wrap(&host, stream).await {
-                    Ok(stream) => Ok(stream),
-                    Err(error) => Err(websocket_io::error(Operation::Upgrade, error)),
-                }
-            }
-        }
-    }
 }
 
 async fn dial(address: impl ToSocketAddrs) -> Result<TcpStream, Error> {

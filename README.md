@@ -30,9 +30,9 @@ The runner:
 - Updates itself from signed releases on Linux. A host that ships the
   runner can turn this off.
 
-The work is in progress. The crates hold skeletons, and
-[the extraction plan](plans/agent-runner-extraction.md) gives what each
-milestone adds. The docs below state the requirements of each crate.
+The work is in progress. `runner-protocol` holds the wire types. The
+other crates are still skeletons. The docs below state the requirements
+of each crate.
 
 ## Crates
 

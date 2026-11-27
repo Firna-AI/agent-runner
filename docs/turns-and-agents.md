@@ -98,8 +98,8 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 
 ### Notes
 
-- An app note is a line of text from the backend for the agent, with an
-  `id`. It is not a message of a person.
+- An app note holds an `id` and a `text`, a line of text from the backend
+  for the agent. It is not a message of a person.
 - `notice` gives notes to the running turn that it names. It never starts
   a turn. A `notice` for a turn that is not running changes nothing.
 - The `notices` of a `turn` reach the agent in the prompt of its message,
@@ -149,9 +149,10 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   process of the thread gets the saved text exactly, also after a restart.
 - The agent gets the instructions in addition to the default instructions
   of its program.
-- `mcpServers` gives the MCP servers of the turn by name. A stdio server
-  has `command`, `args`, and `env`. An HTTP server has `url` and
-  `headers`.
+- `mcpServers` is an object that maps each name to an MCP server of the
+  turn. A stdio server has `command`, `args`, and `env`. An HTTP server
+  has `url` and `headers`. `args` is an array of strings. `env` and
+  `headers` map names to string values.
 - Each agent process also gets the runner server, named `agent-runner`.
   The runner ignores a `mcpServers` entry of that name, with a warning.
 - `agents.mcp_file` names a JSON file with an `mcpServers` object, such as

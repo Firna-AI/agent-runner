@@ -109,7 +109,8 @@ the agent environment.
   a tool named `run_with_secrets`, with a warning.
 - Each agent process lists the tools of the last `welcome` at its start.
 - A call of a backend tool sends `tool.call` with `callId`, `threadId`,
-  `turnId`, `name`, and `input`, the arguments of the call.
+  `turnId`, `name`, and `input`, a JSON object with the arguments of the
+  call.
 - The backend answers with `tool.result`. It holds `callId`, `text`, and
   an optional `isError` boolean.
 - The call waits for its result until the end of its turn. A result for

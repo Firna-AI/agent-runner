@@ -40,8 +40,8 @@ Gate: setting `skills.enabled`. Capability `skills`.
 - The Claude list holds each `.claude/skills/<folder>/SKILL.md` of the
   first root. The front matter gives the name and the description, else
   the folder name and the first line of text.
-- `disable-model-invocation: true` sets `manualOnly`. A skill whose
-  `user-invocable` is not true stays out.
+- `disable-model-invocation: true` sets `manualOnly` to true. A skill
+  whose `user-invocable` is not true stays out.
 - The Codex list is the `skills/list` answer of `codex app-server` in the
   first root. With no answer in 5 seconds, it holds each `SKILL.md` with a
   `description` below `.agents/skills` and `.codex/skills`, to a depth of
@@ -55,9 +55,10 @@ Gate: setting `skills.enabled`. Capability `skills`.
 - The runner sends the report after each connect, after each change of a
   list, and for `report.refresh` of kind `skills`.
 - `skill.read` holds `agent`, `name`, and `maxBytes`. `skill.read.result`
-  holds the `commandId`, and `ok` with the `text` of the `SKILL.md`, or an
-  `error`. The codes are `skill_not_found`, `skill_too_large`, and
-  `skill_unavailable`. A read keeps at most 1 MiB.
+  holds `commandId` and `ok` at its top level. With `ok: true`, it holds
+  the `text` of the `SKILL.md`. With `ok: false`, it holds an `error`.
+- The `error` holds `code` and `message`. The codes are `skill_not_found`,
+  `skill_too_large`, and `skill_unavailable`. A read keeps at most 1 MiB.
 - A skill text is `/` and a skill name at the start of the message text,
   or after white space, outside code. Codex gets one skill input item with
   the `SKILL.md` path for each distinct such skill of its list.

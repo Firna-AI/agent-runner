@@ -39,8 +39,8 @@ skills.
   A path into a `.git` folder gets `file_unavailable`.
 - A path or a base branch keeps its real value, so that file commands can
   use it. When the [output filter](secrets.md#the-output-filter) changes
-  such a value, the entry also carries `displayPath` or
-  `displayBaseBranch` with the masked text.
+  such a value, its object also carries `displayPath`,
+  `previousDisplayPath`, or `displayBaseBranch` with the masked text.
 
 ## File reports
 
@@ -49,8 +49,8 @@ Three events carry the file reports of each root:
 - `files.snapshot` is one part of a full report. Its `report` is `tree` or
   `changes`.
 - `files.changed` is a delta of the tree.
-- `files.unavailable` says that the last scan of the root failed. The
-  backend keeps the last complete reports of that root.
+- `files.unavailable` holds only the `rootId` of a root whose last scan
+  failed. The backend keeps the last complete reports of that root.
 
 | `files.snapshot` field | Report | Meaning |
 | --- | --- | --- |
@@ -58,9 +58,9 @@ Three events carry the file reports of each root:
 | `entries` | `tree` | Each entry: `path`, `name`, `kind`, and `change` or null. `kind` is `file` or `directory`. |
 | `omittedEntryCount` | `tree` | The entries that the scan found and the report left out. |
 | `baseBranch` | `changes` | The base branch, or null with no base. |
-| `files` | `changes` | Each changed file: `path`, optional `previousPath`, `change`, `added`, `removed`, and `uncommitted`. |
+| `files` | `changes` | Each changed file: `path`, optional `previousPath`, `change`, the `added` and `removed` line counts, and `uncommitted`. |
 | `summary`, `omitted` | `changes` | The `files`, `added`, and `removed` totals of the listed and of the omitted files. |
-| `unpushedCommits`, `uncommittedFileCount` | `changes` | The commits that no remote branch holds, and the entries of `git status`. |
+| `unpushedCommits`, `uncommittedFileCount` | `changes` | The number of commits that no remote branch holds, and of the entries of `git status`. |
 
 ```json
 {"type":"files.snapshot","rootId":"repo","report":"tree","revision":7,
@@ -70,13 +70,15 @@ Three events carry the file reports of each root:
 ```
 
 - `change` is `added`, `modified`, `deleted`, `renamed`, or `untracked`.
-- `uncommitted` marks a file with changes in the index or the work tree.
+- `uncommitted` is true for a file with changes in the index or the work
+  tree.
 - The tree of a Git root lists the tracked files and the untracked files
   that Git does not ignore, with their folders. The tree of another root
   lists each entry except `.git` folders.
 - `files.changed` holds `rootId`, `revision`, `changes`, and an optional
-  new `omittedEntryCount`. Each change is an `upsert` of an `entry`, a
-  `remove` of a `path`, or a `move` from a `previousPath` to an `entry`.
+  new `omittedEntryCount`. Each change has an `operation`: `upsert` with
+  an `entry`, `remove` with a `path`, or `move` with a `previousPath` and
+  an `entry`.
 - An upsert of an unchanged entry says that the content of its path
   changed. So does a remove of a path that the tree does not list.
   Reason: the backend then reads that path again, and the tree does not
@@ -134,8 +136,8 @@ Three events carry the file reports of each root:
   minus the kept count.
 - `filesUnavailable: true` says that the runner cannot tell which files
   the turn changed. With the mark, `files` is empty and
-  `omittedFileCount` is 0. Without the mark, an empty list means no
-  change.
+  `omittedFileCount` is 0. Without the mark, the field is absent, and an
+  empty list means no change.
 - The mark comes in these cases:
   - a failed read
   - a restart that ends a started turn
@@ -147,23 +149,23 @@ Three events carry the file reports of each root:
 
 ## Reads and diffs
 
-- `files.read` holds `rootId`, `path`, and `maxBytes`. The runner answers
-  with `files.read.result`, which holds the `commandId` and a result.
-- A good result has `ok: true` and a `file` with `path`, `mediaType`,
-  `sizeBytes`, `encoding`, and `content`. The `encoding` is `utf-8` for
-  UTF-8 text, else `base64`.
-- A failed result has `ok: false` and an `error` with `code` and
-  `message`. The codes are `file_not_found`, `file_unavailable`, and
-  `file_too_large`. A `file_too_large` error also gives `sizeBytes` and
-  `limitBytes`.
+- `files.read` holds `rootId`, `path`, and `maxBytes`. `files.diff` holds
+  `rootId`, `path`, and an optional `baseBranch`.
+- The runner answers with `files.read.result` or `files.diff.result`. The
+  answer holds the `commandId` and a `result` object.
+- A good result has `ok: true` and a `file` or a `diff`. A failed result
+  has `ok: false` and an `error` with `code` and `message`. The codes are
+  `file_not_found`, `file_unavailable`, and `file_too_large`. A
+  `file_too_large` error also gives `sizeBytes` and `limitBytes`.
+- A `file` has `path`, `mediaType`, `sizeBytes`, `encoding`, and
+  `content`. The `encoding` is `utf-8` for UTF-8 text, else `base64`.
+- A `diff` has `path`, `baseBranch`, `oldContent`, `newContent`, the
+  `patch` text, and `binary`, true for a binary file. `baseBranch` is
+  null with no base. `oldContent` or `newContent` is null for a version
+  that is not available, such as the old version of a new file.
 - A read keeps at most 5 MiB, or 5,242,880 bytes, also when `maxBytes`
-  asks for more.
-- `files.diff` holds `rootId`, `path`, and an optional `baseBranch`. The
-  runner answers with `files.diff.result`. A good result has a `diff`
-  with `path`, `baseBranch`, `oldContent`, `newContent`, `patch`, and
-  `binary`.
-- Each version of a diff, and its patch, has the 5 MiB limit. A root that
-  is not a Git work tree gives `file_unavailable`.
+  asks for more. Each diff version and its patch have the same limit.
+- A diff in a root that is not a Git work tree gives `file_unavailable`.
 - A result that would pass the 8 MiB message limit of the transports gets
   `file_too_large`.
 - Reads and diffs do not wait for scans. Their results are not events.

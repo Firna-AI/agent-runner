@@ -10,11 +10,11 @@ messages of their areas, as the tables of
 
 ## Wire format
 
-- Each message is one JSON object in UTF-8. Its `type` field names it.
+- Each message is one compact UTF-8 JSON object. A `type` field names it.
 - Field names use camelCase. A type is lowercase words joined by dots,
   such as `turn.completed`.
-- Integers are JSON numbers from -(2^53 - 1) to 2^53 - 1. Counts are never
-  negative.
+- Integers are JSON numbers from -(2^53 - 1) to 2^53 - 1. Counts and
+  decimal measures are never negative.
 - Dates are Unix milliseconds. Decimal measures are JSON numbers. IDs are
   non-empty strings.
 - A reader ignores each field that it does not know. Reason: a new
@@ -34,9 +34,9 @@ One protocol runs over each transport (Decision 3). The
 - With stdio, a host program starts the runner. Commands come on standard
   input. Events and replies go to standard output. Logs go to standard
   error. With a Unix socket, the runner connects to `connection.socket`.
-- On stdio and on a Unix socket, each line holds one message in compact
-  JSON. These transports carry no runner token, because the host program
-  owns the pipe or the socket file.
+- On stdio and on a Unix socket, each line holds one message. These
+  transports carry no runner token, because the host program owns the
+  pipe or the socket file.
 - Each transport takes messages of up to 8 MiB, or 8,388,608 bytes.
 - After a failed or dropped connection, the runner connects again. The
   first delay is 1 second. Each later delay doubles, up to 30 seconds. A
@@ -98,7 +98,8 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 
 - This doc defines protocol version 1.
 - A change that a reader of the previous version cannot read gets a new
-  version. A new optional field or a new capability needs none.
+  version. A new optional field or a new capability needs none. So a
+  capability name that a reader does not know leaves its message valid.
 - The receiver accepts each version that it supports, and closes the
   connection on any other.
 
@@ -122,7 +123,10 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 
 - An extension is a set of commands and events of an adopter
   (Decision 1). Its message type is `ext.`, the extension name, a dot,
-  and its own name, such as `ext.acme.title.updated`.
+  and its own name, such as `ext.acme.title.updated`. Each part between
+  dots holds one or more lowercase ASCII letters and digits.
+- An extension event holds `type` and top-level fields that its
+  extension defines. An extension command also holds `commandId`.
 - An extension is active when the `hello` offers it and the `welcome`
   accepts it. Neither side sends a message of an extension that is not
   active.
@@ -196,7 +200,7 @@ turn records keep a resent `turn` or `stop` from acting twice.
 | `notice` | `threadId`, `turnId`, `notices` | Gives app notes to the running turn. |
 | `attachment.put` | See [Attachments](files-and-stats.md#attachments) | Writes one part of an attached file. |
 | `files.read`, `files.diff` | See [Reads and diffs](files-and-stats.md#reads-and-diffs) | Reads a file or a diff. |
-| `report.refresh` | `kind`, and `rootId` for a file report | Sends one full report again. |
+| `report.refresh` | `kind`: `tree` or `changes` with a `rootId`, or `ports` or `skills` | Sends one full report again. |
 | `stats.read` | None | Sends `stats.updated`. |
 | `secret.grant`, `secret.deny` | See [The request](secrets.md#the-request) | Answers a secret request. |
 | `tool.result` | See [Backend tools](secrets.md#backend-tools) | Answers a backend tool call. |
@@ -208,8 +212,6 @@ turn records keep a resent `turn` or `stop` from acting twice.
 - `credential` is [the turn credential](credential-sidecar.md#the-turn-credential):
   the gateway URL and the turn token of the agent. No command carries a
   real login.
-- `report.refresh` takes the kinds `tree`, `changes`, `ports`, and
-  `skills`.
 - Commands of one thread take effect in the order of arrival. Commands of
   different threads do not wait for each other. `stop` waits for no
   earlier command.
@@ -242,7 +244,8 @@ turn records keep a resent `turn` or `stop` from acting twice.
 - `tool` holds `id`, `name`, `kind`, `target`, `detail`,
   `omittedDetailBytes`, and `state`. `name` is the tool name of the agent.
   `kind` is `read`, `search`, `create`, `edit`, `run`, `computer`, or
-  `other`. `detail` is a string or null, as [Limits](#limits) says.
+  `other`. `target` is a string that names what the tool acts on, such as
+  a path. `detail` is a string or null, as [Limits](#limits) says.
   `state` is `running`, `done`, `stopped`, or `failed`.
 - [Turns](turns-and-agents.md#turns) gives the fields of `turn.completed`
   and `turn.failed`.
@@ -253,6 +256,8 @@ turn records keep a resent `turn` or `stop` from acting twice.
 
 - An event envelope holds at most 1 MiB, or 1,048,576 bytes, of compact
   UTF-8 JSON. A command holds at most the same.
+- A reader checks the limits of messages, commands, envelopes, and file
+  events against the received bytes, with white space and unknown fields.
 - The runner checks the envelope limit before the outbox gives an event a
   number. An event that does not fit gets no number. The runner sends
   `runner.warning` with the code `event_too_large`, and later events
@@ -269,9 +274,9 @@ turn records keep a resent `turn` or `stop` from acting twice.
   filter then cannot match. A lone UTF-16 surrogate becomes U+FFFD before
   the count and the cut.
 - A `tool.updated` that would pass the envelope limit goes as
-  `tool.detail.part` events. Part 1 carries the `tool` with a null
-  `detail`. Each part fits the envelope limit and never splits a code
-  point. The last part has `final: true`.
+  `tool.detail.part` events. Part 1 carries the `tool`, with a null
+  `detail` and an `id` equal to `toolId`. Each part fits the envelope
+  limit and never splits a code point. The last part has `final: true`.
 - The parts of one detail take their numbers together, in one save. When
   one part does not fit, no part gets a number.
 - The receiver joins the parts in number order. It gives the backend one

@@ -262,6 +262,50 @@ Status: answered. The options check of 27 November 2026 found this gap. On
 - **Action:** Ask the user, because the task message does not name the
   platforms.
 
+### Decision 9. How a turn token stops working after its turn
+
+Status: open. The Milestone 1 docs implementor found this gap on 28
+November 2026.
+
+- **Severity:** High. **Effort:** Medium.
+- **Source:** Implementation.
+- **Category:** Security.
+- **Location:** `docs/credential-sidecar.md`, under "Accepted risks".
+- **Background:** The backend signs each turn token with an expiry. The
+  sidecar checks the signature, the expiry, the agent, and the login. It
+  does not call the backend. A Claude turn can wait up to 30 days for
+  background work. Conductive's gateway refuses the token of a turn that
+  ended.
+- **Problem:** The sidecar cannot tell that a turn ended. A copy of a
+  token works until its expiry. Long background waits push backends to
+  long expiries.
+- **Impact if no action:** A process that copies a turn token, such as a
+  tool of a prompt injection, can use the real login for days after its
+  turn.
+- **Root question:** How does a turn token stop working when its turn
+  ends?
+- **Options:**
+  - **A.** Accept the risk, and document it. Effort: Small.
+  - **B.** At each turn end, the runner calls a revoke route of the
+    sidecar with that token. The sidecar keeps a deny list until each
+    expiry. A revoke can only remove access. A lost call leaves the risk
+    of A. Effort: Medium.
+  - **C.** Short expiries, such as 1 hour, and a `credential.renew`
+    command that gives a running turn a new token. The runner rewrites the
+    profile files of the agent. A backend that is offline ends long turns.
+    Effort: Medium.
+  - **D.** The sidecar asks the backend about each token, with a short
+    cache. The sidecar then needs the backend online. Effort: Medium.
+- **Left out:** None.
+- **Wider fix:** C. A token then never outlives its turn by more than one
+  short expiry, whatever the runner does.
+- **Previous examples:** Conductive `docs/protocol/model-gateway.md`, "The
+  turn token".
+- **Recommendation:** B. It closes the gap in the normal case with no new
+  backend duty. C can come later on top of B.
+- **Action:** Ask the user, because this sets the security model of the
+  logins.
+
 ## Design
 
 ### Crates
@@ -282,7 +326,7 @@ transport.
 | `runner-update` | Release manifest, download, staging, apply, rollback, and idle swap. |
 | `runner-receiver` | The backend library: handshake, confirms, deduplication, cursor storage trait, typed events, commands, secret approvals. |
 | `runner-sidecar` | The credential sidecar library and binary. |
-| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`. |
+| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`, `git-credential`. |
 | `xtask` | The gate: format, lint, tests, file length, smoke test. |
 
 The dependency direction: `runner-cli -> runner-core -> runner-protocol`,
@@ -319,6 +363,19 @@ depends on `runner-core`.
   No command carries a real login.
 - My call: the backend creates thread IDs and turn IDs, as the Conductive
   Worker does. Reason: the backend owns the order of user input.
+- My call, 28 November 2026: keep both `interrupt` and `stop`. `interrupt`
+  ends the current reply, and waiting messages then run. `stop` ends the
+  turn. Reason: Conductive has only Stop, but a steered turn holds several
+  replies, and a user can want to cut one reply only.
+- My call, 28 November 2026: the runner always sends full tool details in
+  parts, with a cap of 4 MiB for each detail. The cut keeps a prefix and
+  gives `omittedDetailBytes`. Reason: the state file is rewritten at each
+  save, so an unbounded detail in the outbox is costly. The 64 KiB cut of
+  Conductive is not kept.
+- My call, 28 November 2026: turn and agent behaviour moves from
+  `docs/protocol.md` to `docs/turns-and-agents.md`. Ports, skills, and org
+  skills move from `docs/files-and-stats.md` to `docs/optional-reports.md`.
+  Reason: both docs passed the length target of the `documentation` skill.
 
 ### Agent drivers
 
@@ -341,7 +398,7 @@ depends on `runner-core`.
 - My call: the backend signs each turn token with an Ed25519 key. The
   sidecar checks the signature, the expiry, the agent, and the login ID.
   Reason: the sidecar then needs no call to the backend for each request.
-- A Milestone 9 TODO checks which token prefixes `claude` and `codex` need,
+- A Milestone 10 TODO checks which token prefixes `claude` and `codex` need,
   as Conductive passes a token with the prefix of the real login kind.
 
 ### Secrets
@@ -481,6 +538,8 @@ Depends on: 6
 - [ ] Send the instructions (F8), attachments (F9), commit author (F12), and
       MCP servers (F13).
 - [ ] Map the effort, the fast mode, and the prompt cache setting.
+- [ ] Write the `runner-agents` README section that says how to check a new
+      version of `claude` or `codex`.
 
 ## Milestone 8: Claude steering and long turns
 
@@ -512,6 +571,9 @@ Depends on: 6
       turn token.
 - [ ] Proxy Anthropic and OpenAI requests with the real login.
 - [ ] Refresh the Claude and ChatGPT OAuth tokens.
+- [ ] Document how logins and their first sign-in reach the sidecar, in
+      `docs/credential-sidecar.md`.
+- [ ] Add the token revoke that Decision 9 chooses.
 - [ ] Add the GitHub credential helper, in the sidecar (F19 Side).
 
 ## Milestone 11: Secrets

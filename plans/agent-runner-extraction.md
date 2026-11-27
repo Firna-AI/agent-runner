@@ -481,12 +481,12 @@ Write the docs that state the requirements and the decisions above.
 
 Depends on: 1
 
-- [ ] Create the Cargo workspace, `rust-toolchain.toml`, and empty crates
+- [x] Create the Cargo workspace, `rust-toolchain.toml`, and empty crates
       with a `README.md` each.
-- [ ] Add `xtask` with `check`, `rust-file-length-lint`, and `smoke-test`,
+- [x] Add `xtask` with `check`, `rust-file-length-lint`, and `smoke-test`,
       as in the `sandbox` repository.
-- [ ] Add CI that runs `cargo xtask check`.
-- [ ] Write `AGENTS.md` with the commands, the repository rules, and the
+- [x] Add CI that runs `cargo xtask check`.
+- [x] Write `AGENTS.md` with the commands, the repository rules, and the
       review focus.
 
 ## Milestone 3: Protocol types

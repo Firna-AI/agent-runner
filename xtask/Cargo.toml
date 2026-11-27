@@ -1,0 +1,19 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[[test]]
+name = "file_length"
+path = "tests/_tests_/file_length_tests.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+unimock = "0.6.8"

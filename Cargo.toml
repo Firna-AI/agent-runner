@@ -1,0 +1,30 @@
+[workspace]
+members = [
+    "crates/runner-protocol",
+    "crates/runner-transport",
+    "crates/runner-core",
+    "crates/runner-agents",
+    "crates/runner-files",
+    "crates/runner-stats",
+    "crates/runner-update",
+    "crates/runner-receiver",
+    "crates/runner-sidecar",
+    "crates/runner-cli",
+    "xtask",
+]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+authors = ["Futex"]
+
+[workspace.dependencies]
+runner-protocol = { version = "0.1.0", path = "crates/runner-protocol" }
+runner-transport = { version = "0.1.0", path = "crates/runner-transport" }
+runner-core = { version = "0.1.0", path = "crates/runner-core" }
+runner-agents = { version = "0.1.0", path = "crates/runner-agents" }
+runner-files = { version = "0.1.0", path = "crates/runner-files" }
+runner-stats = { version = "0.1.0", path = "crates/runner-stats" }
+runner-update = { version = "0.1.0", path = "crates/runner-update" }

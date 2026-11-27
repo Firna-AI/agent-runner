@@ -1,0 +1,12 @@
+[package]
+name = "runner-agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+org-skills = []
+
+[dependencies]
+runner-core.workspace = true

@@ -1,0 +1,9 @@
+[package]
+name = "runner-stats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+runner-core.workspace = true

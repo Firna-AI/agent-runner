@@ -5,13 +5,12 @@ use std::future::Future;
 use std::sync::Arc;
 
 use runner_protocol::events::{BuiltinEvent, Event};
-use runner_protocol::ids::{MessageId, NoticeId};
-use runner_protocol::tool_details::ToolUpdated;
-use runner_protocol::turn_events::{AssistantCompleted, AssistantDelta, TurnContext, TurnStarted};
+use runner_protocol::ids::NoticeId;
+use runner_protocol::turn_events::{TurnContext, TurnStarted};
 use runner_protocol::turns::AgentChoice;
 use tokio::sync::{mpsc, watch};
 
-use crate::agent::{AgentEvent, AgentSession, AgentStart, ReplyOutput};
+use crate::agent::{AgentEvent, AgentSession, AgentStart};
 use crate::error::{AgentError, Error};
 use crate::link::Negotiated;
 use crate::services::ExtensionStart;
@@ -20,7 +19,9 @@ use crate::state::Change;
 use super::Shared;
 use super::child::Children;
 use super::end::{End, Failure};
-use super::steering::{Inputs, Steering};
+use super::intake::Intake;
+use super::output::emit_output;
+use super::steering::{Inputs, Steered};
 
 pub(super) struct TurnWorker {
     pub(super) shared: Arc<Shared>,
@@ -28,7 +29,8 @@ pub(super) struct TurnWorker {
     pub(super) read: BTreeSet<NoticeId>,
     pub(super) negotiated: Arc<Negotiated>,
     pub(super) stop: watch::Receiver<bool>,
-    pub(super) commands: mpsc::UnboundedReceiver<Steering>,
+    pub(super) commands: mpsc::UnboundedReceiver<Steered>,
+    pub(super) intake: Arc<Intake>,
 }
 
 impl TurnWorker {
@@ -40,7 +42,7 @@ impl TurnWorker {
             .initial
             .notices
             .retain(|note| filter.identity(note.id.as_str()).is_ok());
-        let inputs = Inputs::new(self.read, &mut self.request.initial);
+        let inputs = Inputs::new(self.read, &mut self.request.initial, self.intake.clone());
         let start = ExtensionStart {
             turn: turn.clone(),
             choice: choice.clone(),
@@ -60,7 +62,12 @@ impl TurnWorker {
         .await
         {
             Some(result) => result?,
-            None => return self.shared.finish(turn, End::Stopped, None).await,
+            None => {
+                return self
+                    .intake
+                    .finish(&self.shared, turn, End::Stopped, None, self.stop)
+                    .await;
+            }
         };
 
         let session = match until_stopped(
@@ -72,11 +79,22 @@ impl TurnWorker {
             Some(Ok(session)) => session,
             Some(Err(error)) => {
                 return self
-                    .shared
-                    .finish(turn, End::Failed(Failure::Agent(error)), None)
+                    .intake
+                    .finish(
+                        &self.shared,
+                        turn,
+                        End::Failed(Failure::Agent(error)),
+                        None,
+                        self.stop,
+                    )
                     .await;
             }
-            None => return self.shared.finish(turn, End::Stopped, None).await,
+            None => {
+                return self
+                    .intake
+                    .finish(&self.shared, turn, End::Stopped, None, self.stop)
+                    .await;
+            }
         };
         let mut running = Running {
             shared: self.shared,
@@ -84,13 +102,15 @@ impl TurnWorker {
             inputs,
             children: Children::default(),
             commands: self.commands,
-            stop: self.stop,
+            intake: self.intake,
         };
-        let started = running.started(choice).await;
-        let result = match started {
-            Ok(()) => running.run(&*session).await,
-            Err(error) => Err(error),
-        };
+        let result = until_stopped(&self.stop, async {
+            running.started(choice).await?;
+            running.run(&*session).await
+        })
+        .await
+        .unwrap_or(Ok(End::Stopped));
+        running.intake.close()?;
         let notes = session.close().await;
         let end = match result {
             Err(Error::Identity) => End::Failed(Failure::Agent(AgentError::Failed)),
@@ -100,12 +120,10 @@ impl TurnWorker {
             .inputs
             .receipt(&running.shared, &turn, notes)
             .await?;
-        let end = if *running.stop.borrow() {
-            End::Stopped
-        } else {
-            end
-        };
-        running.shared.finish(turn, end, checkpoint).await
+        running
+            .intake
+            .finish(&running.shared, turn, end, checkpoint, self.stop)
+            .await
     }
 }
 
@@ -114,8 +132,8 @@ struct Running {
     turn: TurnContext,
     inputs: Inputs,
     children: Children,
-    commands: mpsc::UnboundedReceiver<Steering>,
-    stop: watch::Receiver<bool>,
+    commands: mpsc::UnboundedReceiver<Steered>,
+    intake: Arc<Intake>,
 }
 
 impl Running {
@@ -146,12 +164,10 @@ impl Running {
 
     async fn run(&mut self, session: &dyn AgentSession) -> Result<End, Error> {
         loop {
-            let mut stop = self.stop.clone();
             let end = tokio::select! {
                 biased;
-                _ = stopped(&mut stop) => Some(End::Stopped),
                 command = self.commands.recv() => match command {
-                    Some(command) => self.inputs.steer(&self.shared, &self.turn, session, &self.stop, command).await?,
+                    Some(command) => self.inputs.steer(&self.shared, &self.turn, session, command).await?,
                     None => Some(End::Stopped),
                 },
                 event = session.next() => match event {
@@ -161,6 +177,7 @@ impl Running {
                 },
             };
             if let Some(end) = end {
+                self.intake.close()?;
                 return Ok(end);
             }
         }
@@ -199,18 +216,11 @@ impl Running {
             AgentEvent::NoticesRead(notes) => {
                 self.inputs.receipt(&self.shared, &self.turn, notes).await?
             }
-            AgentEvent::InputReady => {
-                return self
-                    .inputs
-                    .feed(&self.shared, &self.turn, session, &self.stop)
-                    .await;
+            AgentEvent::Idle if self.inputs.is_empty() && self.intake.close_if_idle()? => {
+                return Ok(Some(End::Finished(None)));
             }
-            AgentEvent::Idle if self.inputs.is_empty() => return Ok(Some(End::Finished(None))),
-            AgentEvent::Idle => {
-                return self
-                    .inputs
-                    .feed(&self.shared, &self.turn, session, &self.stop)
-                    .await;
+            AgentEvent::InputReady | AgentEvent::Idle => {
+                return self.inputs.feed(&self.shared, &self.turn, session).await;
             }
             AgentEvent::Finished(reason) => return Ok(Some(End::Finished(Some(reason)))),
             AgentEvent::Child(event) => {
@@ -221,49 +231,6 @@ impl Running {
         }
         Ok(None)
     }
-}
-
-pub(super) async fn emit_output(
-    shared: &Shared,
-    turn: &TurnContext,
-    output: ReplyOutput,
-    messages: &[MessageId],
-) -> Result<(), Error> {
-    let filter = &shared.services.filter;
-    let event = match output {
-        ReplyOutput::Thinking => BuiltinEvent::TurnThinking(turn.clone()),
-        ReplyOutput::Delta { id, text } => {
-            filter.identity(id.as_str())?;
-            BuiltinEvent::AssistantDelta(AssistantDelta {
-                turn: turn.clone(),
-                message_id: id,
-                text,
-            })
-        }
-        ReplyOutput::Completed {
-            id,
-            text,
-            mut answers,
-        } => {
-            filter.identity(id.as_str())?;
-            let mut seen = BTreeSet::new();
-            answers.retain(|id| messages.contains(id) && seen.insert(id.clone()));
-            BuiltinEvent::AssistantCompleted(AssistantCompleted {
-                turn: turn.clone(),
-                message_id: id,
-                text,
-                user_message_ids: answers,
-            })
-        }
-        ReplyOutput::Tool(tool) => {
-            filter.identity(tool.id.as_str())?;
-            BuiltinEvent::ToolUpdated(ToolUpdated {
-                turn: turn.clone(),
-                tool,
-            })
-        }
-    };
-    shared.emit(event).await
 }
 
 pub(super) async fn stopped(stop: &mut watch::Receiver<bool>) {

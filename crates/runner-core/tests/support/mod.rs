@@ -1,13 +1,13 @@
 //! In-process pipe connections and a host for tagged runner scenarios.
 
 mod driver;
+mod raw;
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use runner_core::protocol::codec::Message;
 use runner_core::protocol::commands::{BuiltinCommand, Command};
 use runner_core::protocol::credentials::{LoginKind, TurnCredential};
 use runner_core::protocol::events::BuiltinEvent;
@@ -24,21 +24,29 @@ use runner_core::{
     Services, Settings, async_trait,
 };
 use runner_receiver::{Acceptance, MemoryStore, Received, Receiver, StoredEvent, WelcomeOptions};
-use tokio::io::{AsyncWriteExt, DuplexStream, WriteHalf, duplex, sink, split};
+use tokio::io::{DuplexStream, WriteHalf, duplex, sink, split};
 use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 pub(crate) use self::driver::{Call, ScriptedDriver};
+pub(crate) use self::raw::{
+    begin_stdio, builtin, read, send_line, send_raw, send_wire, stats, welcome,
+};
 
 pub(crate) const TOKEN: &str = "test-turn-token-abcdef0123456789";
 
-struct Pipes(Mutex<mpsc::UnboundedReceiver<Connected>>);
+struct Pipes(Mutex<mpsc::UnboundedReceiver<Result<Connected, Error>>>);
 
 #[async_trait]
 impl Connector for Pipes {
     async fn connect(&self) -> Result<Connected, Error> {
-        self.0.lock().await.recv().await.ok_or(Error::Disconnected)
+        self.0
+            .lock()
+            .await
+            .recv()
+            .await
+            .ok_or(Error::Disconnected)?
     }
 }
 
@@ -70,19 +78,27 @@ impl Acceptance for Policy {
 }
 
 pub(crate) struct Host {
-    pipes: mpsc::UnboundedSender<Connected>,
+    pipes: mpsc::UnboundedSender<Result<Connected, Error>>,
     clock: Arc<TestClock>,
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Error>>,
 }
 
 impl Host {
-    pub(crate) fn spawn(disk: Arc<dyn Disk>, mut services: Services) -> Self {
+    pub(crate) fn spawn(disk: Arc<dyn Disk>, services: Services) -> Self {
+        Self::configured(disk, services, |_| {})
+    }
+
+    pub(crate) fn configured(
+        disk: Arc<dyn Disk>,
+        mut services: Services,
+        configure: impl FnOnce(&mut Settings),
+    ) -> Self {
         let clock = Arc::new(TestClock(Semaphore::new(0)));
         services.clock = clock.clone();
         let (pipes, input) = mpsc::unbounded_channel();
         let connector = Arc::new(Pipes(Mutex::new(input)));
-        let settings = Settings {
+        let mut settings = Settings {
             runner: RunnerSettings {
                 id: RunnerId::new("runner").unwrap(),
                 state_file: PathBuf::from("state.json"),
@@ -99,6 +115,7 @@ impl Host {
             skills: Default::default(),
             update: Default::default(),
         };
+        configure(&mut settings);
         let release = Release {
             version: "0.1.0".to_owned(),
             target: "test-target".to_owned(),
@@ -134,17 +151,25 @@ impl Host {
     ) -> (tokio::io::ReadHalf<DuplexStream>, WriteHalf<DuplexStream>) {
         let (left, right) = duplex(65_536);
         let (reader, writer) = split(left);
+        self.attach(stdio::attach(reader, writer), shutdown_on_eof);
+        split(right)
+    }
+
+    pub(crate) fn attach(&self, transport: Box<dyn Transport>, shutdown_on_eof: bool) {
         assert!(
             self.pipes
-                .send(Connected {
-                    transport: stdio::attach(reader, writer),
+                .send(Ok(Connected {
+                    transport,
                     bearer: None,
                     shutdown_on_eof,
-                })
+                }))
                 .is_ok(),
             "runner is still connecting"
         );
-        split(right)
+    }
+
+    pub(crate) fn fail_connection(&self, cause: Error) {
+        assert!(self.pipes.send(Err(cause)).is_ok());
     }
 
     pub(crate) async fn backend(&self, store: Arc<MemoryStore>) -> Receiver {
@@ -168,29 +193,18 @@ impl Host {
     }
 
     pub(crate) async fn wait(self) {
-        bounded(self.task).await.unwrap().unwrap();
+        self.result().await.unwrap();
     }
-}
 
-pub(crate) async fn send_line(writer: &mut WriteHalf<DuplexStream>, bytes: &[u8]) {
-    bounded(async {
-        writer.write_all(bytes).await.unwrap();
-        writer.write_all(b"\n").await.unwrap();
-    })
-    .await;
+    pub(crate) async fn result(self) -> Result<(), Error> {
+        bounded(self.task).await.unwrap()
+    }
 }
 
 pub(crate) async fn bounded<T>(future: impl Future<Output = T>) -> T {
     timeout(Duration::from_secs(5), future)
         .await
         .expect("test I/O timed out")
-}
-
-pub(crate) async fn read(transport: &dyn Transport) -> Option<Message> {
-    bounded(transport.receive())
-        .await
-        .unwrap()
-        .map(|frame| frame.decode().unwrap())
 }
 
 pub(crate) async fn event(receiver: &mut Receiver) -> BuiltinEvent {

@@ -4,6 +4,9 @@ mod child;
 mod commands;
 mod end;
 mod engine;
+mod file_reports;
+mod intake;
+mod output;
 mod prepare;
 mod priority;
 mod reports;
@@ -111,7 +114,7 @@ impl Runner for Runtime {
             offers,
         });
         let hello = shared.hello(release).await?;
-        let (inbox, commands) = mpsc::channel(32);
+        let (inbox, commands) = mpsc::unbounded_channel();
         let (stop_engine, stopped) = watch::channel(false);
         let (drain_link, drain) = watch::channel(false);
         let link = Link {
@@ -212,11 +215,12 @@ impl Shared {
         let (thread_id, turn_id) = turn.map_or((None, None), |turn| {
             (Some(turn.thread_id), Some(turn.turn_id))
         });
+        let command_id = command.filter(|id| self.services.filter.identity(id.as_str()).is_ok());
         self.emit(BuiltinEvent::RunnerWarning(RunnerWarning {
             diagnostic: diagnostic(code, text)?,
             thread_id,
             turn_id,
-            command_id: command,
+            command_id,
         }))
         .await
     }

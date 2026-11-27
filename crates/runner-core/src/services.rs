@@ -6,10 +6,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use runner_protocol::extensions::{ExtensionCommand, ExtensionEvent, ExtensionName};
 use runner_protocol::files::reports::{
-    FileSnapshot, FilesUnavailable, RefreshReport, TurnChangedFile,
+    ChangesReport, FilesUnavailable, RefreshReport, TreeReport, TurnChangedFile,
 };
 use runner_protocol::handshake::KnownCapability;
-use runner_protocol::optional_reports::{PortsUpdated, SkillsUpdated};
+use runner_protocol::ids::RootId;
+use runner_protocol::optional_reports::{ListeningPort, Skill};
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::stats::{CpuStats, DiskStats, MemoryStats, StatsSource, StatsUpdated};
 use runner_protocol::turn_events::TurnContext;
@@ -78,16 +79,33 @@ pub struct ReportRequest<'a> {
     pub capabilities: &'a [KnownCapability],
 }
 
-/// A typed report ready for sequencing and persistence by the core.
+/// Captured report data. The runner owns delivery metadata and part assembly.
 pub enum FileReport {
-    /// A full file snapshot part. The core assigns its revision and refresh ID.
-    Snapshot(FileSnapshot),
+    /// The complete selected tree of one root.
+    Tree {
+        /// The captured root.
+        root_id: RootId,
+        /// Entries and the count omitted by the scan's selection.
+        report: TreeReport,
+    },
+    /// The complete selected changes of one root.
+    Changes {
+        /// The captured root.
+        root_id: RootId,
+        /// Files and totals from the scan.
+        report: ChangesReport,
+    },
     /// A root whose last scan failed.
     Unavailable(FilesUnavailable),
     /// A full report of the listening ports.
-    Ports(PortsUpdated),
+    Ports(Vec<ListeningPort>),
     /// A full report of the visible skills.
-    Skills(SkillsUpdated),
+    Skills {
+        /// Skills available to Claude.
+        claude: Vec<Skill>,
+        /// Skills available to Codex.
+        codex: Vec<Skill>,
+    },
 }
 
 /// File inspection and optional report capture used by the runner.
@@ -97,7 +115,7 @@ pub trait FileReporter: Send + Sync {
     fn capabilities(&self) -> Vec<KnownCapability> {
         Vec::new()
     }
-    /// Capture complete reports. Return all parts of each snapshot together in order.
+    /// Capture complete reports in delivery order, with changes before the tree of a root.
     async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError>;
     /// Record the file baseline of a new turn when the source supports it.
     async fn checkpoint(
@@ -116,7 +134,7 @@ pub trait FileCheckpoint: Send + Sync {
     async fn changes(self: Box<Self>) -> Result<TurnFiles, ServiceError>;
 }
 
-/// The already bounded list of files changed by a turn.
+/// Files changed by a turn, before the runner applies wire budgets.
 pub struct TurnFiles {
     /// Files selected for the terminal event.
     pub files: Vec<TurnChangedFile>,

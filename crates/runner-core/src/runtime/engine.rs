@@ -12,8 +12,8 @@ use crate::agent::AgentStart;
 use crate::error::Error;
 use crate::link::{Inbound, Negotiated};
 
+use super::intake::Intake;
 use super::reports::{ReportJob, run_jobs};
-use super::steering::Steering;
 use super::turn::{TurnWorker, stopped};
 use super::{Shared, Shutdown};
 
@@ -27,7 +27,7 @@ pub(super) struct Engine {
 pub(super) struct Active {
     pub(super) id: TurnId,
     pub(super) stop: watch::Sender<bool>,
-    pub(super) commands: mpsc::UnboundedSender<Steering>,
+    pub(super) intake: Arc<Intake>,
 }
 
 impl Engine {
@@ -42,7 +42,7 @@ impl Engine {
 
     pub(super) async fn run(
         mut self,
-        mut inbox: mpsc::Receiver<Inbound>,
+        mut inbox: mpsc::UnboundedReceiver<Inbound>,
         shutdown: Shutdown,
         mut stop: watch::Receiver<bool>,
     ) -> Result<(), Error> {
@@ -62,12 +62,15 @@ impl Engine {
             };
             result = result.and(ended);
         }
-        result.and(self.shared.recover().await)
+        if self.shared.journal.reconciled() {
+            result = result.and(self.shared.recover().await);
+        }
+        result
     }
 
     async fn drive(
         &mut self,
-        inbox: &mut mpsc::Receiver<Inbound>,
+        inbox: &mut mpsc::UnboundedReceiver<Inbound>,
         mut shutdown: Shutdown,
         stop: &mut watch::Receiver<bool>,
         jobs: &mpsc::UnboundedSender<ReportJob>,
@@ -109,12 +112,13 @@ impl Engine {
         let turn = request.turn.clone();
         let (stop, cancelled) = self.shared.commands.watch(&turn)?;
         let (commands, work) = mpsc::unbounded_channel();
+        let intake = Arc::new(Intake::new(commands));
         self.active.insert(
             turn.thread_id.clone(),
             Active {
                 id: turn.turn_id.clone(),
                 stop,
-                commands,
+                intake: intake.clone(),
             },
         );
         let worker = TurnWorker {
@@ -124,6 +128,7 @@ impl Engine {
             negotiated,
             stop: cancelled,
             commands: work,
+            intake,
         };
         self.turns.spawn(async move { (turn, worker.run().await) });
         Ok(())

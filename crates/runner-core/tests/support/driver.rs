@@ -89,9 +89,11 @@ impl AgentPeer {
     }
 
     pub(crate) async fn call(&mut self) -> Call {
-        bounded(self.calls.recv())
-            .await
-            .expect("driver still alive")
+        bounded(self.next_call()).await.expect("driver still alive")
+    }
+
+    pub(crate) async fn next_call(&mut self) -> Option<Call> {
+        self.calls.recv().await
     }
 
     pub(crate) fn defer(&self, value: bool) {

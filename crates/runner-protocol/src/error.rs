@@ -15,6 +15,8 @@ pub enum SizeKind {
     Event,
     /// The payload of a file report event.
     FileEvent,
+    /// The payload of a ports or skills report event.
+    OptionalReport,
     /// The unescaped UTF-8 bytes of a tool detail.
     ToolDetail,
 }
@@ -26,6 +28,7 @@ impl fmt::Display for SizeKind {
             Self::Command => "command",
             Self::Event => "event envelope",
             Self::FileEvent => "file report event",
+            Self::OptionalReport => "optional report event",
             Self::ToolDetail => "tool detail",
         })
     }

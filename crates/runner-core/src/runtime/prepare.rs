@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use runner_protocol::ids::{MessageId, NoticeId};
+use runner_protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{Agent, McpServer, TurnCommand};
 
@@ -37,35 +37,16 @@ impl Shared {
             thread_id: command.thread_id.clone(),
             turn_id: command.turn_id.clone(),
         };
-        let filter = &self.services.filter;
-        let message = command.message.id.clone();
-        if matches!(
-            self.check_turn(&turn)
-                .and_then(|()| filter.identity(message.as_str())),
-            Err(Error::Identity)
-        ) {
-            self.warn(
-                "invalid_command",
-                "A turn used a credential as an identity.",
-                None,
-                None,
+        let Some(message) = self
+            .screen_turn(
+                &turn,
+                Some(command.command_id.clone()),
+                Some(command.message.id.clone()),
             )
-            .await?;
+            .await?
+        else {
             return Ok(None);
-        }
-        if self.read_only(&turn.thread_id).await? {
-            self.warn(
-                "read_only_thread",
-                "A subagent thread is read-only.",
-                None,
-                None,
-            )
-            .await?;
-            return Ok(None);
-        }
-        if !self.check_end_identity(&turn).await? {
-            return Ok(None);
-        }
+        };
         let offered = self.offers.iter().any(|offer| {
             offer.agent == command.choice.agent
                 && offer.login_kinds.contains(&command.credential.login_kind)
@@ -76,7 +57,7 @@ impl Shared {
             return Ok(None);
         }
         let instructions = match command.instructions.take() {
-            Some(text) => Some(filter.text(&text)?),
+            Some(text) => Some(self.services.filter.text(&text)?),
             None => None,
         };
         let saved = match self
@@ -128,6 +109,37 @@ impl Shared {
             settings: Arc::new(self.settings.agents.clone()),
         };
         Ok(Some((request, saved.read)))
+    }
+
+    pub(super) async fn screen_turn(
+        &self,
+        turn: &TurnContext,
+        command: Option<CommandId>,
+        message: Option<MessageId>,
+    ) -> Result<Option<MessageId>, Error> {
+        match self.check_turn(turn) {
+            Ok(()) => {}
+            Err(Error::Identity) => {
+                self.invalid(None).await?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        }
+        if self.read_only(&turn.thread_id).await? {
+            self.read_only_warning(command).await?;
+            return Ok(None);
+        }
+        if let Some(message) = message {
+            match self.services.filter.identity(message.as_str()) {
+                Ok(()) if self.check_end_identity(turn).await? => return Ok(Some(message)),
+                Ok(()) => return Ok(None),
+                Err(Error::Identity) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.reject(turn.clone(), None, Failure::InvalidCommand)
+            .await?;
+        Ok(None)
     }
 
     async fn reserve(

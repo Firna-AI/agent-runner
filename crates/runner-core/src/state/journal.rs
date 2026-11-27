@@ -24,6 +24,7 @@ struct Inner {
     state: Mutex<Committed>,
     disk: Arc<dyn Disk>,
     changes: watch::Sender<()>,
+    reconciled: watch::Sender<bool>,
 }
 
 struct Committed {
@@ -49,11 +50,16 @@ impl Journal {
             }),
             disk,
             changes: watch::Sender::new(()),
+            reconciled: watch::Sender::new(false),
         })))
     }
 
     pub(crate) fn watch(&self) -> watch::Receiver<()> {
         self.0.changes.subscribe()
+    }
+
+    pub(crate) fn reconciled(&self) -> bool {
+        *self.0.reconciled.borrow()
     }
 
     pub(crate) async fn stream_id(&self) -> StreamId {
@@ -88,6 +94,27 @@ impl Journal {
         &self,
         edit: impl FnOnce(&mut State) -> Result<Change<T>, Error> + Send + 'static,
     ) -> Result<T, Error> {
+        self.0
+            .reconciled
+            .subscribe()
+            .wait_for(|ready| *ready)
+            .await
+            .or(Err(Error::Task))?;
+        self.transact(edit, false).await
+    }
+
+    pub(super) async fn reconcile<T: Send + 'static>(
+        &self,
+        edit: impl FnOnce(&mut State) -> Result<Change<T>, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.transact(edit, true).await
+    }
+
+    async fn transact<T: Send + 'static>(
+        &self,
+        edit: impl FnOnce(&mut State) -> Result<Change<T>, Error> + Send + 'static,
+        reconcile: bool,
+    ) -> Result<T, Error> {
         let inner = self.0.clone();
         tokio::spawn(async move {
             let mut committed = inner.state.lock().await;
@@ -96,19 +123,24 @@ impl Journal {
             }
             let mut candidate = committed.state.clone();
             let value = match edit(&mut candidate)? {
-                Change::Skip(value) => return Ok(value),
-                Change::Save(value) => value,
-            };
-            let bytes = serde_json::to_vec(&candidate).or(Err(Error::InvalidState))?;
-            if let Err(error) = inner.disk.save(bytes).await {
-                if error == DiskError::CommitUncertain {
-                    committed.uncertain = true;
+                Change::Skip(value) => value,
+                Change::Save(value) => {
+                    let bytes = serde_json::to_vec(&candidate).or(Err(Error::InvalidState))?;
+                    if let Err(error) = inner.disk.save(bytes).await {
+                        if error == DiskError::CommitUncertain {
+                            committed.uncertain = true;
+                            inner.changes.send_replace(());
+                        }
+                        return Err(error.into());
+                    }
+                    committed.state = candidate;
                     inner.changes.send_replace(());
+                    value
                 }
-                return Err(error.into());
+            };
+            if reconcile {
+                inner.reconciled.send_replace(true);
             }
-            committed.state = candidate;
-            inner.changes.send_replace(());
             Ok(value)
         })
         .await

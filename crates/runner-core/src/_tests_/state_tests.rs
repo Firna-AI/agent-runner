@@ -72,6 +72,12 @@ async fn only_a_committed_save_makes_an_event_and_its_number_visible() {
     let stream = StreamId::new("stream").unwrap();
     let journal = Journal::open(disk, stream.clone()).await.unwrap();
     let time = clock.now().unwrap();
+    assert!(
+        !journal
+            .welcome(stream.clone(), Count::ZERO, time)
+            .await
+            .unwrap()
+    );
     for expected in [false, true] {
         let result = journal
             .edit(move |state| {

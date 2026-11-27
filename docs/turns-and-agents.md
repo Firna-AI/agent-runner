@@ -82,7 +82,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 - A `message` joins the running turn that it names. The agent gets it at
   its next step, also during a reply.
 - A `message` for a turn that is not running changes nothing. The runner
-  sends `runner.warning` with the code `turn_not_running`.
+  sends `runner.warning` with the code `turn_not_running` and the message
+  command's `commandId`. If the turn is closing, the runner saves the end
+  before sending the warning. The warning omits `turnId`.
 - One reply can answer several messages. Its `assistant.completed` names
   each of them in `userMessageIds`.
 - `interrupt` ends the current reply of the agent at once. Each waiting

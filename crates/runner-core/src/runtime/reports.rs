@@ -4,15 +4,14 @@ use std::sync::Arc;
 
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::{ExtensionCommand, ExtensionEvent};
-use runner_protocol::files::reports::{RefreshReport, ReportRefresh, SnapshotReport};
-use runner_protocol::handshake::KnownCapability;
-use runner_protocol::wire::PositiveCount;
+use runner_protocol::files::reports::ReportRefresh;
+use runner_protocol::ids::CommandId;
 use tokio::sync::mpsc;
 
 use crate::error::Error;
 use crate::link::Negotiated;
-use crate::services::{ExtensionStart, FileReport, ReportRequest};
-use crate::state::{Change, State};
+use crate::services::ExtensionStart;
+use crate::state::Change;
 
 use super::Shared;
 
@@ -37,7 +36,7 @@ pub(super) async fn run_jobs(
             ReportJob::Stats => shared.stats().await?,
             ReportJob::Update => {
                 if shared.services.updater.check().await.is_err() {
-                    shared.service_warning().await?;
+                    shared.service_warning(None).await?;
                 }
             }
             ReportJob::Extension(command, negotiated) => {
@@ -50,6 +49,15 @@ pub(super) async fn run_jobs(
 
 impl Shared {
     async fn initial_reports(&self, negotiated: Arc<Negotiated>) -> Result<(), Error> {
+        if negotiated.dropped_tools {
+            self.warn(
+                "invalid_backend_tool",
+                "The welcome contained invalid backend tools.",
+                None,
+                None,
+            )
+            .await?;
+        }
         if !negotiated.open() {
             return Ok(());
         }
@@ -66,7 +74,7 @@ impl Shared {
                         self.extension_events(&negotiated, name.as_str(), events)
                             .await?
                     }
-                    Err(_) => self.service_warning().await?,
+                    Err(_) => self.service_warning(None).await?,
                 }
             }
         }
@@ -86,70 +94,8 @@ impl Shared {
         let now = self.services.clock.now()?;
         match self.services.stats.read(&self.settings.roots, now).await {
             Ok(stats) => self.emit(BuiltinEvent::StatsUpdated(stats)).await,
-            Err(_) => self.service_warning().await,
+            Err(_) => self.service_warning(None).await,
         }
-    }
-
-    async fn file_reports(
-        &self,
-        negotiated: Arc<Negotiated>,
-        refresh: Option<ReportRefresh>,
-    ) -> Result<(), Error> {
-        let request = ReportRequest {
-            roots: &self.settings.roots,
-            refresh: refresh.as_ref().map(|refresh| &refresh.report),
-            capabilities: &negotiated.capabilities,
-        };
-        if request
-            .refresh
-            .is_some_and(|target| !allows_report(target, &negotiated))
-        {
-            return Ok(());
-        }
-        let reports = match self.services.files.report(request).await {
-            Ok(reports) => reports,
-            Err(_) => return self.service_warning().await,
-        };
-        let mut events = Vec::new();
-        for report in reports {
-            let id = refresh.as_ref().map(|refresh| refresh.command_id.clone());
-            let event = match report {
-                FileReport::Snapshot(mut report) => {
-                    report.refresh_command_id = id;
-                    BuiltinEvent::FileSnapshot(report)
-                }
-                FileReport::Unavailable(report) => BuiltinEvent::FilesUnavailable(report),
-                FileReport::Ports(mut report) => {
-                    report.refresh_command_id = id;
-                    BuiltinEvent::PortsUpdated(report)
-                }
-                FileReport::Skills(mut report) => {
-                    report.refresh_command_id = id;
-                    BuiltinEvent::SkillsUpdated(report)
-                }
-            };
-            let event = Event::Builtin(event);
-            if negotiated.allows(&event) {
-                events.extend(self.services.filter.event(event)?);
-            }
-        }
-        if events.is_empty() {
-            return Ok(());
-        }
-        let at = self.services.clock.now()?;
-        self.journal
-            .edit(move |state| {
-                if state.stream_id != negotiated.stream || (refresh.is_none() && !negotiated.open())
-                {
-                    return Ok(Change::Skip(()));
-                }
-                for mut event in events {
-                    state.assign_revision(&mut event)?;
-                    state.append(event, at)?;
-                }
-                Ok(Change::Save(()))
-            })
-            .await
     }
 
     pub(super) async fn agent_start(
@@ -165,7 +111,7 @@ impl Shared {
                         self.extension_events(negotiated, name.as_str(), events)
                             .await?
                     }
-                    Err(_) => self.service_warning().await?,
+                    Err(_) => self.service_warning(None).await?,
                 }
             }
         }
@@ -185,7 +131,7 @@ impl Shared {
                         self.extension_events(negotiated, name.as_str(), events)
                             .await
                     }
-                    Err(_) => self.service_warning().await,
+                    Err(_) => self.service_warning(None).await,
                 };
             }
         }
@@ -228,42 +174,13 @@ impl Shared {
             .await
     }
 
-    async fn service_warning(&self) -> Result<(), Error> {
+    pub(super) async fn service_warning(&self, id: Option<CommandId>) -> Result<(), Error> {
         self.warn(
             "service_failed",
             "A runner service could not complete its request.",
             None,
-            None,
+            id,
         )
         .await
     }
-}
-
-impl State {
-    fn assign_revision(&mut self, event: &mut Event) -> Result<(), Error> {
-        if let Event::Builtin(BuiltinEvent::FileSnapshot(report)) = event {
-            let revisions = self.reports.entry(report.part.root_id.clone()).or_default();
-            let current = match report.report {
-                SnapshotReport::Tree(_) => &mut revisions.tree,
-                SnapshotReport::Changes(_) => &mut revisions.changes,
-            };
-            if report.part.part_number == PositiveCount::ONE {
-                *current = Some(match *current {
-                    Some(revision) => revision.next()?,
-                    None => PositiveCount::ONE,
-                });
-            }
-            report.part.revision = current.ok_or(Error::InvalidState)?;
-        }
-        Ok(())
-    }
-}
-
-fn allows_report(target: &RefreshReport, negotiated: &Negotiated) -> bool {
-    let capability = match target {
-        RefreshReport::Ports => KnownCapability::Ports,
-        RefreshReport::Skills => KnownCapability::Skills,
-        _ => return true,
-    };
-    negotiated.capabilities.contains(&capability)
 }

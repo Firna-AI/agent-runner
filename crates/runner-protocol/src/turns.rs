@@ -1,6 +1,7 @@
 //! Agent choices and the command payloads for threads and turns.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -83,7 +84,7 @@ pub struct CommitAuthor {
 }
 
 /// One MCP server in the named map of a turn.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum McpServer {
     /// A local stdio server.
@@ -91,17 +92,26 @@ pub enum McpServer {
         /// The command to start.
         command: String,
         /// Its command-line arguments.
-        args: Vec<String>,
+        args: Vec<SensitiveString>,
         /// Its environment values.
         env: BTreeMap<String, SensitiveString>,
     },
     /// A server reached over HTTP.
     Http {
         /// Its URL.
-        url: String,
+        url: SensitiveString,
         /// Headers sent with requests.
         headers: BTreeMap<String, SensitiveString>,
     },
+}
+
+impl fmt::Debug for McpServer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Stdio { .. } => "McpServer::Stdio([redacted])",
+            Self::Http { .. } => "McpServer::Http([redacted])",
+        })
+    }
 }
 
 /// Start a turn with its initial message.

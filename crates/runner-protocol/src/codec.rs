@@ -5,6 +5,7 @@ use std::str;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::backend_tools::BackendToolOffer;
 use crate::commands::{BuiltinCommand, Command};
 use crate::envelope::{Confirm, EventEnvelope};
 use crate::error::{Error, SizeKind};
@@ -49,16 +50,17 @@ struct EventBody<'a> {
 /// The codec preserves an unknown discriminator in a typed error. Other
 /// JSON errors carry positions only because parser errors can contain wire values.
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
-    check_size(SizeKind::Transport, bytes.len())?;
-    if let Err(error) = str::from_utf8(bytes) {
-        return Err(Error::InvalidUtf8 {
-            offset: error.valid_up_to(),
-        });
-    }
-    let Tag { type_name } = decode_tag(bytes)?;
-    match type_name.as_str() {
+    let Tag { type_name } = transport_tag(bytes)?;
+    decode_tagged(bytes, &type_name)
+}
+
+fn decode_tagged(bytes: &[u8], type_name: &str) -> Result<Message, Error> {
+    match type_name {
         "hello" => Ok(Message::Hello(decode_json(bytes)?)),
-        "welcome" => Ok(Message::Welcome(decode_json(bytes)?)),
+        "welcome" => {
+            let welcome: Welcome<BackendToolOffer> = decode_json(bytes)?;
+            Ok(Message::Welcome(welcome.into_accepted().0))
+        }
         "confirm" => Ok(Message::Confirm(decode_json(bytes)?)),
         "event" => decode_event(bytes),
         name if Reply::recognizes(name) => Ok(Message::Reply(decode_json(bytes)?)),
@@ -70,8 +72,32 @@ pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
             check_size(SizeKind::Command, bytes.len())?;
             Ok(Message::Command(Command::Extension(decode_json(bytes)?)))
         }
-        _ => Err(Error::UnknownType { type_name }),
+        _ => Err(Error::UnknownType {
+            type_name: type_name.to_owned(),
+        }),
     }
+}
+
+/// Decode a welcome while retaining markers for invalid tool entries.
+///
+/// Returns `None` if the message is valid and has another type.
+pub fn decode_welcome(bytes: &[u8]) -> Result<Option<Welcome<BackendToolOffer>>, Error> {
+    let Tag { type_name } = transport_tag(bytes)?;
+    if type_name == "welcome" {
+        Ok(Some(decode_json(bytes)?))
+    } else {
+        decode_tagged(bytes, &type_name).map(|_| None)
+    }
+}
+
+fn transport_tag(bytes: &[u8]) -> Result<Tag, Error> {
+    check_size(SizeKind::Transport, bytes.len())?;
+    if let Err(error) = str::from_utf8(bytes) {
+        return Err(Error::InvalidUtf8 {
+            offset: error.valid_up_to(),
+        });
+    }
+    decode_tag(bytes)
 }
 
 fn decode_event(bytes: &[u8]) -> Result<Message, Error> {
@@ -129,6 +155,7 @@ fn encode_json(value: &impl Serialize) -> Result<Vec<u8>, Error> {
     }
 }
 
-pub(crate) fn encoded_size(value: &impl Serialize) -> Result<usize, Error> {
+/// Count the bytes in the compact JSON encoding of a protocol value.
+pub fn encoded_size(value: &impl Serialize) -> Result<usize, Error> {
     Ok(encode_json(value)?.len())
 }

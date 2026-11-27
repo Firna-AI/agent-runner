@@ -4,21 +4,21 @@ use std::sync::Arc;
 
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::handshake::KnownCapability;
-use runner_protocol::ids::ThreadId;
+use runner_protocol::ids::{CommandId, ThreadId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{AgentChoice, TurnControl};
 use tokio::sync::mpsc;
 
 use crate::agent::AgentInput;
 use crate::error::Error;
-use crate::link::{IncomingCommand, MalformedTurn, Negotiated, command_id};
+use crate::link::{IncomingCommand, Negotiated, command_id};
 use crate::state::TurnRecord;
 
 use super::Shared;
-use super::end::{End, Failure};
+use super::end::End;
 use super::engine::Engine;
 use super::reports::ReportJob;
-use super::steering::Steering;
+use super::steering::{Steered, Steering};
 
 impl Engine {
     pub(super) async fn command(
@@ -29,8 +29,13 @@ impl Engine {
     ) -> Result<(), Error> {
         let command = match incoming {
             IncomingCommand::Valid(command) => *command,
-            IncomingCommand::MalformedTurn(turn) => return self.malformed_turn(turn).await,
-            IncomingCommand::Invalid => return self.invalid().await,
+            IncomingCommand::MalformedTurn(turn) => {
+                self.shared
+                    .screen_turn(&turn.turn, turn.command_id, None)
+                    .await?;
+                return Ok(());
+            }
+            IncomingCommand::Invalid => return self.shared.invalid(None).await,
         };
         let filter = &self.shared.services.filter;
         let id = command_id(&command).clone();
@@ -42,7 +47,7 @@ impl Engine {
                     .send(ReportJob::Extension(command, negotiated))
                     .or(Err(Error::Task));
             }
-            return self.invalid().await;
+            return self.shared.invalid(Some(id)).await;
         };
 
         match command {
@@ -53,13 +58,11 @@ impl Engine {
             }
             BuiltinCommand::Stop(command) => return self.stop(command).await,
             BuiltinCommand::Interrupt(command) => {
-                return self
-                    .steer(context(command), Steering::Interrupt, true)
-                    .await;
+                return self.steer(context(&command), Steering::Interrupt, id).await;
             }
             BuiltinCommand::Message(command) => {
                 if filter.identity(command.message.id.as_str()).is_err() {
-                    return self.invalid().await;
+                    return self.shared.invalid(None).await;
                 }
                 return self
                     .steer(
@@ -72,7 +75,7 @@ impl Engine {
                             attachments: command.attachments.unwrap_or_default(),
                             notices: Vec::new(),
                         }),
-                        true,
+                        id,
                     )
                     .await;
             }
@@ -91,16 +94,16 @@ impl Engine {
                             attachments: Vec::new(),
                             notices: command.notices,
                         }),
-                        false,
+                        id,
                     )
                     .await;
             }
             BuiltinCommand::Settings(command) => {
-                return self.settings(command.thread_id, command.choice).await;
+                return self.settings(command.thread_id, command.choice, id).await;
             }
             BuiltinCommand::ReportRefresh(command) => {
                 if filter.identity(id.as_str()).is_err() {
-                    return self.invalid().await;
+                    return self.shared.invalid(None).await;
                 }
                 return jobs
                     .send(ReportJob::Refresh(command, negotiated))
@@ -129,33 +132,10 @@ impl Engine {
         Ok(())
     }
 
-    async fn invalid(&self) -> Result<(), Error> {
-        self.shared
-            .warn(
-                "invalid_command",
-                "The runner could not read or accept the command.",
-                None,
-                None,
-            )
-            .await
-    }
-
-    async fn malformed_turn(&mut self, input: MalformedTurn) -> Result<(), Error> {
-        if self.shared.check_turn(&input.turn).is_err() {
-            return self.invalid().await;
-        }
-        if self.shared.read_only(&input.turn.thread_id).await? {
-            return self.shared.read_only_warning().await;
-        }
-        self.shared
-            .reject(input.turn, None, Failure::InvalidCommand)
-            .await
-    }
-
     async fn stop(&self, command: TurnControl) -> Result<(), Error> {
-        let turn = context(command);
+        let turn = context(&command);
         if self.shared.check_turn(&turn).is_err() {
-            return self.invalid().await;
+            return self.shared.invalid(None).await;
         }
         if let Some(active) = self
             .active
@@ -167,40 +147,58 @@ impl Engine {
         }
         if self.shared.read_only(&turn.thread_id).await? {
             self.shared.commands.resolved(&turn)?;
-            return self.shared.read_only_warning().await;
+            return self
+                .shared
+                .read_only_warning(Some(command.command_id))
+                .await;
         }
         if !self.shared.check_end_identity(&turn).await? {
             return self.shared.commands.resolved(&turn);
         }
-        self.shared.finish(turn.clone(), End::Stopped, None).await?;
+        self.shared
+            .finish(turn.clone(), End::Stopped, None, None)
+            .await?;
         self.shared.commands.resolved(&turn)
     }
 
-    async fn steer(&self, turn: TurnContext, work: Steering, warn: bool) -> Result<(), Error> {
+    async fn steer(&self, turn: TurnContext, work: Steering, id: CommandId) -> Result<(), Error> {
         if self.shared.read_only(&turn.thread_id).await? {
-            return self.shared.read_only_warning().await;
+            return self.shared.read_only_warning(Some(id)).await;
         }
-        let running = self.shared.journal.inspect(|state| matches!(state.turn(&turn), Some(TurnRecord::Open(open)) if open.started_at.is_some())).await;
-        if running
-            && let Some(active) = self
-                .active
-                .get(&turn.thread_id)
-                .filter(|active| active.id == turn.turn_id && !*active.stop.borrow())
-            && active.commands.send(work).is_ok()
+        let work = Steered {
+            command_id: id,
+            work,
+        };
+        let warning = work.warning_id().cloned();
+        let running = self
+            .shared
+            .journal
+            .inspect(|state| {
+                matches!(state.turn(&turn), Some(TurnRecord::Open(open)) if open.started_at.is_some())
+            })
+            .await;
+        if let Some(active) = self
+            .active
+            .get(&turn.thread_id)
+            .filter(|active| active.id == turn.turn_id)
+            && active.intake.submit(work, running, *active.stop.borrow())?
         {
             return Ok(());
         }
-        if warn {
-            self.shared
-                .warn("turn_not_running", "The turn is not running.", None, None)
-                .await?;
+        if let Some(id) = warning {
+            self.shared.not_running(id).await?;
         }
         Ok(())
     }
 
-    async fn settings(&self, thread: ThreadId, choice: AgentChoice) -> Result<(), Error> {
+    async fn settings(
+        &self,
+        thread: ThreadId,
+        choice: AgentChoice,
+        id: CommandId,
+    ) -> Result<(), Error> {
         if self.shared.read_only(&thread).await? {
-            return self.shared.read_only_warning().await;
+            return self.shared.read_only_warning(Some(id)).await;
         }
         let Some(active) = self.active.get(&thread) else {
             return Ok(());
@@ -225,7 +223,7 @@ impl Engine {
             thread_id: thread,
             turn_id: active.id.clone(),
         };
-        self.steer(turn, Steering::Settings(choice), false).await
+        self.steer(turn, Steering::Settings(choice), id).await
     }
 }
 
@@ -242,20 +240,40 @@ impl Shared {
             .await)
     }
 
-    async fn read_only_warning(&self) -> Result<(), Error> {
+    pub(super) async fn invalid(&self, command: Option<CommandId>) -> Result<(), Error> {
+        self.warn(
+            "invalid_command",
+            "The runner could not read or accept the command.",
+            None,
+            command,
+        )
+        .await
+    }
+
+    pub(super) async fn read_only_warning(&self, command: Option<CommandId>) -> Result<(), Error> {
         self.warn(
             "read_only_thread",
             "A subagent thread is read-only.",
             None,
+            command,
+        )
+        .await
+    }
+
+    pub(super) async fn not_running(&self, command: CommandId) -> Result<(), Error> {
+        self.warn(
+            "turn_not_running",
+            "The turn is not running.",
             None,
+            Some(command),
         )
         .await
     }
 }
 
-fn context(command: TurnControl) -> TurnContext {
+fn context(command: &TurnControl) -> TurnContext {
     TurnContext {
-        thread_id: command.thread_id,
-        turn_id: command.turn_id,
+        thread_id: command.thread_id.clone(),
+        turn_id: command.turn_id.clone(),
     }
 }

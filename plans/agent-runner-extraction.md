@@ -612,7 +612,7 @@ Depends on: 6
 - [ ] Run the command, mask its output, and return it to the agent.
 - [ ] Add secret approvals to the receiver.
 - [ ] Relay the backend tools over `tool.call` and `tool.result` (F30).
-- [ ] Drop a backend tool with an invalid name from `welcome`, and send
+- [x] Drop a backend tool with an invalid name from `welcome`, and send
       `runner.warning`.
 
 ## Milestone 12: Files

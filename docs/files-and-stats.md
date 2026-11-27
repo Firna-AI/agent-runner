@@ -111,6 +111,7 @@ Three events carry the file reports of each root:
 
 - A file event holds at most 256 KiB, or 262,144 bytes, of compact JSON.
   Its envelope also meets the [event limit](protocol.md#limits).
+  The runner divides full reports into parts after it masks display text.
 - A full tree holds at most 50,000 entries. A full changes report holds at
   most 1,000 files. A delta holds at most 512 changes. Each scan stays
   complete. Only the reports have limits.
@@ -124,9 +125,8 @@ Three events carry the file reports of each root:
   ones, then the committed files. Path order applies in each group.
 - The counts and the totals use the complete scan. The selection uses the
   real paths, so the output filter cannot change which entries stay.
-- A tree that omits entries sends an update of its listed entries in one
-  delta, or as one full tree. So the backend never sees a part of such an
-  update.
+- A tree that omits entries sends an update of its listed entries as one
+  delta or a full tree. The backend applies the update as one unit.
 
 ## Changed files of a turn
 
@@ -135,8 +135,8 @@ Three events carry the file reports of each root:
   changed, with `rootId`, `path`, optional `previousPath`, `change`,
   `added`, and `removed`.
 - The list keeps at most 200 unique paths, and its JSON array holds at
-  most 256 KiB. Entries stay whole. `omittedFileCount` is the full count
-  minus the kept count.
+  most 256 KiB after display text is masked. Entries stay whole.
+  `omittedFileCount` is the full count minus the kept count.
 - `filesUnavailable: true` says that the runner cannot tell which files
   the turn changed. With the mark, `files` is empty and
   `omittedFileCount` is 0. Without the mark, the field is absent, and an

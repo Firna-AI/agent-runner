@@ -1,4 +1,6 @@
-//! Mask the longest credential match and hold incomplete streamed suffixes.
+//! Merge overlapping credential matches and hold incomplete streamed suffixes.
+
+use std::ops::Range;
 
 const MARKER: &str = "[redacted]";
 const MIN_FRAGMENT: usize = 21;
@@ -63,9 +65,11 @@ impl Matches {
             .nth(MIN_FRAGMENT - 1)
             .map(|(byte, character)| &text[..byte + character.len_utf8()]);
         for pattern in patterns {
-            if pattern.fragments && seed.is_some_and(|seed| !pattern.value.contains(seed)) {
+            if !pattern.fragments || seed.is_some_and(|seed| !pattern.value.contains(seed)) {
                 if text.starts_with(&pattern.value) {
                     self.longest = self.longest.max(pattern.value.len());
+                } else if !final_text && pattern.value.starts_with(text) {
+                    self.incomplete = true;
                 }
             } else {
                 for candidate in pattern.candidates() {
@@ -109,37 +113,81 @@ impl Matches {
     }
 }
 
+pub(super) struct Masked {
+    pub(super) shown: String,
+    pub(super) held: String,
+    pub(super) matched: bool,
+}
+
 pub(super) fn filter(
     text: &str,
     final_text: bool,
     patterns: &[Pattern],
     prefixes: &[String],
-) -> (String, String) {
+) -> Masked {
     if patterns.is_empty() {
-        return (text.to_owned(), String::new());
+        return Masked {
+            shown: text.to_owned(),
+            held: String::new(),
+            matched: false,
+        };
     }
-    let mut output = String::new();
-    let mut rest = text;
-    while let Some(character) = rest.chars().next() {
+    let mut shown = String::new();
+    let mut written = 0;
+    let mut span: Option<Range<usize>> = None;
+    let mut matched = false;
+    for (start, _) in text.char_indices() {
+        if span.as_ref().is_some_and(|range| start >= range.end)
+            && let Some(range) = span.take()
+        {
+            written = replace(text, &mut shown, written, range);
+        }
+        let rest = &text[start..];
         let mut matches = Matches::default();
         matches.known(rest, final_text, patterns);
-        if rest.len() == text.len() {
+        if start == 0 {
             matches.continued(rest, final_text, patterns, prefixes);
         }
-        if matches.incomplete {
-            return (output, rest.to_owned());
+        matched |= matches.longest != 0;
+        if matches.incomplete
+            || (!final_text && rest.len() < MARKER.len() && MARKER.starts_with(rest))
+        {
+            let held_at = span.map_or(start, |range| range.start);
+            shown.push_str(&text[written..held_at]);
+            return Masked {
+                shown,
+                held: text[held_at..].to_owned(),
+                matched,
+            };
         }
-        let used = if rest.starts_with(MARKER) && matches.longest <= MARKER.len() {
-            output.push_str(MARKER);
+        let marker_bytes = if rest.starts_with(MARKER) {
             MARKER.len()
-        } else if matches.longest != 0 {
-            output.push_str(MARKER);
-            matches.longest
         } else {
-            output.push(character);
-            character.len_utf8()
+            0
         };
-        rest = &rest[used..];
+        let length = matches.longest.max(marker_bytes);
+        if length != 0 {
+            let end = start + length;
+            if let Some(range) = &mut span {
+                range.end = range.end.max(end);
+            } else {
+                span = Some(start..end);
+            }
+        }
     }
-    (output, String::new())
+    if let Some(range) = span {
+        written = replace(text, &mut shown, written, range);
+    }
+    shown.push_str(&text[written..]);
+    Masked {
+        shown,
+        held: String::new(),
+        matched,
+    }
+}
+
+fn replace(text: &str, output: &mut String, written: usize, span: Range<usize>) -> usize {
+    output.push_str(&text[written..span.start]);
+    output.push_str(MARKER);
+    span.end
 }

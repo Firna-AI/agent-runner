@@ -16,7 +16,7 @@ use crate::state::{Change, OpenTurn, State, ThreadRecord, TurnRecord};
 
 use super::Shared;
 use super::end::{End, Failure};
-use super::turn::emit_output;
+use super::output::emit_output;
 
 #[derive(Default)]
 pub(super) struct Children(BTreeMap<ChildId, TurnContext>);
@@ -73,7 +73,7 @@ impl Children {
                     let end = error.map_or(End::Finished(None), |error| {
                         End::Failed(Failure::Agent(error))
                     });
-                    shared.finish(turn.clone(), end, None).await?;
+                    shared.finish(turn.clone(), end, None, None).await?;
                 }
             }
         }

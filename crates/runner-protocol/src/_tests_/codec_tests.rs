@@ -2,7 +2,8 @@
 
 use serde_json::json;
 
-use crate::codec::{Message, decode, encode};
+use crate::backend_tools::BackendToolOffer;
+use crate::codec::{Message, decode, decode_welcome, encode};
 use crate::commands::{BuiltinCommand, Command};
 use crate::error::Error;
 use crate::handshake::{Capability, KnownCapability, PROTOCOL_VERSION};
@@ -110,20 +111,66 @@ fn credential_and_mcp_values_are_redacted_in_debug_output() {
             "gatewayUrl": "https://gateway.example.test", "loginKind": "api-key", "token": "sample-private-token"
         },
         "mcpServers": {
-            "local": {"command": "sample", "args": [], "env": {"KEY": "sample-private-env"}},
-            "remote": {"url": "https://mcp.example.test", "headers": {"Authorization": "sample-private-header"}}
+            "local": {
+                "command": "sample-private-command", "args": ["sample-private-argument"],
+                "env": {"sample-private-env-key": "sample-private-env"}
+            },
+            "remote": {
+                "url": "https://mcp.example.test/sample-private-url",
+                "headers": {"sample-private-header-key": "sample-private-header"}
+            }
         }
     });
     let message = decode(wire.to_string().as_bytes()).unwrap();
     let debug = format!("{message:?}");
-    assert_eq!(debug.matches("[redacted]").count(), 3);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&encode(&message).unwrap()).unwrap(),
+        wire
+    );
+    assert!(debug.contains("[redacted]"));
     for secret in [
+        "sample-private-command",
+        "sample-private-argument",
+        "sample-private-url",
         "sample-private-token",
         "sample-private-env",
         "sample-private-header",
     ] {
-        assert!(!debug.contains(secret));
+        assert!(!debug.contains(secret), "Debug exposed {secret}");
     }
+}
+
+#[test]
+fn welcome_decodes_valid_tools_even_when_other_entries_are_invalid() {
+    let wire = json!({
+        "type": "welcome", "protocolVersion": 1, "acceptedProtocolVersions": [1],
+        "streamId": "stream", "confirmedThrough": 0, "capabilities": [], "extensions": [],
+        "tools": [
+            {"name": "invalid tool", "description": "private offer", "inputSchema": {}},
+            {"name": "lookup-note", "description": "Find a note.", "inputSchema": {}},
+            {"name": "wrong-schema", "description": "private schema", "inputSchema": []},
+            "private entry"
+        ]
+    });
+    let wire = wire.to_string();
+    let result = decode(wire.as_bytes());
+    assert!(
+        matches!(&result, Ok(Message::Welcome(welcome)) if welcome.tools.len() == 1
+        && welcome.tools[0].name.as_str() == "lookup-note"),
+        "valid tool missing from {result:?}"
+    );
+    assert!(!format!("{result:?}").contains("private"));
+    let offer = decode_welcome(wire.as_bytes()).unwrap().unwrap();
+    assert!(matches!(
+        offer.tools.as_slice(),
+        [
+            BackendToolOffer::Invalid(()),
+            BackendToolOffer::Valid(_),
+            BackendToolOffer::Invalid(()),
+            BackendToolOffer::Invalid(()),
+        ]
+    ));
+    assert!(!format!("{offer:?}").contains("private"));
 }
 
 #[test]

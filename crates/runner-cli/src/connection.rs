@@ -8,9 +8,11 @@ use runner_core::{
     Connected, ConnectionSettings, Connector, Error, OutputFilter, TransportKind, async_trait,
 };
 use runner_transport::error::{self, Operation};
-use runner_transport::{stdio, unix, websocket};
+use runner_transport::{unix, websocket};
 use tokio::fs::File;
 use tokio::io::AsyncReadExt;
+
+use crate::process_stdio;
 
 const TOKEN_FILE_LIMIT: u64 = 32 * 1024;
 
@@ -68,7 +70,7 @@ impl Connector for ConfiguredConnector {
                 })
             }
             Endpoint::Stdio => Ok(Connected {
-                transport: stdio::process(),
+                transport: process_stdio::attach(),
                 bearer: None,
                 shutdown_on_eof: true,
             }),

@@ -6,29 +6,16 @@ use runner_core::protocol::codec::{self, Message};
 use runner_core::protocol::commands::{BuiltinCommand, Command};
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::events::Event;
-use runner_core::protocol::handshake::{Hello, PROTOCOL_VERSION, Welcome};
 use runner_core::protocol::turn_events::TurnEndState;
-use runner_core::protocol::wire::Count;
-use runner_core::{Disk, MemoryDisk, Services};
+use runner_core::{AgentEvent, Disk, MemoryDisk, Services};
 use runner_receiver::{MemoryStore, Received, StoredEvent};
+use serde_json::json;
 
 use tokio::io::AsyncWriteExt;
 
 use crate::support::{
-    Call, Host, ScriptedDriver, bounded, event, read, ready, send, send_line, turn,
+    Call, Host, ScriptedDriver, bounded, event, read, ready, send, send_line, turn, welcome,
 };
-
-fn welcome(hello: &Hello, through: u64) -> Message {
-    Message::Welcome(Welcome {
-        protocol_version: PROTOCOL_VERSION,
-        accepted_protocol_versions: vec![PROTOCOL_VERSION],
-        stream_id: hello.stream_id.clone(),
-        confirmed_through: Count::new(through).unwrap(),
-        capabilities: Vec::new(),
-        extensions: Vec::new(),
-        tools: Vec::new(),
-    })
-}
 
 #[tokio::test]
 async fn stale_welcome_closes_the_old_pipe_and_offers_a_fresh_stream() {
@@ -117,6 +104,16 @@ async fn restart_rotation_checks_the_old_counter_before_numbering_recovery_ends(
     start.wait_cancelled().await;
     drop(backend);
 
+    let saved = disk.load().await.unwrap();
+    let offline = Host::spawn(disk.clone(), Services::default());
+    let silent = offline.pipe();
+    assert!(matches!(read(&*silent).await, Some(Message::Hello(_))));
+    offline.shutdown().await;
+    assert!(
+        disk.load().await.unwrap() == saved,
+        "offline shutdown changed the restored stream"
+    );
+
     let host = Host::spawn(disk, Services::default());
     let stale = host.pipe();
     let Some(Message::Hello(hello)) = read(&*stale).await else {
@@ -132,6 +129,63 @@ async fn restart_rotation_checks_the_old_counter_before_numbering_recovery_ends(
     );
     ready(&mut backend).await;
     host.shutdown().await;
+}
+
+#[tokio::test]
+async fn welcome_drops_invalid_tools_and_warns_once_before_the_agent_uses_the_valid_tools() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let (reader, mut writer) = host.stdio_pipe();
+    let Some(Message::Hello(hello)) = read(&*reader).await else {
+        panic!("expected hello");
+    };
+    let mut reply = serde_json::to_value(welcome(&hello, 0)).unwrap();
+    reply["tools"] = json!([
+        {"name":"bad name", "description":"private offer", "inputSchema":{}},
+        {"name":"lookup", "description":"Find a record.", "inputSchema":{}},
+        {"name":"bad/schema", "description":"private offer", "inputSchema":{}}
+    ]);
+    send_line(&mut writer, reply.to_string().as_bytes()).await;
+    let warning = read(&*reader).await;
+    assert!(
+        matches!(&warning, Some(Message::Event(event))
+        if matches!(&event.event, Event::Builtin(BuiltinEvent::RunnerWarning(warning))
+            if warning.diagnostic.code.as_str() == "invalid_backend_tool")),
+        "{warning:?}"
+    );
+    assert!(!format!("{warning:?}").contains("private offer"));
+    for _ in 0..3 {
+        assert!(matches!(read(&*reader).await, Some(Message::Event(event))
+            if !matches!(event.event, Event::Builtin(BuiltinEvent::RunnerWarning(_)))));
+    }
+    let start_turn = Message::Command(Command::Builtin(BuiltinCommand::Turn(Box::new(turn(
+        "thread", "tools",
+    )))));
+    send_line(&mut writer, &codec::encode(&start_turn).unwrap()).await;
+    let start = bounded(starts.recv()).await.unwrap();
+    assert_eq!(
+        start
+            .request
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        ["lookup"]
+    );
+    let agent = start.connect();
+    agent.event(AgentEvent::Idle);
+    for _ in 0..2 {
+        assert!(matches!(read(&*reader).await, Some(Message::Event(event))
+            if !matches!(event.event, Event::Builtin(BuiltinEvent::RunnerWarning(_)))));
+    }
+    writer.shutdown().await.unwrap();
+    host.wait().await;
 }
 
 #[tokio::test]

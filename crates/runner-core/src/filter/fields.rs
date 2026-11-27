@@ -37,21 +37,7 @@ pub(super) fn clean(event: &mut Event, mask: &dyn Fn(&str) -> String) -> Result<
         BuiltinEvent::RunnerWarning(event) => {
             event.diagnostic.message = mask(&event.diagnostic.message)
         }
-        BuiltinEvent::FileSnapshot(event) => match &mut event.report {
-            SnapshotReport::Tree(tree) => tree
-                .entries
-                .iter_mut()
-                .for_each(|entry| tree_entry(entry, mask)),
-            SnapshotReport::Changes(changes) => {
-                if let Some(base) = &changes.base_branch {
-                    label(base, &mut changes.display_base_branch, mask);
-                }
-                changes
-                    .files
-                    .iter_mut()
-                    .for_each(|file| changed(&mut file.file, mask));
-            }
-        },
+        BuiltinEvent::FileSnapshot(event) => snapshot(&mut event.report, mask),
         BuiltinEvent::FilesChanged(event) => {
             for change in &mut event.changes {
                 if let TreeChange::Upsert { entry } | TreeChange::Move { entry, .. } = change {
@@ -78,6 +64,24 @@ pub(super) fn clean(event: &mut Event, mask: &dyn Fn(&str) -> String) -> Result<
         _ => {}
     }
     Ok(())
+}
+
+pub(super) fn snapshot(report: &mut SnapshotReport, mask: &dyn Fn(&str) -> String) {
+    match report {
+        SnapshotReport::Tree(tree) => tree
+            .entries
+            .iter_mut()
+            .for_each(|entry| tree_entry(entry, mask)),
+        SnapshotReport::Changes(changes) => {
+            if let Some(base) = &changes.base_branch {
+                label(base, &mut changes.display_base_branch, mask);
+            }
+            changes
+                .files
+                .iter_mut()
+                .for_each(|file| changed(&mut file.file, mask));
+        }
+    }
 }
 
 fn label(original: &str, display: &mut Option<String>, mask: &dyn Fn(&str) -> String) {

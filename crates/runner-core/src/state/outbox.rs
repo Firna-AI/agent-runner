@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::error::Error;
 
+use super::budget::bound;
 use super::journal::{Change, Journal};
 use super::records::State;
 
@@ -22,7 +23,7 @@ impl Journal {
         through: Count,
         time: Timestamp,
     ) -> Result<bool, Error> {
-        self.edit(move |state| {
+        self.reconcile(move |state| {
             if state.stream_id != stream {
                 return Err(Error::Welcome);
             }
@@ -81,23 +82,28 @@ impl State {
     pub(crate) fn append(&mut self, event: Event, time: Timestamp) -> Result<(), Error> {
         match self.try_append(event, time) {
             Ok(()) => Ok(()),
-            Err(Error::Protocol(ProtocolError::TooLarge { .. })) => self.try_append(
-                Event::Builtin(BuiltinEvent::RunnerWarning(RunnerWarning {
-                    diagnostic: Diagnostic {
-                        code: DiagnosticCode::new("event_too_large")?,
-                        message: "An event exceeded the protocol size limit.".to_owned(),
-                    },
-                    thread_id: None,
-                    turn_id: None,
-                    command_id: None,
-                })),
-                time,
-            ),
+            Err(Error::Protocol(ProtocolError::TooLarge { .. })) => self.append_size_warning(time),
             Err(error) => Err(error),
         }
     }
 
-    pub(crate) fn try_append(&mut self, event: Event, time: Timestamp) -> Result<(), Error> {
+    pub(super) fn append_size_warning(&mut self, time: Timestamp) -> Result<(), Error> {
+        self.try_append(
+            Event::Builtin(BuiltinEvent::RunnerWarning(RunnerWarning {
+                diagnostic: Diagnostic {
+                    code: DiagnosticCode::new("event_too_large")?,
+                    message: "An event exceeded the protocol size limit.".to_owned(),
+                },
+                thread_id: None,
+                turn_id: None,
+                command_id: None,
+            })),
+            time,
+        )
+    }
+
+    pub(crate) fn try_append(&mut self, mut event: Event, time: Timestamp) -> Result<(), Error> {
+        bound(&mut event)?;
         let mut header = EventHeader {
             stream_id: self.stream_id.clone(),
             event_number: PositiveCount::new(self.last_event.get() + 1)?,

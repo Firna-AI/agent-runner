@@ -1,7 +1,11 @@
 //! Runner lifecycle, output, and negotiation scenarios.
 
+mod budgets;
+mod closing;
+mod connection_pressure;
 mod lifecycle;
 mod link;
 mod output;
+mod reconnect_logs;
 mod services;
 mod validation;

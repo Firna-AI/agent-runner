@@ -11,6 +11,7 @@ use runner_protocol::turn_events::{
     TurnCompleted, TurnContext, TurnEndReason, TurnEndState, TurnFailed,
 };
 use runner_protocol::wire::{Count, MAX_SAFE_INTEGER, PositiveCount, Timestamp, True};
+use tokio::sync::watch;
 
 use crate::error::{AgentError, Error};
 use crate::filter::OutputFilter;
@@ -133,8 +134,11 @@ impl Shared {
         turn: TurnContext,
         end: End,
         checkpoint: Option<Box<dyn FileCheckpoint>>,
+        stop: Option<watch::Receiver<bool>>,
     ) -> Result<(), Error> {
-        let files = if let Some(checkpoint) = checkpoint {
+        let files = if let Some(checkpoint) = checkpoint
+            && !matches!(end, End::Failed(_))
+        {
             tokio::select! {
                 result = checkpoint.changes() => result.ok(),
                 _ = self.services.clock.sleep(Duration::from_secs(10)) => None,
@@ -152,6 +156,11 @@ impl Shared {
                 for child in state.descendants(&turn).into_iter().rev() {
                     state.end(&filter, child, End::Stopped, None, now)?;
                 }
+                let end = if stop.is_some_and(|signal| *signal.borrow()) {
+                    End::Stopped
+                } else {
+                    end
+                };
                 state.end(&filter, turn, end, files, now)?;
                 Ok(Change::Save(()))
             })

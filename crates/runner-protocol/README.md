@@ -17,6 +17,8 @@ it encodes. It checks the transport, command, event envelope, and file-event
 limits. It ignores unknown built-in fields and preserves extension fields.
 Unknown message types have a typed error that retains the discriminator for
 explicit inspection. Formatted codec errors omit message contents.
+`decode_welcome` marks invalid tool entries without retaining their
+payload. General message decoding returns the valid tools in `Welcome`.
 
 Check an event at its prospective outbox position with
 `limits::check_event_size`. For tool updates, normalize UTF-16 input if

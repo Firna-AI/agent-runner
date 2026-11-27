@@ -7,6 +7,7 @@ mod text;
 use std::sync::Mutex;
 
 use runner_protocol::events::Event;
+use runner_protocol::files::reports::SnapshotReport;
 use runner_protocol::sensitive::SensitiveString;
 
 use crate::error::Error;
@@ -51,11 +52,12 @@ impl OutputFilter {
     /// Mask a complete field or diagnostic before it leaves the runner.
     pub fn text(&self, text: &str) -> Result<String, Error> {
         let filter = self.0.lock().or(Err(Error::Task))?;
-        Ok(text::filter(text, true, &filter.patterns, &[]).0)
+        Ok(text::filter(text, true, &filter.patterns, &[]).shown)
     }
 
     pub(crate) fn identity(&self, value: &str) -> Result<(), Error> {
-        if self.text(value)? != value {
+        let filter = self.0.lock().or(Err(Error::Task))?;
+        if text::filter(value, true, &filter.patterns, &[]).matched {
             return Err(Error::Identity);
         }
         Ok(())
@@ -63,6 +65,14 @@ impl OutputFilter {
 
     pub(crate) fn event(&self, event: Event) -> Result<Vec<Event>, Error> {
         self.0.lock().or(Err(Error::Task))?.accept(event)
+    }
+
+    pub(crate) fn snapshot(&self, report: &mut SnapshotReport) -> Result<(), Error> {
+        let filter = self.0.lock().or(Err(Error::Task))?;
+        fields::snapshot(report, &|raw| {
+            text::filter(raw, true, &filter.patterns, &[]).shown
+        });
+        Ok(())
     }
 }
 

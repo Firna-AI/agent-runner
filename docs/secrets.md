@@ -105,8 +105,11 @@ the agent environment.
 
 - The `tools` of `welcome` list the backend tools. Each tool has `name`,
   `description`, and `inputSchema`, a JSON Schema object.
-- A name holds only ASCII letters, digits, `_`, and `-`. The runner skips
-  a tool named `run_with_secrets`, with a warning.
+- A name holds only ASCII letters, digits, `_`, and `-`. The runner
+  accepts the connection and keeps valid tools when entries are invalid.
+  It drops invalid entries and sends one `runner.warning` with the code
+  `invalid_backend_tool` for that `welcome`.
+- The runner skips a tool named `run_with_secrets`, with a warning.
 - Each agent process lists the tools of the last `welcome` at its start.
 - A call of a backend tool sends `tool.call` with `callId`, `threadId`,
   `turnId`, `name`, and `input`, a JSON object with the arguments of the

@@ -38,6 +38,8 @@ pub const MAX_OPTIONAL_REPORT_BYTES: usize = 524_288;
 pub const MAX_PORTS: usize = 64;
 /// Maximum reported skills per agent.
 pub const MAX_SKILLS_PER_AGENT: usize = 200;
+/// Maximum length of a reported skill name, in Unicode scalar values.
+pub const MAX_SKILL_NAME_CHARS: usize = 256;
 /// Maximum description length per reported skill, in Unicode scalar values.
 pub const MAX_SKILL_DESCRIPTION_CHARS: usize = 4_096;
 /// Maximum skill file bytes.
@@ -103,6 +105,7 @@ pub(crate) fn check_size(kind: SizeKind, size: usize) -> Result<(), Error> {
         SizeKind::Command => MAX_COMMAND_BYTES,
         SizeKind::Event => MAX_EVENT_BYTES,
         SizeKind::FileEvent => MAX_FILE_EVENT_BYTES,
+        SizeKind::OptionalReport => MAX_OPTIONAL_REPORT_BYTES,
         SizeKind::ToolDetail => MAX_TOOL_DETAIL_BYTES,
     };
     if size > limit {

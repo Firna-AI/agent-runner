@@ -138,6 +138,10 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 
 ## The outbox
 
+On startup, the runner waits for the first `welcome` to reconcile its
+saved stream before assigning event numbers. If shutdown starts first,
+the runner leaves unfinished turns for the next startup to recover.
+
 The runner sends each event in an envelope:
 
 | Field | Type | Meaning |
@@ -153,6 +157,8 @@ The runner sends each event in an envelope:
 - The backend sends `confirm` with `streamId` and `throughEventNumber`: the
   highest number that it stored with no gap. The runner then removes each
   event through that number from the outbox.
+- A `confirm` above both `confirmedThrough` in `welcome` and the highest
+  event number sent on that connection closes the connection.
 - After each `welcome`, the runner removes each event through
   `confirmedThrough`. It then sends each later event in number order, with
   its first number and payload.
@@ -219,8 +225,9 @@ turn records keep a resent `turn` or `stop` from acting twice.
   earlier command.
 - A command that the runner cannot read, or whose type it does not know,
   changes nothing. The runner sends `runner.warning` with the code
-  `invalid_command`. A `turn` with a readable `threadId` and `turnId` gets
-  `turn.failed` with that code instead.
+  `invalid_command`. A `turn` with usable `threadId` and `turnId` gets
+  `turn.failed` with that code instead. If the message ID is unusable,
+  the failed end omits it.
 
 ## Events
 

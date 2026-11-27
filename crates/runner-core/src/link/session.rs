@@ -2,9 +2,10 @@
 
 use std::future::pending;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use runner_protocol::codec::Message;
-use runner_protocol::handshake::Hello;
+use runner_protocol::codec::{self, Message};
+use runner_protocol::handshake::{Hello, Welcome};
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
@@ -26,7 +27,7 @@ pub(crate) struct Link {
     pub(crate) shared: Arc<Shared>,
     pub(crate) connector: Arc<dyn Connector>,
     pub(crate) hello: Hello,
-    pub(crate) engine: mpsc::Sender<Inbound>,
+    pub(crate) engine: mpsc::UnboundedSender<Inbound>,
     pub(crate) stop_engine: watch::Sender<bool>,
 }
 
@@ -59,13 +60,15 @@ impl Link {
                         Ok(Exit::Eof) => {}
                         Err(Error::Disconnected) if local => return Ok(()),
                         Err(error) if local || !recoverable(&error) => return Err(error),
-                        Err(_) => {
-                            tracing::warn!("Runner connection ended before the next reconnect")
+                        Err(error) => {
+                            tracing::warn!(cause = ?error, "Runner connection ended before the next reconnect")
                         }
                     }
                 }
                 Err(error) if !recoverable(&error) => return Err(error),
-                Err(_) => tracing::warn!("Runner could not open its connection"),
+                Err(error) => {
+                    tracing::warn!(cause = ?error, "Runner could not open its connection")
+                }
             }
             let delay = backoff.next_delay();
             tokio::select! {
@@ -91,13 +94,13 @@ impl Link {
         if let Some(bearer) = bearer {
             self.shared.services.filter.register_token(&bearer)?;
         }
-        let welcome = tokio::select! {
+        let (welcome, dropped_tools) = tokio::select! {
             biased;
             _ = drained(&mut drain) => return Ok(Exit::Drained),
             result = self.handshake(&*transport) => result?,
         };
         let through = welcome.confirmed_through;
-        let negotiated = Arc::new(Negotiated::new(&self.hello, welcome)?);
+        let negotiated = Arc::new(Negotiated::new(&self.hello, welcome, dropped_tools)?);
         backoff.reset();
         if self
             .shared
@@ -116,54 +119,67 @@ impl Link {
             *recovered = true;
         }
 
-        let scope = Scope(negotiated.clone());
-        tokio::select! {
-            result = self.read(&*transport, &scope.0, shutdown_on_eof) => result,
-            result = self.write(&*transport, &scope.0, through, &mut drain) => result,
-        }
+        let (confirms, pending) = watch::channel(through);
+        let highest_sent = AtomicU64::new(through.get());
+        let applied = self.apply_confirms(&negotiated, pending);
+        tokio::pin!(applied);
+        let result = {
+            let transport = transport;
+            let scope = Scope(negotiated.clone());
+            let _ = self.engine.send(Inbound::Welcome(negotiated.clone()));
+            tokio::select! {
+                biased;
+                result = self.write(&*transport, &scope.0, through, &highest_sent, &mut drain) => result,
+                result = &mut applied => return result.and(Err(Error::Task)),
+                result = self.read(&*transport, &scope.0, &highest_sent, confirms, shutdown_on_eof) => result,
+            }
+        };
+        applied.await?;
+        result
     }
 
-    async fn handshake(
-        &self,
-        transport: &dyn Transport,
-    ) -> Result<runner_protocol::handshake::Welcome, Error> {
+    async fn handshake(&self, transport: &dyn Transport) -> Result<(Welcome, bool), Error> {
         transport.send(&Message::Hello(self.hello.clone())).await?;
         let frame = transport.receive().await?.ok_or(Error::Disconnected)?;
-        let Message::Welcome(welcome) = frame.decode()? else {
-            return Err(Error::Welcome);
-        };
-        Ok(welcome)
+        match codec::decode_welcome(frame.as_bytes()) {
+            Ok(Some(welcome)) => Ok(welcome.into_accepted()),
+            Ok(None) => Err(Error::Welcome),
+            Err(source) => Err(runner_transport::error::Error::Protocol { source }.into()),
+        }
     }
 
     async fn read(
         &self,
         transport: &dyn Transport,
         negotiated: &Arc<Negotiated>,
+        highest_sent: &AtomicU64,
+        confirms: watch::Sender<Count>,
         shutdown_on_eof: bool,
     ) -> Result<Exit, Error> {
-        if self
-            .engine
-            .send(Inbound::Welcome(negotiated.clone()))
-            .await
-            .is_err()
-        {
-            return pending().await;
-        }
         while let Some(frame) = transport.receive().await? {
             match frame.decode() {
                 Ok(Message::Confirm(confirm)) => {
-                    self.shared
-                        .journal
-                        .confirm(confirm.stream_id, confirm.through_event_number)
-                        .await?
+                    let through = confirm.through_event_number;
+                    if confirm.stream_id != negotiated.stream
+                        || through.get() > highest_sent.load(Ordering::Acquire)
+                    {
+                        return Err(Error::Confirm);
+                    }
+                    confirms.send_if_modified(|latest| {
+                        if through > *latest {
+                            *latest = through;
+                            true
+                        } else {
+                            false
+                        }
+                    });
                 }
                 message => {
                     let command = IncomingCommand::from_frame(&frame, message);
-                    let Ok(slot) = self.engine.reserve().await else {
-                        return pending().await;
-                    };
                     if self.shared.receive_command(&command)? {
-                        slot.send(Inbound::Command(command, negotiated.clone()));
+                        let _ = self
+                            .engine
+                            .send(Inbound::Command(command, negotiated.clone()));
                     }
                 }
             }
@@ -175,11 +191,27 @@ impl Link {
         Ok(Exit::Eof)
     }
 
+    async fn apply_confirms(
+        &self,
+        negotiated: &Negotiated,
+        mut confirms: watch::Receiver<Count>,
+    ) -> Result<(), Error> {
+        while confirms.changed().await.is_ok() {
+            let through = *confirms.borrow_and_update();
+            self.shared
+                .journal
+                .confirm(negotiated.stream.clone(), through)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn write(
         &self,
         transport: &dyn Transport,
         negotiated: &Negotiated,
         mut sent: Count,
+        highest_sent: &AtomicU64,
         drain: &mut watch::Receiver<bool>,
     ) -> Result<Exit, Error> {
         let mut changed = self.shared.journal.watch();
@@ -192,6 +224,7 @@ impl Link {
                 let number = event.header.event_number.get();
                 transport.send(&Message::Event(event)).await?;
                 sent = Count::new(number)?;
+                highest_sent.store(number, Ordering::Release);
             }
             if *drain.borrow() {
                 return Ok(Exit::Drained);

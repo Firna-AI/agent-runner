@@ -1,6 +1,7 @@
 //! Command-line entry point for the agent runner.
 
 mod connection;
+mod process_stdio;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

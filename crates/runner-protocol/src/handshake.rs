@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::backend_tools::BackendTool;
+use crate::backend_tools::{BackendTool, BackendToolOffer};
 use crate::credentials::LoginKind;
 use crate::extensions::ExtensionName;
 use crate::ids::{ProcessStartId, RootId, RunnerId, StreamId};
@@ -106,7 +106,7 @@ pub struct Hello {
 /// The backend's acceptance of the connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "welcome", rename_all = "camelCase")]
-pub struct Welcome {
+pub struct Welcome<Tool = BackendTool> {
     /// The version accepted for the connection.
     pub protocol_version: ProtocolVersion,
     /// All protocol versions the backend accepts.
@@ -120,5 +120,35 @@ pub struct Welcome {
     /// The offered extensions that the backend accepts.
     pub extensions: Vec<ExtensionName>,
     /// The backend tools given to the runner.
-    pub tools: Vec<BackendTool>,
+    pub tools: Vec<Tool>,
+}
+
+impl Welcome<BackendToolOffer> {
+    /// Keep the valid tools and indicate whether any entries were discarded.
+    pub fn into_accepted(self) -> (Welcome, bool) {
+        let mut dropped = false;
+        let tools = self
+            .tools
+            .into_iter()
+            .filter_map(|tool| match tool {
+                BackendToolOffer::Valid(tool) => Some(tool),
+                BackendToolOffer::Invalid(()) => {
+                    dropped = true;
+                    None
+                }
+            })
+            .collect();
+        (
+            Welcome {
+                protocol_version: self.protocol_version,
+                accepted_protocol_versions: self.accepted_protocol_versions,
+                stream_id: self.stream_id,
+                confirmed_through: self.confirmed_through,
+                capabilities: self.capabilities,
+                extensions: self.extensions,
+                tools,
+            },
+            dropped,
+        )
+    }
 }

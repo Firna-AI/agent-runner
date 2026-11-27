@@ -1,25 +1,23 @@
 //! Malformed input and failed acceptance cannot launch an agent.
 
+mod admission;
+
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_core::protocol::codec::{self, Message};
 use runner_core::protocol::commands::{BuiltinCommand, Command};
-use runner_core::protocol::events::{BuiltinEvent, Event};
-use runner_core::protocol::handshake::{AgentOffer, Welcome};
-use runner_core::protocol::turn_events::TurnEndState;
-use runner_core::protocol::wire::Count;
-use runner_core::transport::Transport;
+use runner_core::protocol::events::BuiltinEvent;
+use runner_core::protocol::handshake::AgentOffer;
+use runner_core::protocol::ids::{CommandId, MessageId, TurnId};
+use runner_core::protocol::turns::SettingsCommand;
 use runner_core::{
-    AgentDriver, AgentError, AgentSession, AgentStart, Disk, DiskError, MemoryDisk, Services,
-    async_trait,
+    AgentDriver, AgentError, AgentEvent, AgentSession, AgentStart, ChildEvent, ChildId, MemoryDisk,
+    Services, async_trait,
 };
-use runner_receiver::MemoryStore;
-use tokio::io::{AsyncWriteExt, DuplexStream, WriteHalf};
-use tokio::sync::Semaphore;
+use tokio::io::AsyncWriteExt;
 
 use crate::support::{
-    Host, ScriptedDriver, bounded, control, event, read, ready, send, send_line, turn,
+    Host, ScriptedDriver, TOKEN, begin_stdio, bounded, builtin, choice, send_line, send_raw, turn,
 };
 
 struct Unavailable;
@@ -33,37 +31,6 @@ impl AgentDriver for Unavailable {
     async fn start(&self, _: AgentStart) -> Result<Box<dyn AgentSession>, AgentError> {
         panic!("an unavailable agent must never start");
     }
-}
-
-async fn builtin(transport: &dyn Transport) -> BuiltinEvent {
-    let Some(Message::Event(event)) = read(transport).await else {
-        panic!("expected a numbered event");
-    };
-    let Event::Builtin(event) = event.event else {
-        panic!("expected a builtin event");
-    };
-    event
-}
-
-async fn begin_stdio(host: &Host) -> (Box<dyn Transport>, WriteHalf<DuplexStream>) {
-    let (reader, mut writer) = host.stdio_pipe();
-    let Some(Message::Hello(hello)) = read(&*reader).await else {
-        panic!("expected hello");
-    };
-    let welcome = Message::Welcome(Welcome {
-        protocol_version: hello.protocol_version,
-        accepted_protocol_versions: vec![hello.protocol_version],
-        stream_id: hello.stream_id,
-        confirmed_through: Count::ZERO,
-        capabilities: Vec::new(),
-        extensions: Vec::new(),
-        tools: Vec::new(),
-    });
-    send_line(&mut writer, &codec::encode(&welcome).unwrap()).await;
-    for _ in 0..3 {
-        builtin(&*reader).await;
-    }
-    (reader, writer)
 }
 
 #[tokio::test]
@@ -87,6 +54,18 @@ async fn invalid_commands_are_reported_and_a_missing_agent_fails_without_startin
     );
     send_line(
         &mut writer,
+        br#"{"type":"ext.sample.operation","commandId":"extension-disabled"}"#,
+    )
+    .await;
+    let warning = builtin(&*reader).await;
+    assert!(
+        matches!(&warning, BuiltinEvent::RunnerWarning(event)
+        if event.diagnostic.code.as_str() == "invalid_command"
+            && event.command_id.as_ref().map(|id| id.as_str()) == Some("extension-disabled")),
+        "{warning:?}"
+    );
+    send_line(
+        &mut writer,
         br#"{"type":"turn","commandId":"malformed","threadId":"thread","turnId":"malformed"}"#,
     )
     .await;
@@ -105,130 +84,95 @@ async fn invalid_commands_are_reported_and_a_missing_agent_fails_without_startin
     host.wait().await;
 }
 
-struct DelayedAdmission {
-    disk: MemoryDisk,
-    started: Semaphore,
-    release: Semaphore,
-    delayed: AtomicBool,
-}
-
-#[async_trait]
-impl Disk for DelayedAdmission {
-    async fn load(&self) -> Result<Option<Vec<u8>>, DiskError> {
-        self.disk.load().await
-    }
-
-    async fn save(&self, bytes: Vec<u8>) -> Result<(), DiskError> {
-        if bytes
-            .windows(b"delayed-turn".len())
-            .any(|part| part == b"delayed-turn")
-            && !self.delayed.swap(true, Ordering::AcqRel)
-        {
-            self.started.add_permits(1);
-            let permit = self.release.acquire().await.or(Err(DiskError::Write))?;
-            permit.forget();
-        }
-        self.disk.save(bytes).await
-    }
-}
-
 #[tokio::test]
-async fn stop_received_during_admission_save_prevents_the_driver_start() {
-    let disk = Arc::new(DelayedAdmission {
-        disk: MemoryDisk::default(),
-        started: Semaphore::new(0),
-        release: Semaphore::new(0),
-        delayed: AtomicBool::new(false),
-    });
+async fn unsafe_message_identity_rejects_the_turn_but_unsafe_turn_identity_only_warns() {
     let (driver, mut starts) = ScriptedDriver::new();
     let host = Host::spawn(
-        disk.clone(),
+        Arc::new(MemoryDisk::default()),
         Services {
             driver,
             ..Services::default()
         },
     );
     let (reader, mut writer) = begin_stdio(&host).await;
-    let command = turn("thread", "delayed-turn");
-    let start = Message::Command(Command::Builtin(BuiltinCommand::Turn(Box::new(
-        command.clone(),
-    ))));
-    send_line(&mut writer, &codec::encode(&start).unwrap()).await;
-    bounded(disk.started.acquire()).await.unwrap().forget();
-
-    let stop = Message::Command(Command::Builtin(BuiltinCommand::Stop(control(
-        "stop-during-save",
-        &command,
-    ))));
-    send_line(&mut writer, &codec::encode(&stop).unwrap()).await;
-    let barrier = format!(
-        r#"{{"type":"unknown.command","padding":"{}"}}"#,
-        "p".repeat(131_072)
-    );
-    send_line(&mut writer, barrier.as_bytes()).await;
-    disk.release.add_permits(1);
-
-    let mut ended = false;
-    for _ in 0..2 {
-        match builtin(&*reader).await {
-            BuiltinEvent::TurnCompleted(end) => {
-                assert_eq!(end.turn.turn_id, command.turn_id);
-                assert_eq!(end.state, TurnEndState::Stopped);
-                assert!(!ended);
-                ended = true;
-            }
-            BuiltinEvent::RunnerWarning(warning) => {
-                assert_eq!(warning.diagnostic.code.as_str(), "invalid_command")
-            }
-            _ => panic!("the blocked turn must never start"),
-        }
+    let mut command = turn("thread", "unsafe-message");
+    command.message.id = MessageId::new(TOKEN).unwrap();
+    let mut unsafe_turn = turn("thread", "unsafe-turn");
+    unsafe_turn.turn_id = TurnId::new(TOKEN).unwrap();
+    for command in [command, unsafe_turn] {
+        let wire = Message::Command(Command::Builtin(BuiltinCommand::Turn(Box::new(command))));
+        send_line(&mut writer, &codec::encode(&wire).unwrap()).await;
     }
-    assert!(ended && starts.try_recv().is_err());
+    send_line(
+        &mut writer,
+        format!(r#"{{"type":"turn","commandId":"bad","threadId":"{TOKEN}","turnId":"turn"}}"#)
+            .as_bytes(),
+    )
+    .await;
+    let failure = builtin(&*reader).await;
+    assert!(
+        matches!(&failure, BuiltinEvent::TurnFailed(end) if end.turn.turn_id.as_str() == "unsafe-message" &&
+        end.error.code.as_str() == "invalid_command" && end.user_message_ids.is_empty()),
+        "{failure:?}"
+    );
+    for _ in 0..2 {
+        assert!(
+            matches!(builtin(&*reader).await, BuiltinEvent::RunnerWarning(warning)
+            if warning.diagnostic.code.as_str() == "invalid_command" && warning.turn_id.is_none() && warning.thread_id.is_none())
+        );
+    }
+    assert!(starts.try_recv().is_err());
     writer.shutdown().await.unwrap();
     host.wait().await;
 }
 
-#[derive(Default)]
-struct FailAdmission {
-    disk: MemoryDisk,
-    failed: AtomicBool,
-}
-
-#[async_trait]
-impl Disk for FailAdmission {
-    async fn load(&self) -> Result<Option<Vec<u8>>, DiskError> {
-        self.disk.load().await
-    }
-
-    async fn save(&self, bytes: Vec<u8>) -> Result<(), DiskError> {
-        if bytes
-            .windows(b"save-test-turn".len())
-            .any(|part| part == b"save-test-turn")
-            && !self.failed.swap(true, Ordering::AcqRel)
-        {
-            return Err(DiskError::Write);
-        }
-        self.disk.save(bytes).await
-    }
-}
-
 #[tokio::test]
-async fn a_failed_admission_save_gives_one_failed_end_and_starts_no_agent() {
+async fn a_command_for_a_read_only_thread_warns_with_the_command_id() {
     let (driver, mut starts) = ScriptedDriver::new();
     let host = Host::spawn(
-        Arc::new(FailAdmission::default()),
+        Arc::new(MemoryDisk::default()),
         Services {
             driver,
             ..Services::default()
         },
     );
-    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
-    ready(&mut backend).await;
-    let turn = turn("thread", "save-test-turn");
-    send(&backend, BuiltinCommand::Turn(Box::new(turn.clone()))).await;
+    let (reader, mut writer) = begin_stdio(&host).await;
+    let turn = turn("thread", "parent");
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(turn.clone()))).await;
+    let agent = bounded(starts.recv()).await.unwrap().connect();
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    agent.event(AgentEvent::Child(ChildEvent::Started {
+        id: ChildId("child".into()),
+        parent: None,
+        choice: choice(),
+        description: None,
+    }));
+    let BuiltinEvent::ThreadStarted(child) = builtin(&*reader).await else {
+        panic!("expected thread.started");
+    };
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    let command_id = CommandId::new("change-child-settings").unwrap();
+    send_raw(
+        &mut writer,
+        BuiltinCommand::Settings(SettingsCommand {
+            command_id: command_id.clone(),
+            thread_id: child.thread_id,
+            choice: choice(),
+        }),
+    )
+    .await;
+    let warning = builtin(&*reader).await;
     assert!(
-        matches!(event(&mut backend).await, BuiltinEvent::TurnFailed(end) if end.turn.turn_id == turn.turn_id && end.error.code.as_str() == "state_save_failed")
+        matches!(&warning, BuiltinEvent::RunnerWarning(warning)
+        if warning.diagnostic.code.as_str() == "read_only_thread" && warning.command_id.as_ref() == Some(&command_id)),
+        "{warning:?}"
     );
-    assert!(starts.try_recv().is_err());
-    host.shutdown().await;
+    writer.shutdown().await.unwrap();
+    host.wait().await;
 }

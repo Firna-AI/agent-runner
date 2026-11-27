@@ -8,10 +8,10 @@ use runner_core::protocol::extensions::{
     ExtensionCommand, ExtensionEvent, ExtensionName, ExtensionType,
 };
 use runner_core::protocol::files::reports::{
-    FileSnapshot, RefreshReport, ReportPart, ReportRefresh, SnapshotReport, TreeReport,
+    EntryKind, RefreshReport, ReportRefresh, SnapshotReport, TreeEntry, TreeReport,
 };
 use runner_core::protocol::ids::CommandId;
-use runner_core::protocol::sensitive::JsonObject;
+use runner_core::protocol::sensitive::{JsonObject, SensitiveString};
 use runner_core::protocol::wire::{Count, PositiveCount};
 use runner_core::{
     ExtensionStart, FileReport, FileReporter, MemoryDisk, ReportRequest, Reporter, ServiceError,
@@ -26,37 +26,49 @@ struct Capture;
 #[async_trait]
 impl FileReporter for Capture {
     async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
+        if matches!(request.refresh, Some(RefreshReport::Changes { .. })) {
+            return Err(ServiceError);
+        }
         Ok(request
             .roots
             .iter()
-            .map(|root| {
-                FileReport::Snapshot(FileSnapshot {
-                    part: ReportPart {
-                        root_id: root.id.clone(),
-                        revision: PositiveCount::ONE,
-                        part_number: PositiveCount::ONE,
-                        part_count: PositiveCount::ONE,
+            .map(|root| FileReport::Tree {
+                root_id: root.id.clone(),
+                report: TreeReport {
+                    entries: if request.refresh.is_some() {
+                        ["one", "two"]
+                            .map(|suffix| {
+                                let name = format!("{}{suffix}", "~".repeat(9_100));
+                                TreeEntry {
+                                    path: name.clone(),
+                                    display_path: None,
+                                    name,
+                                    kind: EntryKind::File,
+                                    change: None,
+                                }
+                            })
+                            .into()
+                    } else {
+                        Vec::new()
                     },
-                    refresh_command_id: None,
-                    report: SnapshotReport::Tree(TreeReport {
-                        entries: Vec::new(),
-                        omitted_entry_count: Count::ZERO,
-                    }),
-                })
+                    omitted_entry_count: Count::ZERO,
+                },
             })
             .collect())
     }
 }
 
 #[tokio::test]
-async fn refresh_replies_include_the_command_id_and_next_durable_revision() {
-    let host = Host::spawn(
-        Arc::new(MemoryDisk::default()),
-        Services {
-            files: Arc::new(Capture),
-            ..Services::default()
-        },
-    );
+async fn refresh_splits_masked_file_parts_with_one_revision_and_command_id() {
+    let services = Services {
+        files: Arc::new(Capture),
+        ..Services::default()
+    };
+    services
+        .filter
+        .register_secret(&SensitiveString::new("~"))
+        .unwrap();
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), services);
     let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
     let BuiltinEvent::FileSnapshot(initial) = event(&mut backend).await else {
         panic!("expected initial file report");
@@ -83,8 +95,56 @@ async fn refresh_replies_include_the_command_id_and_next_durable_revision() {
         }),
     )
     .await;
+    for (number, suffix) in [(1, "one"), (2, "two")] {
+        let part = event(&mut backend).await;
+        assert!(matches!(&part, BuiltinEvent::FileSnapshot(_)), "{part:?}");
+        let BuiltinEvent::FileSnapshot(part) = part else {
+            unreachable!()
+        };
+        assert_eq!(part.part.revision.get(), 2);
+        assert_eq!(part.part.part_number.get(), number);
+        assert_eq!(part.part.part_count.get(), 2);
+        assert_eq!(part.refresh_command_id.as_ref(), Some(&command_id));
+        let SnapshotReport::Tree(report) = part.report else {
+            panic!("expected tree")
+        };
+        assert_eq!(report.entries.len(), 1);
+        let expected = format!("{}{suffix}", "[redacted]".repeat(9_100));
+        assert_eq!(
+            report.entries[0].display_path.as_deref(),
+            Some(expected.as_str())
+        );
+    }
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_refresh_includes_its_command_id_in_the_warning() {
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            files: Arc::new(Capture),
+            ..Services::default()
+        },
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    let command_id = CommandId::new("failed-refresh").unwrap();
+    send(
+        &backend,
+        BuiltinCommand::ReportRefresh(ReportRefresh {
+            command_id: command_id.clone(),
+            report: RefreshReport::Changes {
+                root_id: backend.hello().roots[0].clone(),
+            },
+        }),
+    )
+    .await;
+    let warning = event(&mut backend).await;
     assert!(
-        matches!(event(&mut backend).await, BuiltinEvent::FileSnapshot(replacement) if replacement.part.revision.get() == 2 && replacement.refresh_command_id == Some(command_id))
+        matches!(&warning, BuiltinEvent::RunnerWarning(warning)
+        if warning.diagnostic.code.as_str() == "service_failed" && warning.command_id.as_ref() == Some(&command_id)),
+        "{warning:?}"
     );
     host.shutdown().await;
 }

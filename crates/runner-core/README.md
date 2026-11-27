@@ -24,6 +24,9 @@ input method can defer work until the session can accept it. The core
 waits for the session to close before committing a terminal event.
 
 `FileReporter`, `StatsReader`, and `Updater` supply optional services.
+`FileReporter` returns complete captured reports. The runner filters
+their display fields, divides file snapshots into parts, and assigns
+revisions and refresh command IDs.
 `Reporter` handles negotiated extension commands, initial reports, and
 the agent-start hook. `OutputFilter` retains registered tokens and secret
 values in memory for the life of the run.

@@ -110,6 +110,34 @@ fn masks_marker_credentials_and_preserves_a_standalone_marker() {
 }
 
 #[test]
+fn masks_a_value_that_starts_inside_a_literal_marker() {
+    assert_masks(
+        &["redacted]sample"],
+        ["[redac", "ted]sam", "ple!"],
+        "[redacted]!",
+    );
+}
+
+#[test]
+fn masks_overlapping_registered_values_as_one_span() {
+    assert_masks(
+        &["user-admin", "admin-Pa55word!"],
+        ["user-ad", "min-Pa55", "word!."],
+        "[redacted].",
+    );
+}
+
+fn assert_masks(values: &[&str], chunks: [&str; 3], expected: &str) {
+    let filter = filter(values);
+    assert_eq!(filter.text(&chunks.concat()).unwrap(), expected);
+    let mut streamed = Vec::new();
+    for chunk in chunks {
+        streamed.extend(filter.event(delta("reply", chunk)).unwrap());
+    }
+    assert_eq!(streamed, [delta("reply", expected)]);
+}
+
+#[test]
 fn masks_a_fragment_held_in_chunks_at_reply_or_turn_end() {
     for (ending, expected) in [
         (

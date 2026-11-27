@@ -1,6 +1,6 @@
 //! Tools defined by the backend and relayed through the runner.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 
 use crate::ids::{BackendToolName, CallId, CommandId, ThreadId, TurnId};
 use crate::sensitive::JsonObject;
@@ -15,6 +15,21 @@ pub struct BackendTool {
     pub description: String,
     /// The tool's JSON Schema object.
     pub input_schema: JsonObject,
+}
+
+/// An independently decoded tool entry in a received welcome.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum BackendToolOffer {
+    /// A usable tool definition.
+    Valid(BackendTool),
+    /// An invalid entry with no retained data.
+    Invalid(#[serde(deserialize_with = "discard")] ()),
+}
+
+fn discard<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    IgnoredAny::deserialize(deserializer)?;
+    Ok(())
 }
 
 /// A backend tool invocation from a running turn.

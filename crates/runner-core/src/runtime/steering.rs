@@ -1,12 +1,12 @@
 //! Ordered driver input, deferred messages, and durable note receipts.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use runner_protocol::events::{BuiltinEvent, Event};
-use runner_protocol::ids::{MessageId, NoticeId};
+use runner_protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_protocol::turn_events::{NoticeRead, TurnContext};
 use runner_protocol::turns::AgentChoice;
-use tokio::sync::watch;
 
 use crate::agent::{AgentInput, AgentSession, InputDisposition};
 use crate::error::{AgentError, Error};
@@ -14,7 +14,7 @@ use crate::state::Change;
 
 use super::Shared;
 use super::end::{End, Failure};
-use super::turn::until_stopped;
+use super::intake::Intake;
 
 pub(super) enum Steering {
     Input(AgentInput),
@@ -22,16 +22,37 @@ pub(super) enum Steering {
     Settings(AgentChoice),
 }
 
+pub(super) struct Steered {
+    pub(super) command_id: CommandId,
+    pub(super) work: Steering,
+}
+
+impl Steered {
+    pub(super) fn is_message(&self) -> bool {
+        matches!(&self.work, Steering::Input(input) if input.message.is_some())
+    }
+
+    pub(super) fn warning_id(&self) -> Option<&CommandId> {
+        (self.is_message() || matches!(self.work, Steering::Interrupt)).then_some(&self.command_id)
+    }
+}
+
 pub(super) struct Inputs {
+    intake: Arc<Intake>,
     seen_notices: BTreeSet<NoticeId>,
     taken_notices: BTreeSet<NoticeId>,
-    queue: VecDeque<AgentInput>,
+    queue: VecDeque<(CommandId, AgentInput)>,
     pub(super) messages: Vec<MessageId>,
 }
 
 impl Inputs {
-    pub(super) fn new(read: BTreeSet<NoticeId>, initial: &mut AgentInput) -> Self {
+    pub(super) fn new(
+        read: BTreeSet<NoticeId>,
+        initial: &mut AgentInput,
+        intake: Arc<Intake>,
+    ) -> Self {
         let mut state = Self {
+            intake,
             seen_notices: read,
             taken_notices: BTreeSet::new(),
             queue: VecDeque::new(),
@@ -58,32 +79,29 @@ impl Inputs {
         shared: &Shared,
         turn: &TurnContext,
         session: &dyn AgentSession,
-        stop: &watch::Receiver<bool>,
-        work: Steering,
+        request: Steered,
     ) -> Result<Option<End>, Error> {
-        match work {
+        match request.work {
             Steering::Input(mut input) => {
                 input
                     .notices
                     .retain(|note| self.seen_notices.insert(note.id.clone()));
                 if input.message.is_some() || !input.notices.is_empty() {
-                    self.queue.push_back(input);
-                    return self.feed(shared, turn, session, stop).await;
+                    self.queue.push_back((request.command_id, input));
+                    return self.feed(shared, turn, session).await;
                 }
             }
             Steering::Interrupt => {
-                if let Some(end) = provider_result(until_stopped(stop, session.interrupt()).await) {
+                if let Some(end) = provider_result(session.interrupt().await) {
                     return Ok(Some(end));
                 }
-                if !self.queue.iter().any(|input| input.message.is_some()) {
+                if self.intake.close_if_idle()? {
                     return Ok(Some(End::Stopped));
                 }
-                return self.feed(shared, turn, session, stop).await;
+                return self.feed(shared, turn, session).await;
             }
             Steering::Settings(choice) => {
-                return Ok(provider_result(
-                    until_stopped(stop, session.settings(&choice)).await,
-                ));
+                return Ok(provider_result(session.settings(&choice).await));
             }
         }
         Ok(None)
@@ -94,20 +112,21 @@ impl Inputs {
         shared: &Shared,
         turn: &TurnContext,
         session: &dyn AgentSession,
-        stop: &watch::Receiver<bool>,
     ) -> Result<Option<End>, Error> {
-        while let Some(input) = self.queue.front() {
-            match until_stopped(stop, session.input(input)).await {
-                None => return Ok(Some(End::Stopped)),
-                Some(Err(error)) => return Ok(Some(End::Failed(Failure::Agent(error)))),
-                Some(Ok(InputDisposition::Deferred)) => break,
-                Some(Ok(InputDisposition::Accepted)) => {}
+        while let Some((_, input)) = self.queue.front() {
+            match session.input(input).await {
+                Err(error) => return Ok(Some(End::Failed(Failure::Agent(error)))),
+                Ok(InputDisposition::Deferred) => break,
+                Ok(InputDisposition::Accepted) => {}
             }
-            let Some(input) = self.queue.pop_front() else {
+            let Some((command_id, input)) = self.queue.pop_front() else {
                 return Err(Error::Task);
             };
             self.taken_notices
                 .extend(input.notices.into_iter().map(|note| note.id));
+            if input.message.is_some() {
+                self.intake.delivered(&command_id)?;
+            }
             if let Some(message) = input.message
                 && !self.messages.contains(&message.id)
             {
@@ -143,26 +162,32 @@ impl Inputs {
         }
         let turn = turn.clone();
         let now = shared.services.clock.now()?;
-        let saved = ids.clone();
         shared
             .journal
             .edit(move |state| {
-                for notice_id in saved {
+                let mut appended = false;
+                for notice_id in ids {
+                    let record = state
+                        .threads
+                        .get_mut(&turn.thread_id)
+                        .ok_or(Error::InvalidState)?;
+                    if !record.read_notices.insert(notice_id.clone()) {
+                        continue;
+                    }
                     state.try_append(
                         Event::Builtin(BuiltinEvent::NoticeRead(NoticeRead {
                             turn: turn.clone(),
-                            notice_ids: vec![notice_id.clone()],
+                            notice_ids: vec![notice_id],
                         })),
                         now,
                     )?;
-                    state
-                        .threads
-                        .get_mut(&turn.thread_id)
-                        .ok_or(Error::InvalidState)?
-                        .read_notices
-                        .insert(notice_id);
+                    appended = true;
                 }
-                Ok(Change::Save(()))
+                Ok(if appended {
+                    Change::Save(())
+                } else {
+                    Change::Skip(())
+                })
             })
             .await?;
         self.taken_notices.retain(|id| !declared.contains(id));
@@ -170,10 +195,6 @@ impl Inputs {
     }
 }
 
-fn provider_result(result: Option<Result<(), AgentError>>) -> Option<End> {
-    match result {
-        None => Some(End::Stopped),
-        Some(Err(error)) => Some(End::Failed(Failure::Agent(error))),
-        Some(Ok(())) => None,
-    }
+fn provider_result(result: Result<(), AgentError>) -> Option<End> {
+    result.err().map(|error| End::Failed(Failure::Agent(error)))
 }

@@ -16,11 +16,12 @@ pub(crate) struct Negotiated {
     pub(crate) capabilities: Vec<KnownCapability>,
     pub(crate) extensions: Vec<ExtensionName>,
     pub(crate) tools: Arc<[BackendTool]>,
+    pub(crate) dropped_tools: bool,
     open: AtomicBool,
 }
 
 impl Negotiated {
-    pub(crate) fn new(hello: &Hello, welcome: Welcome) -> Result<Self, Error> {
+    pub(crate) fn new(hello: &Hello, welcome: Welcome, dropped_tools: bool) -> Result<Self, Error> {
         if welcome.stream_id != hello.stream_id
             || welcome.protocol_version != hello.protocol_version
             || !welcome
@@ -49,6 +50,7 @@ impl Negotiated {
                 .collect(),
             extensions: welcome.extensions,
             tools: welcome.tools.into(),
+            dropped_tools,
             open: AtomicBool::new(true),
         })
     }

@@ -1,0 +1,10 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-20",
+  "ok": true,
+  "text": "# Review\n",
+  "type": "skill.read.result"
+}

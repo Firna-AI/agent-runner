@@ -1,0 +1,41 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "changes": [
+      {
+        "entry": {
+          "change": "added",
+          "kind": "file",
+          "name": "new.rs",
+          "path": "src/new.rs"
+        },
+        "operation": "upsert"
+      },
+      {
+        "operation": "remove",
+        "path": "src/deleted.rs"
+      },
+      {
+        "entry": {
+          "change": "renamed",
+          "kind": "file",
+          "name": "main.rs",
+          "path": "src/main.rs"
+        },
+        "operation": "move",
+        "previousPath": "src/old.rs"
+      }
+    ],
+    "omittedEntryCount": 1,
+    "revision": 8,
+    "rootId": "repo",
+    "type": "files.changed"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

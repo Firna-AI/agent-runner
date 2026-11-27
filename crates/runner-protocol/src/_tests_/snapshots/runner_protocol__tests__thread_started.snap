@@ -1,0 +1,18 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "agent": "claude",
+    "description": "Check the appendix.",
+    "parentThreadId": "thr-1",
+    "parentTurnId": "turn-3",
+    "threadId": "thr-child",
+    "type": "thread.started"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

@@ -1,0 +1,30 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "cpu": {
+      "limitCores": 2.5,
+      "usedCores": null
+    },
+    "disks": [
+      {
+        "availableBytes": 4096,
+        "rootId": "repo",
+        "totalBytes": 8192
+      }
+    ],
+    "memory": {
+      "limitBytes": null,
+      "usedBytes": 1234
+    },
+    "sampledAt": 1795788090000,
+    "source": "cgroup",
+    "type": "stats.updated"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

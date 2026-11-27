@@ -1,0 +1,25 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "choice": {
+      "agent": "claude",
+      "effort": "low",
+      "fast": false,
+      "model": "sonnet"
+    },
+    "messageIds": [
+      "msg-1"
+    ],
+    "startedAt": 1795788089000,
+    "threadId": "thr-1",
+    "turnId": "turn-3",
+    "type": "turn.started"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

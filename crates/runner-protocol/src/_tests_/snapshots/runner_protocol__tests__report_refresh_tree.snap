@@ -1,0 +1,10 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-11",
+  "kind": "tree",
+  "rootId": "repo",
+  "type": "report.refresh"
+}

@@ -1,0 +1,11 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "baseBranch": "main",
+  "commandId": "cmd-10",
+  "path": "src/main.rs",
+  "rootId": "repo",
+  "type": "files.diff"
+}

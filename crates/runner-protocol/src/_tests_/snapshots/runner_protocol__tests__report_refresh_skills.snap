@@ -1,0 +1,9 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-14",
+  "kind": "skills",
+  "type": "report.refresh"
+}

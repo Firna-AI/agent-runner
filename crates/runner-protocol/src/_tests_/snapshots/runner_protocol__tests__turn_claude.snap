@@ -1,0 +1,58 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "attachments": [
+    "notes-1"
+  ],
+  "choice": {
+    "agent": "claude",
+    "effort": "high",
+    "fast": true,
+    "model": "sonnet"
+  },
+  "commandId": "cmd-1",
+  "commitAuthor": {
+    "email": "ada@example.test",
+    "name": "Ada Example"
+  },
+  "credential": {
+    "gatewayUrl": "https://gateway.example.test/v1/model/claude",
+    "gitCredentialUrl": "https://gateway.example.test/git",
+    "loginKind": "token",
+    "promptCacheTtl": "1h",
+    "token": "example-turn-token"
+  },
+  "instructions": "Keep summaries short.",
+  "mcpServers": {
+    "local-notes": {
+      "args": [
+        "--stdio"
+      ],
+      "command": "/usr/bin/notes",
+      "env": {
+        "MODE": "sample"
+      }
+    },
+    "remote-notes": {
+      "headers": {
+        "Authorization": "example-header"
+      },
+      "url": "https://notes.example.test/mcp"
+    }
+  },
+  "message": {
+    "id": "msg-1",
+    "text": "Review the notes."
+  },
+  "notices": [
+    {
+      "id": "note-1",
+      "text": "The notes have changed."
+    }
+  ],
+  "threadId": "thr-1",
+  "turnId": "turn-3",
+  "type": "turn"
+}

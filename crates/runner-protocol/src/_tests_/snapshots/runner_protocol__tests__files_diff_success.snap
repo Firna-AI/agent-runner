@@ -1,0 +1,19 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-10",
+  "result": {
+    "diff": {
+      "baseBranch": null,
+      "binary": false,
+      "newContent": "hello\n",
+      "oldContent": null,
+      "patch": "@@ -0,0 +1 @@\n+hello\n",
+      "path": "src/main.rs"
+    },
+    "ok": true
+  },
+  "type": "files.diff.result"
+}

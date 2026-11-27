@@ -1,0 +1,16 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "attachmentId": "notes-1",
+  "commandId": "cmd-8",
+  "data": "aGVsbG8=",
+  "mediaType": "text/plain",
+  "name": "notes.txt",
+  "partCount": 1,
+  "partNumber": 1,
+  "sizeBytes": 5,
+  "threadId": "thr-1",
+  "type": "attachment.put"
+}

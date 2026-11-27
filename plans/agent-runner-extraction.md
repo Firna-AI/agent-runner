@@ -493,11 +493,11 @@ Depends on: 1
 
 Depends on: 2
 
-- [ ] Define the wire types, the version, and the capabilities in
+- [x] Define the wire types, the version, and the capabilities in
       `runner-protocol`.
-- [ ] Define the event envelope, its limits, and tool details in parts
+- [x] Define the event envelope, its limits, and tool details in parts
       (F6).
-- [ ] Add snapshot tests for each message.
+- [x] Add snapshot tests for each message.
 
 ## Milestone 4: Transports
 

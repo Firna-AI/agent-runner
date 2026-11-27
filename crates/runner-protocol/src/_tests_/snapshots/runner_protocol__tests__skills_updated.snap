@@ -1,0 +1,26 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "claude": [
+      {
+        "description": "Review a change.",
+        "manualOnly": true,
+        "name": "review"
+      }
+    ],
+    "codex": [
+      {
+        "description": "",
+        "name": "check"
+      }
+    ],
+    "type": "skills.updated"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

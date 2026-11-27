@@ -31,6 +31,9 @@ Contract owners:
 - [Secrets](../docs/secrets.md).
 - [Files and stats](../docs/files-and-stats.md).
 - [Updates](../docs/updates.md).
+- [Turns and agents](../docs/turns-and-agents.md).
+- [Optional reports](../docs/optional-reports.md).
+- [Refusals](../docs/refusals.md).
 
 ## Decisions
 
@@ -376,6 +379,8 @@ depends on `runner-core`.
   `docs/protocol.md` to `docs/turns-and-agents.md`. Ports, skills, and org
   skills move from `docs/files-and-stats.md` to `docs/optional-reports.md`.
   Reason: both docs passed the length target of the `documentation` skill.
+  The thread rules also move to `docs/turns-and-agents.md`, and the
+  receiver refusal rules move to `docs/refusals.md`, for the same reason.
 
 ### Agent drivers
 

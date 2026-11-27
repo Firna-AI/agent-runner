@@ -14,9 +14,12 @@ boat = ["runner-files/boat"]
 org-skills = ["runner-agents/org-skills"]
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 runner-agents.workspace = true
 runner-core.workspace = true
 runner-files.workspace = true
 runner-stats.workspace = true
 runner-transport.workspace = true
 runner-update.workspace = true
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "fs", "io-util"] }
+toml = "1.2.3"

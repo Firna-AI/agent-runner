@@ -1,0 +1,208 @@
+//! Read-only child turns and parent-before-child stream announcements.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+
+use runner_protocol::events::{BuiltinEvent, Event};
+use runner_protocol::ids::{ThreadId, TurnId};
+use runner_protocol::turn_events::{ThreadStarted, TurnContext, TurnStarted};
+use runner_protocol::turns::AgentChoice;
+use runner_protocol::wire::Timestamp;
+use uuid::Uuid;
+
+use crate::agent::{ChildEvent, ChildId};
+use crate::error::Error;
+use crate::state::{Change, OpenTurn, State, ThreadRecord, TurnRecord};
+
+use super::Shared;
+use super::end::{End, Failure};
+use super::turn::emit_output;
+
+#[derive(Default)]
+pub(super) struct Children(BTreeMap<ChildId, TurnContext>);
+
+impl Children {
+    pub(super) async fn accept(
+        &mut self,
+        shared: &Arc<Shared>,
+        root: &TurnContext,
+        event: ChildEvent,
+    ) -> Result<(), Error> {
+        match event {
+            ChildEvent::Started {
+                id,
+                parent,
+                choice,
+                description,
+            } => {
+                if self.0.contains_key(&id) {
+                    return Ok(());
+                }
+                let parent = match parent {
+                    Some(parent) => match self.0.get(&parent) {
+                        Some(parent) => parent.clone(),
+                        None => return Ok(()),
+                    },
+                    None => root.clone(),
+                };
+                let turn = TurnContext {
+                    thread_id: ThreadId::new(Uuid::new_v4().to_string())?,
+                    turn_id: TurnId::new(Uuid::new_v4().to_string())?,
+                };
+                if shared
+                    .start_child(turn.clone(), parent, choice, description)
+                    .await?
+                {
+                    self.0.insert(id, turn);
+                }
+            }
+            ChildEvent::Output { id, output } => {
+                if let Some(turn) = self.0.get(&id) {
+                    let turn_key = turn.clone();
+                    let open = shared
+                        .journal
+                        .inspect(|state| matches!(state.turn(&turn_key), Some(TurnRecord::Open(_))))
+                        .await;
+                    if open {
+                        emit_output(shared, turn, output, &[]).await?;
+                    }
+                }
+            }
+            ChildEvent::Exited { id, error } => {
+                if let Some(turn) = self.0.get(&id) {
+                    let end = error.map_or(End::Finished(None), |error| {
+                        End::Failed(Failure::Agent(error))
+                    });
+                    shared.finish(turn.clone(), end, None).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Shared {
+    async fn start_child(
+        &self,
+        turn: TurnContext,
+        parent: TurnContext,
+        mut choice: AgentChoice,
+        description: Option<String>,
+    ) -> Result<bool, Error> {
+        let time = self.services.clock.now()?;
+        let filter = &self.services.filter;
+        choice.model = filter.text(&choice.model)?;
+        let description = match description {
+            Some(description) => Some(filter.text(&description)?),
+            None => None,
+        };
+        self.journal
+            .edit(move |state| {
+                if !matches!(state.turn(&parent), Some(TurnRecord::Open(_))) {
+                    return Ok(Change::Skip(false));
+                }
+                state.announce_child(&turn, &parent, choice.clone(), description, time, time)?;
+                let mut thread = ThreadRecord::new(Some(choice.agent), None);
+                thread.child_of = Some(parent);
+                thread.turns.insert(
+                    turn.turn_id,
+                    TurnRecord::Open(OpenTurn {
+                        messages: Vec::new(),
+                        started_at: Some(time),
+                        child_choice: Some(choice),
+                    }),
+                );
+                state.threads.insert(turn.thread_id, thread);
+                Ok(Change::Save(true))
+            })
+            .await
+    }
+}
+
+impl State {
+    fn active_with_parent(&self, parent: Option<&TurnContext>) -> Vec<TurnContext> {
+        self.threads
+            .iter()
+            .filter(|(_, thread)| thread.child_of.as_ref() == parent)
+            .flat_map(|(thread_id, thread)| {
+                thread
+                    .turns
+                    .iter()
+                    .filter(|(_, record)| matches!(record, TurnRecord::Open(_)))
+                    .map(|(turn_id, _)| TurnContext {
+                        thread_id: thread_id.clone(),
+                        turn_id: turn_id.clone(),
+                    })
+            })
+            .collect()
+    }
+
+    pub(super) fn open_turns(&self) -> Vec<TurnContext> {
+        let roots = self.active_with_parent(None);
+        self.with_descendants(roots)
+    }
+
+    pub(super) fn descendants(&self, parent: &TurnContext) -> Vec<TurnContext> {
+        self.with_descendants(self.active_with_parent(Some(parent)))
+    }
+
+    fn with_descendants(&self, roots: Vec<TurnContext>) -> Vec<TurnContext> {
+        let mut waiting = VecDeque::from(roots);
+        let mut visited = Vec::new();
+        while let Some(turn) = waiting.pop_front() {
+            waiting.extend(self.active_with_parent(Some(&turn)));
+            visited.push(turn);
+        }
+        visited
+    }
+
+    pub(crate) fn announce_open_children(&mut self, time: Timestamp) -> Result<(), Error> {
+        for turn in self.open_turns() {
+            let Some(parent) = self
+                .threads
+                .get(&turn.thread_id)
+                .and_then(|thread| thread.child_of.clone())
+            else {
+                continue;
+            };
+            let Some(TurnRecord::Open(open)) = self.turn(&turn) else {
+                continue;
+            };
+            let (Some(choice), Some(started)) = (open.child_choice.clone(), open.started_at) else {
+                return Err(Error::InvalidState);
+            };
+            self.announce_child(&turn, &parent, choice, None, started, time)?;
+        }
+        Ok(())
+    }
+
+    fn announce_child(
+        &mut self,
+        turn: &TurnContext,
+        parent: &TurnContext,
+        choice: AgentChoice,
+        description: Option<String>,
+        started: Timestamp,
+        time: Timestamp,
+    ) -> Result<(), Error> {
+        self.try_append(
+            Event::Builtin(BuiltinEvent::ThreadStarted(ThreadStarted {
+                thread_id: turn.thread_id.clone(),
+                parent_thread_id: parent.thread_id.clone(),
+                parent_turn_id: parent.turn_id.clone(),
+                agent: choice.agent,
+                description,
+            })),
+            time,
+        )?;
+        self.try_append(
+            Event::Builtin(BuiltinEvent::TurnStarted(TurnStarted {
+                turn: turn.clone(),
+                choice,
+                message_ids: Vec::new(),
+                started_at: started,
+            })),
+            time,
+        )
+    }
+}

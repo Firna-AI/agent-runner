@@ -5,17 +5,34 @@ drivers.
 
 ## Responsibilities
 
-- Own turn state, event delivery, steering, output filtering, and approved
-  secret runs.
+- Persist numbered events and turn state, and recover unfinished turns.
+- Route ordered input, priority Stop, and app notes to agent sessions.
+- Mask credentials before saving output and negotiate adopter extensions.
 
 ## What This Crate Does
 
-The library builds with no public API.
+`Runtime::new` takes typed `Settings`, release information, a `Disk`, a
+`Connector`, and `Services`. Run it through the `Runner` trait with a
+shutdown future. `FileDisk` atomically replaces the state file under an
+exclusive lock. `MemoryDisk` and the in-process `FakeDriver` support local
+integration runs.
+
+An `AgentDriver` starts one `AgentSession` per turn. It receives saved
+instructions and a conversation reference when available. The session
+reports typed output, app-note receipts, and child lifecycle events. Its
+input method can defer work until the session can accept it. The core
+waits for the session to close before committing a terminal event.
+
+`FileReporter`, `StatsReader`, and `Updater` supply optional services.
+`Reporter` handles negotiated extension commands, initial reports, and
+the agent-start hook. `OutputFilter` retains registered tokens and secret
+values in memory for the life of the run.
 
 ## Quick Start
 
 ```bash
 cargo check --locked -p runner-core
+cargo test --locked -p runner-core --test runner
 ```
 
 ## Development
@@ -26,7 +43,10 @@ cargo test --locked -p runner-core
 
 ### Key Code
 
-- [src/lib.rs](src/lib.rs) is the library root.
+- [Runtime](src/runtime/mod.rs) composes a runner and handles shutdown.
+- [Agent driver and session](src/agent.rs) define provider input and output.
+- [Journal](src/state/journal.rs) commits state and outbox changes together.
+- [Service traits](src/services.rs) define clocks, connectors, reports, and extension hooks.
 
 ### Related Docs
 

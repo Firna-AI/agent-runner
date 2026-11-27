@@ -1,0 +1,180 @@
+//! Credential fragment and streamed boundary cases.
+
+use runner_protocol::events::{BuiltinEvent, Event};
+use runner_protocol::ids::{MessageId, ThreadId, TurnId};
+use runner_protocol::sensitive::SensitiveString;
+use runner_protocol::turn_events::{
+    AssistantCompleted, AssistantDelta, TurnCompleted, TurnContext, TurnEndState,
+};
+use runner_protocol::wire::Count;
+
+use super::OutputFilter;
+
+fn turn() -> TurnContext {
+    TurnContext {
+        thread_id: ThreadId::new("thread-a").unwrap(),
+        turn_id: TurnId::new("turn-a").unwrap(),
+    }
+}
+
+fn delta(id: &str, text: &str) -> Event {
+    Event::Builtin(BuiltinEvent::AssistantDelta(AssistantDelta {
+        turn: turn(),
+        message_id: MessageId::new(id).unwrap(),
+        text: text.to_owned(),
+    }))
+}
+
+fn answer(id: &str, text: &str) -> Event {
+    Event::Builtin(BuiltinEvent::AssistantCompleted(AssistantCompleted {
+        turn: turn(),
+        message_id: MessageId::new(id).unwrap(),
+        text: text.to_owned(),
+        user_message_ids: Vec::new(),
+    }))
+}
+
+fn end() -> Event {
+    Event::Builtin(BuiltinEvent::TurnCompleted(TurnCompleted {
+        turn: turn(),
+        state: TurnEndState::Finished,
+        duration_ms: Count::ZERO,
+        files: Vec::new(),
+        omitted_file_count: Count::ZERO,
+        user_message_ids: Vec::new(),
+        files_unavailable: None,
+        end_reason: None,
+    }))
+}
+
+fn filter(values: &[&str]) -> OutputFilter {
+    let filter = OutputFilter::default();
+    for value in values {
+        filter
+            .register_token(&SensitiveString::new(*value))
+            .unwrap();
+    }
+    filter
+}
+
+#[test]
+fn whole_values_mask_at_any_length_and_only_tokens_mask_21_scalar_fragments() {
+    let filter = filter(&[
+        "before-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-after",
+        "start-αβγδεζηθικλμνξοπρστυφχψω-end",
+        "tiny",
+    ]);
+    filter
+        .register_secret(&SensitiveString::new(
+            "secret-012345678901234567890123456789-end",
+        ))
+        .unwrap();
+    assert_eq!(
+        filter
+            .text("tiny ABCDEFGHIJKLMNOPQRST ABCDEFGHIJKLMNOPQRSTU JKLMNOPQRSTUVWXYZ0123456789")
+            .unwrap(),
+        "[redacted] ABCDEFGHIJKLMNOPQRST [redacted] [redacted]"
+    );
+    assert_eq!(
+        filter
+            .text("αβγδεζηθικλμνξοπρστυ αβγδεζηθικλμνξοπρστυφ")
+            .unwrap(),
+        "αβγδεζηθικλμνξοπρστυ [redacted]"
+    );
+    assert_eq!(
+        filter
+            .text("012345678901234567890 secret-012345678901234567890123456789-end")
+            .unwrap(),
+        "012345678901234567890 [redacted]"
+    );
+}
+
+#[test]
+fn masks_marker_credentials_and_preserves_a_standalone_marker() {
+    let filter = filter(&["[redacted]tail", "a", "["]);
+    assert!(filter.event(delta("a", "[redacted]")).unwrap().is_empty());
+    assert_eq!(
+        filter.event(delta("a", "tail production a")).unwrap(),
+        [delta("a", "[redacted] production [redacted]")]
+    );
+    assert_eq!(
+        filter
+            .event(answer("a", "[redacted]tail production a"))
+            .unwrap(),
+        [answer("a", "[redacted] production [redacted]")]
+    );
+    assert_eq!(
+        filter.text("[redacted] production").unwrap(),
+        "[redacted] production"
+    );
+}
+
+#[test]
+fn masks_a_fragment_held_in_chunks_at_reply_or_turn_end() {
+    for (ending, expected) in [
+        (
+            answer("a", "part: EFGHIJKLMNOPQRSTUVWXY"),
+            answer("a", "part: [redacted]"),
+        ),
+        (end(), end()),
+    ] {
+        let filter = filter(&["before-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-after"]);
+        assert_eq!(
+            filter.event(delta("a", "part: EFGHIJKLMN")).unwrap(),
+            [delta("a", "part: ")]
+        );
+        assert!(filter.event(delta("a", "OPQRSTUVWX")).unwrap().is_empty());
+        assert!(filter.event(delta("a", "Y")).unwrap().is_empty());
+        assert_eq!(
+            filter.event(ending).unwrap(),
+            [delta("a", "[redacted]"), expected]
+        );
+    }
+}
+
+#[test]
+fn a_late_chunk_cannot_complete_a_fragment_already_released_for_that_reply() {
+    let fragments = filter(&["before-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-after"]);
+    assert_eq!(
+        fragments
+            .event(answer("a", "EFGHIJKLMNOPQRSTUVWX"))
+            .unwrap(),
+        [answer("a", "EFGHIJKLMNOPQRSTUVWX")]
+    );
+    assert_eq!(
+        fragments.event(delta("b", "YZ?")).unwrap(),
+        [delta("b", "YZ?")]
+    );
+    assert!(fragments.event(delta("a", "Y")).unwrap().is_empty());
+    assert_eq!(
+        fragments.event(delta("a", "Z?")).unwrap(),
+        [delta("a", "[redacted]?")]
+    );
+    let filter = filter(&["private-value"]);
+    assert_eq!(
+        filter.event(answer("c", "Final private-")).unwrap(),
+        [answer("c", "Final private-")]
+    );
+    assert!(filter.event(delta("c", "val")).unwrap().is_empty());
+    assert_eq!(
+        filter.event(delta("c", "ue and value")).unwrap(),
+        [delta("c", "[redacted] and value")]
+    );
+}
+
+#[test]
+fn turn_end_flushes_held_messages_in_insertion_order_and_keeps_continuation_context() {
+    let filter = filter(&["private-value", "abc", "abcdef"]);
+    assert_eq!(filter.text("abcdef abc").unwrap(), "[redacted] [redacted]");
+    for (id, text) in [("a", "priv"), ("b", "private-"), ("a", "ate-")] {
+        assert!(filter.event(delta(id, text)).unwrap().is_empty());
+    }
+    assert_eq!(
+        filter.event(end()).unwrap(),
+        [delta("a", "private-"), delta("b", "private-"), end()]
+    );
+    assert_eq!(
+        filter.event(delta("a", "value and value")).unwrap(),
+        [delta("a", "[redacted] and value")]
+    );
+}

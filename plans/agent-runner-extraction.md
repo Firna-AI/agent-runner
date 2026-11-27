@@ -539,22 +539,22 @@ Depends on: 4
 
 Depends on: 5
 
-- [ ] Add the optional `refreshCommandId` to full reports in
+- [x] Add the optional `refreshCommandId` to full reports in
       `runner-protocol` and the docs, and match repairs by it in
       `runner-receiver`.
-- [ ] Rotate the stream after a stale `welcome`, and connect again with a
+- [x] Rotate the stream after a stale `welcome`, and connect again with a
       fresh `hello`.
-- [ ] Add the state file and the outbox, with atomic saves (F1).
-- [ ] Add threads and turns: one end per turn, records across a restart,
+- [x] Add the state file and the outbox, with atomic saves (F1).
+- [x] Add threads and turns: one end per turn, records across a restart,
       Stop of pending and unknown turns (F2), and resume (F4).
-- [ ] Add the agent driver trait and a fake driver for tests.
-- [ ] Add the output filter for turn tokens and secret values (F5).
-- [ ] Add app notes and their read receipts (F31).
-- [ ] Add the extension point for the Ext rows: prefixed commands and
+- [x] Add the agent driver trait and a fake driver for tests.
+- [x] Add the output filter for turn tokens and secret values (F5).
+- [x] Add app notes and their read receipts (F31).
+- [x] Add the extension point for the Ext rows: prefixed commands and
       events agreed in `hello`, a reporter trait, and a hook at agent start
       (Decision 1 E).
-- [ ] Add `agent-runner run` in `runner-cli`.
-- [ ] Add an end-to-end test with the receiver and the fake driver.
+- [x] Add `agent-runner run` in `runner-cli`.
+- [x] Add an end-to-end test with the receiver and the fake driver.
 
 ## Milestone 7: Claude turns
 

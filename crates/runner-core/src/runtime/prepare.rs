@@ -1,0 +1,198 @@
+//! Validate a new turn and save its identity before handing it to a driver.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use runner_protocol::ids::{MessageId, NoticeId};
+use runner_protocol::turn_events::TurnContext;
+use runner_protocol::turns::{Agent, McpServer, TurnCommand};
+
+use crate::agent::{AgentInput, AgentStart, Conversation};
+use crate::error::{AgentError, DiskError, Error};
+use crate::link::Negotiated;
+use crate::state::{Change, OpenTurn, ThreadRecord, TurnRecord};
+
+use super::Shared;
+use super::end::Failure;
+
+struct Saved {
+    instructions: Option<String>,
+    conversation: Option<Conversation>,
+    read: BTreeSet<NoticeId>,
+}
+
+enum Admission {
+    Skip,
+    Deny(Failure),
+    Start(Saved),
+}
+
+impl Shared {
+    pub(super) async fn prepare(
+        &self,
+        mut command: TurnCommand,
+        negotiated: &Negotiated,
+    ) -> Result<Option<(AgentStart, BTreeSet<NoticeId>)>, Error> {
+        let turn = TurnContext {
+            thread_id: command.thread_id.clone(),
+            turn_id: command.turn_id.clone(),
+        };
+        let filter = &self.services.filter;
+        let message = command.message.id.clone();
+        if matches!(
+            self.check_turn(&turn)
+                .and_then(|()| filter.identity(message.as_str())),
+            Err(Error::Identity)
+        ) {
+            self.warn(
+                "invalid_command",
+                "A turn used a credential as an identity.",
+                None,
+                None,
+            )
+            .await?;
+            return Ok(None);
+        }
+        if self.read_only(&turn.thread_id).await? {
+            self.warn(
+                "read_only_thread",
+                "A subagent thread is read-only.",
+                None,
+                None,
+            )
+            .await?;
+            return Ok(None);
+        }
+        if !self.check_end_identity(&turn).await? {
+            return Ok(None);
+        }
+        let offered = self.offers.iter().any(|offer| {
+            offer.agent == command.choice.agent
+                && offer.login_kinds.contains(&command.credential.login_kind)
+        });
+        if !offered {
+            self.reject(turn, Some(message), Failure::Agent(AgentError::Unavailable))
+                .await?;
+            return Ok(None);
+        }
+        let instructions = match command.instructions.take() {
+            Some(text) => Some(filter.text(&text)?),
+            None => None,
+        };
+        let saved = match self
+            .reserve(
+                turn.clone(),
+                command.choice.agent,
+                message.clone(),
+                instructions,
+            )
+            .await
+        {
+            Ok(Admission::Start(saved)) => saved,
+            Ok(Admission::Skip) => return Ok(None),
+            Ok(Admission::Deny(failure)) => {
+                self.reject(turn, Some(message), failure).await?;
+                return Ok(None);
+            }
+            Err(Error::Disk(DiskError::Write)) => {
+                self.reject(turn, Some(message), Failure::Save).await?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+
+        let mut mcp_servers = command.mcp_servers.unwrap_or_default();
+        if mcp_servers.remove("agent-runner").is_some() {
+            self.warn(
+                "reserved_mcp_server",
+                "The runner server name is reserved.",
+                Some(turn.clone()),
+                None,
+            )
+            .await?;
+        }
+        let request = AgentStart {
+            turn,
+            choice: command.choice,
+            instructions: saved.instructions,
+            conversation: saved.conversation,
+            initial: AgentInput {
+                message: Some(command.message),
+                attachments: command.attachments.unwrap_or_default(),
+                notices: command.notices.unwrap_or_default(),
+            },
+            commit_author: command.commit_author,
+            mcp_servers,
+            tools: negotiated.tools.clone(),
+            credential: command.credential,
+            settings: Arc::new(self.settings.agents.clone()),
+        };
+        Ok(Some((request, saved.read)))
+    }
+
+    async fn reserve(
+        &self,
+        turn: TurnContext,
+        agent: Agent,
+        message: MessageId,
+        instructions: Option<String>,
+    ) -> Result<Admission, Error> {
+        self.journal
+            .edit(move |state| {
+                let thread = state
+                    .threads
+                    .entry(turn.thread_id)
+                    .or_insert_with(|| ThreadRecord::new(None, None));
+                if thread.turns.contains_key(&turn.turn_id) {
+                    return Ok(Change::Skip(Admission::Skip));
+                }
+                if thread.agent.is_some_and(|saved| saved != agent) {
+                    return Ok(Change::Skip(Admission::Deny(Failure::AgentMismatch)));
+                }
+                if thread
+                    .turns
+                    .values()
+                    .any(|turn| matches!(turn, TurnRecord::Open(_)))
+                {
+                    return Ok(Change::Skip(Admission::Deny(Failure::ThreadBusy)));
+                }
+                if thread.agent.is_none() {
+                    thread.agent = Some(agent);
+                    thread.instructions = instructions;
+                }
+                thread.turns.insert(
+                    turn.turn_id,
+                    TurnRecord::Open(OpenTurn {
+                        messages: vec![message],
+                        ..OpenTurn::default()
+                    }),
+                );
+                Ok(Change::Save(Admission::Start(Saved {
+                    conversation: thread.conversation.clone(),
+                    instructions: thread.instructions.clone(),
+                    read: thread.read_notices.clone(),
+                })))
+            })
+            .await
+    }
+
+    pub(super) fn register_turn_secrets(&self, command: &TurnCommand) -> Result<(), Error> {
+        let filter = &self.services.filter;
+        filter.register_token(&command.credential.token)?;
+        for server in command
+            .mcp_servers
+            .iter()
+            .flatten()
+            .map(|(_, server)| server)
+        {
+            let secrets = match server {
+                McpServer::Stdio { env, .. } => env,
+                McpServer::Http { headers, .. } => headers,
+            };
+            for value in secrets.values() {
+                filter.register_secret(value)?;
+            }
+        }
+        Ok(())
+    }
+}

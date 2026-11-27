@@ -1,14 +1,99 @@
-//! Entry point for the agent runner command.
+//! Command-line entry point for the agent runner.
 
-use std::env;
+mod connection;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Parser, Subcommand};
+use runner_core::protocol::handshake::Release;
+use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
+use tokio::signal::unix::{SignalKind, signal};
+
+use crate::connection::ConfiguredConnector;
+
+#[derive(Parser)]
+#[command(
+    name = "agent-runner",
+    version,
+    about = "Run agent turns against a backend"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the configured runner with the in-process agent.
+    Run {
+        /// Path to the runner's TOML settings file.
+        #[arg(long = "config")]
+        settings: PathBuf,
+    },
+}
 
 fn main() -> ExitCode {
-    if env::args_os().skip(1).eq(["--version"]) {
-        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
+    let Cli {
+        command: Command::Run { settings },
+    } = Cli::parse();
+    let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    else {
+        eprintln!("[runner-cli] could not start the async runtime");
+        return ExitCode::FAILURE;
+    };
+    let result = runtime.block_on(run(settings));
+    runtime.shutdown_background();
+    if let Err(error) = result {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
+}
 
-    eprintln!("Use `{} --version`.", env!("CARGO_BIN_NAME"));
-    ExitCode::FAILURE
+async fn run(path: PathBuf) -> Result<(), Error> {
+    let source = tokio::fs::read_to_string(path)
+        .await
+        .or(Err(Error::Settings("file")))?;
+    let settings: Settings = toml::from_str(&source).or(Err(Error::Settings("TOML")))?;
+    settings.validate()?;
+    let shutdown = shutdown()?;
+    let services = Services::default();
+    let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
+    let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
+    let runner: Box<dyn Runner> = Box::new(Runtime::new(
+        settings,
+        release(),
+        Arc::new(disk),
+        Arc::new(connector),
+        services,
+    )?);
+    runner.run(shutdown).await
+}
+
+fn release() -> Release {
+    let features = [
+        ("boat", cfg!(feature = "boat")),
+        ("org-skills", cfg!(feature = "org-skills")),
+    ];
+    Release {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        target: env!("RUNNER_BUILD_TARGET").to_owned(),
+        features: features
+            .into_iter()
+            .filter(|(_, enabled)| *enabled)
+            .map(|(name, _)| name.to_owned())
+            .collect(),
+    }
+}
+
+fn shutdown() -> Result<Shutdown, Error> {
+    let mut interrupt = signal(SignalKind::interrupt()).or(Err(Error::Task))?;
+    let mut terminate = signal(SignalKind::terminate()).or(Err(Error::Task))?;
+    Ok(Box::pin(async move {
+        tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+    }))
 }

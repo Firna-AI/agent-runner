@@ -1,0 +1,86 @@
+//! Validate welcome and track what the backend accepted on this link.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use runner_protocol::backend_tools::BackendTool;
+use runner_protocol::events::{BuiltinEvent, Event};
+use runner_protocol::extensions::ExtensionName;
+use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
+use runner_protocol::ids::StreamId;
+
+use crate::error::Error;
+
+pub(crate) struct Negotiated {
+    pub(crate) stream: StreamId,
+    pub(crate) capabilities: Vec<KnownCapability>,
+    pub(crate) extensions: Vec<ExtensionName>,
+    pub(crate) tools: Arc<[BackendTool]>,
+    open: AtomicBool,
+}
+
+impl Negotiated {
+    pub(crate) fn new(hello: &Hello, welcome: Welcome) -> Result<Self, Error> {
+        if welcome.stream_id != hello.stream_id
+            || welcome.protocol_version != hello.protocol_version
+            || !welcome
+                .accepted_protocol_versions
+                .contains(&hello.protocol_version)
+            || welcome
+                .extensions
+                .iter()
+                .any(|name| !hello.extensions.contains(name))
+            || welcome
+                .capabilities
+                .iter()
+                .any(|capability| !hello.capabilities.contains(capability))
+        {
+            return Err(Error::Welcome);
+        }
+        Ok(Self {
+            stream: welcome.stream_id,
+            capabilities: welcome
+                .capabilities
+                .into_iter()
+                .filter_map(|capability| match capability {
+                    Capability::Known(capability) => Some(capability),
+                    Capability::Unknown(_) => None,
+                })
+                .collect(),
+            extensions: welcome.extensions,
+            tools: welcome.tools.into(),
+            open: AtomicBool::new(true),
+        })
+    }
+
+    pub(crate) fn active(&self, name: &str) -> bool {
+        self.extensions
+            .iter()
+            .any(|extension| extension.as_str() == name)
+    }
+
+    pub(crate) fn allows(&self, event: &Event) -> bool {
+        match event {
+            Event::Extension(event) => self.active(event.message_type.extension_name()),
+            Event::Builtin(BuiltinEvent::PortsUpdated(_)) => {
+                self.capabilities.contains(&KnownCapability::Ports)
+            }
+            Event::Builtin(BuiltinEvent::SkillsUpdated(_)) => {
+                self.capabilities.contains(&KnownCapability::Skills)
+            }
+            _ => true,
+        }
+    }
+
+    pub(crate) fn open(&self) -> bool {
+        self.open.load(Ordering::Acquire)
+    }
+}
+
+pub(super) struct Scope(pub(super) Arc<Negotiated>);
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        self.0.open.store(false, Ordering::Release);
+    }
+}

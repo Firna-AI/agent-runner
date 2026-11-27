@@ -1,0 +1,129 @@
+//! Number, confirm, and rotate durable event streams.
+
+use runner_protocol::envelope::{EventEnvelope, EventHeader};
+use runner_protocol::error::Error as ProtocolError;
+use runner_protocol::events::{BuiltinEvent, Event, RunnerWarning};
+use runner_protocol::ids::{DiagnosticCode, StreamId};
+use runner_protocol::limits::check_event_size;
+use runner_protocol::tool_details::prepare_tool_update;
+use runner_protocol::turn_events::Diagnostic;
+use runner_protocol::wire::{Count, PositiveCount, Timestamp};
+use uuid::Uuid;
+
+use crate::error::Error;
+
+use super::journal::{Change, Journal};
+use super::records::State;
+
+impl Journal {
+    pub(crate) async fn welcome(
+        &self,
+        stream: StreamId,
+        through: Count,
+        time: Timestamp,
+    ) -> Result<bool, Error> {
+        self.edit(move |state| {
+            if state.stream_id != stream {
+                return Err(Error::Welcome);
+            }
+            if through > state.last_event {
+                state.rotate(StreamId::new(Uuid::new_v4().to_string())?);
+                state.announce_open_children(time)?;
+                return Ok(Change::Save(true));
+            }
+            if state.confirm(through)? {
+                Ok(Change::Save(false))
+            } else {
+                Ok(Change::Skip(false))
+            }
+        })
+        .await
+    }
+
+    pub(crate) async fn confirm(&self, stream: StreamId, through: Count) -> Result<(), Error> {
+        self.edit(move |state| {
+            if state.stream_id != stream {
+                return Err(Error::Confirm);
+            }
+            if state.confirm(through)? {
+                Ok(Change::Save(()))
+            } else {
+                Ok(Change::Skip(()))
+            }
+        })
+        .await
+    }
+}
+
+impl State {
+    pub(crate) fn rotate(&mut self, stream_id: StreamId) {
+        self.stream_id = stream_id;
+        self.last_event = Count::ZERO;
+        self.confirmed = Count::ZERO;
+        self.outbox.clear();
+        self.reports.clear();
+    }
+
+    fn confirm(&mut self, through: Count) -> Result<bool, Error> {
+        if through > self.last_event {
+            return Err(Error::Confirm);
+        }
+        if through <= self.confirmed {
+            return Ok(false);
+        }
+        let count =
+            usize::try_from(through.get() - self.confirmed.get()).or(Err(Error::InvalidState))?;
+        self.outbox.drain(..count);
+        self.confirmed = through;
+        Ok(true)
+    }
+
+    pub(crate) fn append(&mut self, event: Event, time: Timestamp) -> Result<(), Error> {
+        match self.try_append(event, time) {
+            Ok(()) => Ok(()),
+            Err(Error::Protocol(ProtocolError::TooLarge { .. })) => self.try_append(
+                Event::Builtin(BuiltinEvent::RunnerWarning(RunnerWarning {
+                    diagnostic: Diagnostic {
+                        code: DiagnosticCode::new("event_too_large")?,
+                        message: "An event exceeded the protocol size limit.".to_owned(),
+                    },
+                    thread_id: None,
+                    turn_id: None,
+                    command_id: None,
+                })),
+                time,
+            ),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn try_append(&mut self, event: Event, time: Timestamp) -> Result<(), Error> {
+        let mut header = EventHeader {
+            stream_id: self.stream_id.clone(),
+            event_number: PositiveCount::new(self.last_event.get() + 1)?,
+            occurred_at: time,
+        };
+        let events = match event {
+            Event::Builtin(BuiltinEvent::ToolUpdated(update)) => {
+                prepare_tool_update(&header, update)?
+            }
+            event => {
+                check_event_size(&header, &event)?;
+                vec![event]
+            }
+        };
+        let last = Count::new(self.last_event.get() + events.len() as u64)?;
+        let mut events = events.into_iter().peekable();
+        while let Some(event) = events.next() {
+            self.outbox.push_back(EventEnvelope {
+                header: header.clone(),
+                event,
+            });
+            if events.peek().is_some() {
+                header.event_number = header.event_number.next()?;
+            }
+        }
+        self.last_event = last;
+        Ok(())
+    }
+}

@@ -31,8 +31,9 @@ The runner:
   runner can turn this off.
 
 The work is in progress. `runner-protocol`, `runner-transport`, and
-`runner-receiver` are built. The other crates hold skeletons. The docs below
-state the requirements of each crate.
+`runner-receiver` are built. `runner-core` and `agent-runner run` support
+an in-process fake agent. The remaining crates hold skeletons. The docs
+below state the requirements of each crate.
 
 ## Crates
 

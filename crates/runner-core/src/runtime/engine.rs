@@ -1,0 +1,131 @@
+//! Route commands to independent turn workers and ordered service jobs.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use runner_protocol::ids::{ThreadId, TurnId};
+use runner_protocol::turn_events::TurnContext;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
+
+use crate::agent::AgentStart;
+use crate::error::Error;
+use crate::link::{Inbound, Negotiated};
+
+use super::reports::{ReportJob, run_jobs};
+use super::steering::Steering;
+use super::turn::{TurnWorker, stopped};
+use super::{Shared, Shutdown};
+
+pub(super) struct Engine {
+    pub(super) shared: Arc<Shared>,
+    pub(super) active: BTreeMap<ThreadId, Active>,
+    turns: JoinSet<(TurnContext, Result<(), Error>)>,
+    jobs: JoinSet<Result<(), Error>>,
+}
+
+pub(super) struct Active {
+    pub(super) id: TurnId,
+    pub(super) stop: watch::Sender<bool>,
+    pub(super) commands: mpsc::UnboundedSender<Steering>,
+}
+
+impl Engine {
+    pub(super) fn new(shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            active: BTreeMap::new(),
+            turns: JoinSet::new(),
+            jobs: JoinSet::new(),
+        }
+    }
+
+    pub(super) async fn run(
+        mut self,
+        mut inbox: mpsc::Receiver<Inbound>,
+        shutdown: Shutdown,
+        mut stop: watch::Receiver<bool>,
+    ) -> Result<(), Error> {
+        let (jobs, queue) = mpsc::unbounded_channel();
+        self.jobs.spawn(run_jobs(self.shared.clone(), queue));
+        let result = self.drive(&mut inbox, shutdown, &mut stop, &jobs).await;
+        self.jobs.abort_all();
+        while self.jobs.join_next().await.is_some() {}
+        for active in self.active.values() {
+            active.stop.send_replace(true);
+        }
+        let mut result = result;
+        while let Some(worker) = self.turns.join_next().await {
+            let ended = match worker {
+                Ok((_, result)) => result,
+                Err(_) => Err(Error::Task),
+            };
+            result = result.and(ended);
+        }
+        result.and(self.shared.recover().await)
+    }
+
+    async fn drive(
+        &mut self,
+        inbox: &mut mpsc::Receiver<Inbound>,
+        mut shutdown: Shutdown,
+        stop: &mut watch::Receiver<bool>,
+        jobs: &mpsc::UnboundedSender<ReportJob>,
+    ) -> Result<(), Error> {
+        loop {
+            tokio::select! {
+                _ = &mut shutdown => return Ok(()),
+                _ = stopped(stop) => return Ok(()),
+                completed = self.turns.join_next(), if !self.turns.is_empty() => {
+                    if let Some(completed) = completed {
+                        let (turn, result) = completed.or(Err(Error::Task))?;
+                        if self.active.get(&turn.thread_id).is_some_and(|active| active.id == turn.turn_id) {
+                            self.active.remove(&turn.thread_id);
+                        }
+                        self.shared.commands.resolved(&turn)?;
+                        result?;
+                    }
+                }
+                completed = self.jobs.join_next(), if !self.jobs.is_empty() => {
+                    if let Some(result) = completed { result.or(Err(Error::Task))??; }
+                }
+                inbound = inbox.recv() => match inbound {
+                    Some(Inbound::Welcome(negotiated)) => {
+                        jobs.send(ReportJob::Initial(negotiated)).or(Err(Error::Task))?;
+                    }
+                    Some(Inbound::Command(command, negotiated)) => self.command(command, negotiated, jobs).await?,
+                    None => return Ok(()),
+                },
+            }
+        }
+    }
+
+    pub(super) fn start(
+        &mut self,
+        request: AgentStart,
+        read: BTreeSet<runner_protocol::ids::NoticeId>,
+        negotiated: Arc<Negotiated>,
+    ) -> Result<(), Error> {
+        let turn = request.turn.clone();
+        let (stop, cancelled) = self.shared.commands.watch(&turn)?;
+        let (commands, work) = mpsc::unbounded_channel();
+        self.active.insert(
+            turn.thread_id.clone(),
+            Active {
+                id: turn.turn_id.clone(),
+                stop,
+                commands,
+            },
+        );
+        let worker = TurnWorker {
+            shared: self.shared.clone(),
+            request,
+            read,
+            negotiated,
+            stop: cancelled,
+            commands: work,
+        };
+        self.turns.spawn(async move { (turn, worker.run().await) });
+        Ok(())
+    }
+}

@@ -1,1 +1,37 @@
 //! Runner orchestration, durable turn state, and agent interfaces.
+
+mod agent;
+mod disk;
+mod error;
+mod fake;
+mod filter;
+mod link;
+mod runtime;
+mod services;
+mod settings;
+mod state;
+
+/// Attribute for implementing the asynchronous runner traits.
+pub use async_trait::async_trait;
+/// Typed runner messages and their codec.
+pub use runner_protocol as protocol;
+/// The wire transports used by the runner.
+pub use runner_transport as transport;
+
+pub use agent::{
+    AgentDriver, AgentEvent, AgentInput, AgentSession, AgentStart, ChildEvent, ChildId,
+    Conversation, InputDisposition, ReplyOutput,
+};
+pub use disk::{Disk, FileDisk, MemoryDisk};
+pub use error::{AgentError, DiskError, Error, ServiceError};
+pub use fake::FakeDriver;
+pub use filter::OutputFilter;
+pub use runtime::{Runner, Runtime, Shutdown};
+pub use services::{
+    Clock, Connected, Connector, ExtensionStart, FileCheckpoint, FileReport, FileReporter,
+    ReportRequest, Reporter, Services, StatsReader, SystemClock, TurnFiles, Updater,
+};
+pub use settings::{
+    AgentProgram, AgentSettings, ConnectionSettings, FileSettings, Gate, RootSettings,
+    RunnerSettings, Settings, TransportKind, UpdateSettings,
+};

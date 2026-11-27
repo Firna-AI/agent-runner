@@ -10,14 +10,39 @@ shell or service.
 
 ## What This Crate Does
 
-The binary prints its name and package version with `--version`. Its
-optional `boat` and `org-skills` features enable the matching library features.
+`agent-runner run --config <file>` reads the runner's TOML settings and
+connects to the backend with the configured transport. This build uses an
+in-process agent that echoes input. It can exercise the protocol and
+durable turn state from a local host or test backend.
+
+The binary prints its name and package version with `--version`.
 
 ## Quick Start
 
 ```bash
 cargo run --locked -p runner-cli --bin agent-runner -- --version
+cargo run --locked -p runner-cli --bin agent-runner -- run --config runner.toml
 ```
+
+Use this configuration with a host that exchanges runner messages over
+the program's standard input and output.
+
+```toml
+[runner]
+id = "local-runner"
+state_file = "./runner-state.json"
+
+[connection]
+transport = "stdio"
+
+[[roots]]
+id = "repo"
+path = "/absolute/path/to/repository"
+```
+
+Set `connection.transport` to `websocket` with `url` and `token_file`, or
+to `unix` with `socket`, to use a listening backend. `websocket` is the
+default transport.
 
 ## Development
 
@@ -27,7 +52,8 @@ cargo test --locked -p runner-cli
 
 ### Key Code
 
-- [src/main.rs](src/main.rs) starts `agent-runner`.
+- [Run command](src/main.rs) loads settings and composes the runner.
+- [Connector](src/connection.rs) selects and opens the configured transport.
 
 ### Related Docs
 

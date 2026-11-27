@@ -1,0 +1,203 @@
+//! Ordered steering and notes across replies and turns.
+
+use std::sync::Arc;
+
+use runner_core::protocol::commands::{BuiltinCommand, CommandIdentity};
+use runner_core::protocol::events::BuiltinEvent;
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
+use runner_core::protocol::turn_events::TurnEndState;
+use runner_core::protocol::turns::{
+    Effort, MessageCommand, Notice, NoticeCommand, SettingsCommand, UserMessage,
+};
+use runner_core::{AgentEvent, InputDisposition, MemoryDisk, ReplyOutput, Services};
+use runner_receiver::MemoryStore;
+
+use crate::support::{
+    Call, Host, ScriptedDriver, bounded, choice, control, event, ready, send, turn,
+};
+
+fn note(id: &str) -> Notice {
+    Notice {
+        id: NoticeId::new(id).unwrap(),
+        text: format!("App note {id}"),
+    }
+}
+
+#[tokio::test]
+async fn interrupt_resumes_waiting_inputs_in_order_and_stops_once_the_queue_is_empty() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    let command = turn("thread", "steer");
+    send(&backend, BuiltinCommand::Turn(Box::new(command.clone()))).await;
+    let mut agent = bounded(starts.recv()).await.unwrap().connect();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    agent.defer(true);
+
+    let input = MessageCommand {
+        command_id: CommandId::new("extra-input").unwrap(),
+        thread_id: command.thread_id.clone(),
+        turn_id: command.turn_id.clone(),
+        message: UserMessage {
+            id: MessageId::new("message-extra").unwrap(),
+            text: "Second input".to_owned(),
+        },
+        attachments: None,
+    };
+    send(&backend, BuiltinCommand::Message(input.clone())).await;
+    assert!(
+        matches!(agent.call().await, Call::Input(call, InputDisposition::Deferred) if call.message == Some(input.message.clone()))
+    );
+    let settings = SettingsCommand {
+        command_id: CommandId::new("change-settings").unwrap(),
+        thread_id: command.thread_id.clone(),
+        choice: runner_core::protocol::turns::AgentChoice {
+            model: "other-model".to_owned(),
+            effort: Effort::High,
+            fast: true,
+            ..choice()
+        },
+    };
+    send(&backend, BuiltinCommand::Settings(settings.clone())).await;
+    assert!(matches!(agent.call().await, Call::Settings(choice) if choice == settings.choice));
+    agent.defer(false);
+    send(
+        &backend,
+        BuiltinCommand::Interrupt(control("cut-reply", &command)),
+    )
+    .await;
+    assert!(matches!(agent.call().await, Call::Interrupt));
+    assert!(
+        matches!(agent.call().await, Call::Input(call, InputDisposition::Accepted) if call.message == Some(input.message.clone()))
+    );
+    let answers = vec![command.message.id.clone(), input.message.id.clone()];
+    agent.event(AgentEvent::Output(ReplyOutput::Completed {
+        id: MessageId::new("reply").unwrap(),
+        text: "Both inputs".to_owned(),
+        answers: answers.clone(),
+    }));
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::AssistantCompleted(reply) if reply.user_message_ids == answers)
+    );
+
+    send(
+        &backend,
+        BuiltinCommand::Interrupt(control("stop-reply", &command)),
+    )
+    .await;
+    assert!(matches!(agent.call().await, Call::Interrupt));
+    assert!(matches!(agent.call().await, Call::Close));
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end) if end.state == TurnEndState::Stopped && end.user_message_ids == answers)
+    );
+    let mut late = input;
+    late.command_id = CommandId::new("late-message").unwrap();
+    send(&backend, BuiltinCommand::Message(late)).await;
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::RunnerWarning(warning) if warning.diagnostic.code.as_str() == "turn_not_running")
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    let first_note = note("first");
+    let unread_note = note("unread");
+    let last_note = note("later");
+    let mut command = turn("thread", "notes");
+    command.notices = Some(vec![first_note.clone(), unread_note.clone()]);
+    send(&backend, BuiltinCommand::Turn(Box::new(command.clone()))).await;
+    let start = bounded(starts.recv()).await.unwrap();
+    assert_eq!(
+        start.request.initial.notices,
+        vec![first_note.clone(), unread_note.clone()]
+    );
+    let mut agent = start.connect();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    let notice = NoticeCommand {
+        command_id: CommandId::new("deliver-note").unwrap(),
+        thread_id: command.thread_id.clone(),
+        turn_id: command.turn_id.clone(),
+        notices: vec![first_note.clone(), last_note.clone()],
+    };
+    send(&backend, BuiltinCommand::Notice(notice.clone())).await;
+    send(&backend, BuiltinCommand::Notice(notice)).await;
+    assert!(
+        matches!(agent.call().await, Call::Input(input, InputDisposition::Accepted) if input.message.is_none() && input.notices == vec![last_note.clone()])
+    );
+    for _ in 0..2 {
+        agent.event(AgentEvent::NoticesRead(vec![
+            first_note.id.clone(),
+            note("unsent").id,
+            last_note.id.clone(),
+        ]));
+    }
+    for expected in [&first_note, &last_note] {
+        assert!(
+            matches!(event(&mut backend).await, BuiltinEvent::NoticeRead(event) if event.notice_ids == vec![expected.id.clone()])
+        );
+    }
+    agent.event(AgentEvent::Idle);
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnCompleted(_)
+    ));
+    let mut next = turn("thread", "next-notes");
+    next.notices = Some(vec![first_note, unread_note.clone(), last_note]);
+    send(&backend, BuiltinCommand::Turn(Box::new(next.clone()))).await;
+    let start = bounded(starts.recv()).await.unwrap();
+    assert_eq!(start.request.initial.notices, vec![unread_note.clone()]);
+    let mut agent = start.connect();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    agent.note_on_close(unread_note.id.clone()).await;
+    send(
+        &backend,
+        BuiltinCommand::Stop(control("stop-with-read-note", &next)),
+    )
+    .await;
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::NoticeRead(event) if event.notice_ids == vec![unread_note.id])
+    );
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end) if end.state == TurnEndState::Stopped)
+    );
+    assert!(matches!(agent.call().await, Call::Close));
+    send(
+        &backend,
+        BuiltinCommand::StatsRead(CommandIdentity {
+            command_id: CommandId::new("note-barrier").unwrap(),
+        }),
+    )
+    .await;
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::StatsUpdated(_)
+    ));
+    host.shutdown().await;
+}

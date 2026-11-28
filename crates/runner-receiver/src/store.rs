@@ -34,6 +34,7 @@ pub trait RunnerStore: Send + Sync {
     /// Check that the target is writable and record a new turn identity, if any.
     /// Return `false` for a read-only thread. Preserve any existing turn state.
     /// Calls for different threads must be able to proceed independently.
+    /// A Stop can prepare while an earlier command for the same thread is pending.
     async fn prepare_command(
         &self,
         runner: &RunnerId,

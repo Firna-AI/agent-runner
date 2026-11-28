@@ -26,6 +26,7 @@ impl CommandSender {
 }
 
 async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
+    let stop = matches!(&command, Command::Builtin(BuiltinCommand::Stop(_)));
     let target = match &command {
         Command::Builtin(command) => {
             if let Some(capability) = required_capability(command)
@@ -54,7 +55,11 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     let Some(target) = target else {
         return connection.send(&message).await;
     };
-    let _order = connection.lock_thread_commands(&target.thread_id).await;
+    let _order = if stop {
+        None
+    } else {
+        Some(connection.lock_thread_commands(&target.thread_id).await)
+    };
     if target.register_turn.is_some()
         && let Err(source) = codec::encode(&message)
     {

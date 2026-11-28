@@ -20,7 +20,7 @@ use crate::state::Change;
 use super::Shared;
 use super::child::Children;
 use super::end::{End, Failure};
-use super::file_input::add_skills;
+use super::file_input::{add_skills, missing_attachments};
 use super::intake::Intake;
 use super::output::emit_output;
 use super::steering::{Inputs, Steered, Steering};
@@ -38,6 +38,18 @@ pub(super) struct TurnWorker {
 impl TurnWorker {
     pub(super) async fn run(mut self) -> Result<(), Error> {
         let turn = self.request.turn.clone();
+        if missing_attachments(&self.request.initial) {
+            return self
+                .intake
+                .finish(
+                    &self.shared,
+                    turn,
+                    End::Failed(Failure::AttachmentMissing),
+                    None,
+                    self.stop,
+                )
+                .await;
+        }
         let choice = self.request.choice.clone();
         let filter = &self.shared.services.filter;
         self.request

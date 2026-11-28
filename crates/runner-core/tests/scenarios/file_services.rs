@@ -2,17 +2,19 @@
 
 use std::sync::{Arc, Mutex};
 
-use runner_core::file_service::{FileOperations, FileUpdate, FileUpdates};
+use runner_core::file_service::{CapturedFile, FileOperations, FileUpdate, FileUpdates};
 use runner_core::protocol::codec::Message;
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::{BuiltinEvent, Event};
-use runner_core::protocol::files::reads::{FileError, FileRead, FileReadOutcome};
+use runner_core::protocol::files::reads::{FileEncoding, FileError, FileRead, FileReadOutcome};
 use runner_core::protocol::files::reports::{EntryKind, TreeChange, TreeEntry, TreeReport};
 use runner_core::protocol::ids::{CommandId, RootId};
 use runner_core::protocol::replies::Reply;
+use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::wire::Count;
 use runner_core::{
-    FileReport, FileReporter, MemoryDisk, ReportRequest, ServiceError, Services, async_trait,
+    FileReport, FileReporter, MemoryDisk, ReportRequest, RootSettings, ServiceError, Services,
+    async_trait,
 };
 use tokio::sync::mpsc;
 
@@ -62,7 +64,7 @@ async fn root_updates_publish_content_invalidations_at_the_next_revision() {
     updates
         .send(FileUpdate::Root {
             root_id: root_id.clone(),
-            paths: Some(vec!["notes.txt".into(), "ignored.txt".into()]),
+            paths: Some(vec!["directory".into(), "ignored.txt".into()]),
         })
         .unwrap_or_else(|_| panic!("runner dropped its file update source"));
     let next = read(&*reader).await;
@@ -72,8 +74,9 @@ async fn root_updates_publish_content_invalidations_at_the_next_revision() {
             Event::Builtin(BuiltinEvent::FilesChanged(delta)) if delta.root_id == root_id
                 && delta.revision.get() == 2
                 && delta.changes == vec![
-                    TreeChange::Remove { path: "ignored.txt".into(), display_path: None },
+                    TreeChange::Upsert { entry: test_directory() },
                     TreeChange::Upsert { entry: test_entry() },
+                    TreeChange::Remove { path: "ignored.txt".into(), display_path: None },
                 ]
         )),
         "expected a tree delta with both invalidations, got {next:?}"
@@ -113,7 +116,7 @@ impl FileReporter for TestWatch {
         Ok(vec![FileReport::Tree {
             root_id: request.roots[0].id.clone(),
             report: TreeReport {
-                entries: vec![test_entry()],
+                entries: vec![test_directory(), test_entry()],
                 omitted_entry_count: Count::ZERO,
             },
         }])
@@ -122,10 +125,83 @@ impl FileReporter for TestWatch {
 
 fn test_entry() -> TreeEntry {
     TreeEntry {
-        path: "notes.txt".into(),
+        path: "directory/notes.txt".into(),
         name: "notes.txt".into(),
         display_path: None,
         kind: EntryKind::File,
         change: None,
+    }
+}
+
+fn test_directory() -> TreeEntry {
+    TreeEntry {
+        path: "directory".into(),
+        name: "directory".into(),
+        display_path: None,
+        kind: EntryKind::Directory,
+        change: None,
+    }
+}
+
+#[tokio::test]
+async fn binary_file_replies_redact_exact_secret_bytes() {
+    let services = Services {
+        files: Arc::new(BinaryFiles),
+        ..Services::default()
+    };
+    services
+        .filter
+        .register_secret(&SensitiveString::new("masked-fixture"))
+        .unwrap();
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), services);
+    let (reader, mut writer) = begin_stdio(&host).await;
+    send_raw(
+        &mut writer,
+        BuiltinCommand::FileRead(FileRead {
+            command_id: CommandId::new("read-binary").unwrap(),
+            root_id: RootId::new("repo").unwrap(),
+            path: "binary.dat".into(),
+            max_bytes: Count::new(32).unwrap(),
+        }),
+    )
+    .await;
+    let response = read(&*reader).await;
+    assert!(
+        matches!(response, Some(Message::Reply(Reply::FileRead(ref reply))) if matches!(
+            &reply.result, FileReadOutcome::Success { file, .. } if file.encoding == FileEncoding::Base64
+                && file.content == "AFtyZWRhY3RlZF3/" && file.size_bytes.get() == 16
+        )),
+        "expected Base64 of redacted mixed bytes, got {response:?}"
+    );
+    host.shutdown().await;
+}
+
+struct BinaryFiles;
+
+#[async_trait]
+impl FileReporter for BinaryFiles {
+    fn operations(&self) -> &dyn FileOperations {
+        self
+    }
+
+    async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
+        Ok(vec![FileReport::Tree {
+            root_id: request.roots[0].id.clone(),
+            report: TreeReport {
+                entries: Vec::new(),
+                omitted_entry_count: Count::ZERO,
+            },
+        }])
+    }
+}
+
+#[async_trait]
+impl FileOperations for BinaryFiles {
+    async fn read(&self, _: &RootSettings, request: &FileRead) -> Result<CapturedFile, FileError> {
+        Ok(CapturedFile {
+            path: request.path.clone(),
+            media_type: "application/octet-stream".into(),
+            bytes: b"\0masked-fixture\xff".to_vec(),
+        })
     }
 }

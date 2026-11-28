@@ -100,6 +100,7 @@ impl Shared {
         let request = ReportRequest {
             roots,
             refresh,
+            explicit_refresh: matches!(capture, Capture::Refresh(_)),
             capabilities: if matches!(capture, Capture::Watch(_)) {
                 &[]
             } else {

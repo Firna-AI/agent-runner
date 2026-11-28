@@ -48,6 +48,7 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
         .report(ReportRequest {
             roots: &settings.roots,
             refresh: None,
+            explicit_refresh: false,
             capabilities: &[],
         })
         .await
@@ -112,6 +113,21 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
         Some("base\ncommitted\ndirty\n")
     );
     assert!(diff.patch.contains("+dirty"));
+    let explicit = files
+        .operations()
+        .diff(
+            &settings.roots[0],
+            &FileDiff {
+                command_id: CommandId::new("override").unwrap(),
+                root_id: settings.roots[0].id.clone(),
+                path: "notes".into(),
+                base_branch: Some("work".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(explicit.base_branch.as_deref(), Some("work"));
+    assert_eq!(explicit.old_content.as_deref(), Some("base\ncommitted\n"));
 }
 
 #[tokio::test]
@@ -144,8 +160,8 @@ async fn reads_follow_in_root_links_and_reject_escape_and_git_metadata() {
         .read(root, &read_request(&root.id, "internal", 5))
         .await;
     assert!(
-        matches!(result, Ok(ref file) if file.path == "internal" && file.content == "five\n"),
-        "{result:?}"
+        matches!(result, Ok(ref file) if file.path == "internal" && file.bytes == b"five\n"),
+        "the in-root link should read the target bytes"
     );
     let result = files
         .operations()

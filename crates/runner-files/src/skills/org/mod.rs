@@ -36,13 +36,21 @@ pub(super) struct Snapshot {
 }
 
 pub(super) struct InventoryView {
-    _snapshot: Arc<Snapshot>,
+    snapshot: Arc<Snapshot>,
     claude: Option<TempDir>,
 }
 
 impl InventoryView {
     pub(super) fn claude_directory(&self) -> Option<&Path> {
         self.claude.as_ref().map(TempDir::path)
+    }
+}
+
+pub(super) fn is_current(view: Option<&InventoryView>, source: Option<&Source>) -> bool {
+    match (view, source.and_then(Source::snapshot)) {
+        (Some(view), Some(snapshot)) => Arc::ptr_eq(&view.snapshot, &snapshot),
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -130,7 +138,7 @@ pub(super) fn include(mut inventory: Inventory, snapshot: Arc<Snapshot>) -> Inve
     }
     inventory.codex.extend(codex.into_iter().cloned());
     inventory.org = Some(InventoryView {
-        _snapshot: snapshot,
+        snapshot,
         claude: discovery,
     });
     inventory

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use runner_protocol::files::AttachmentPut;
-use runner_protocol::files::reads::{DiffContent, FileContent, FileDiff, FileError, FileRead};
+use runner_protocol::files::reads::{DiffContent, FileDiff, FileError, FileRead};
 use runner_protocol::ids::{AttachmentId, RootId, ThreadId};
 use runner_protocol::optional_reports::{SkillError, SkillErrorCode, SkillRead};
 use runner_protocol::turns::Agent;
@@ -65,6 +65,16 @@ pub struct CodexSkillInput {
     pub path: PathBuf,
 }
 
+/// File bytes captured before the runner masks and encodes the reply.
+pub struct CapturedFile {
+    /// The requested path relative to the root.
+    pub path: String,
+    /// The file's media type.
+    pub media_type: String,
+    /// The captured bytes.
+    pub bytes: Vec<u8>,
+}
+
 /// A capture to refresh in the order of other file reports.
 pub enum FileUpdate {
     /// A change to a configured root.
@@ -108,7 +118,7 @@ pub trait FileOperations: Send + Sync {
         &self,
         _root: &RootSettings,
         _request: &FileRead,
-    ) -> Result<FileContent, FileError> {
+    ) -> Result<CapturedFile, FileError> {
         Err(unavailable_file())
     }
 

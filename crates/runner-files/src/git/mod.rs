@@ -40,7 +40,11 @@ impl Git {
         }
     }
 
-    fn base(&self, configured: Option<&str>) -> Result<(Option<String>, Tree<'_>)> {
+    fn base(
+        &self,
+        requested: Option<&str>,
+        configured: Option<&str>,
+    ) -> Result<(Option<String>, Tree<'_>)> {
         let head = self.repo.head()?;
         let setting = head
             .shorthand()
@@ -48,11 +52,13 @@ impl Git {
             .filter(|_| head.is_branch())
             .map(|name| format!("branch.{name}.gh-merge-base"));
         let config = self.repo.config()?.snapshot()?;
-        let branch = setting
-            .as_deref()
-            .and_then(|key| config.get_str(key).ok())
-            .filter(|value| !value.is_empty())
-            .or(configured);
+        let branch = requested.or_else(|| {
+            setting
+                .as_deref()
+                .and_then(|key| config.get_str(key).ok())
+                .filter(|value| !value.is_empty())
+                .or(configured)
+        });
         let commit = head.peel_to_commit()?;
         let Some(branch) = branch else {
             return Ok((None, commit.tree()?));

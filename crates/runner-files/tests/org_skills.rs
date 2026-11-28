@@ -75,6 +75,7 @@ async fn exported_org_skills_apply_precedence_and_provider_trust() {
         let capture = || ReportRequest {
             roots: &settings.roots,
             refresh: None,
+            explicit_refresh: false,
             capabilities: &[KnownCapability::Skills],
         };
         files.report(capture()).await.unwrap();

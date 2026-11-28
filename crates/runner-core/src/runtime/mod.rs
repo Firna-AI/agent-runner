@@ -6,6 +6,7 @@ mod end;
 mod engine;
 mod file_commands;
 mod file_input;
+mod file_queue;
 mod file_reports;
 mod file_updates;
 mod intake;

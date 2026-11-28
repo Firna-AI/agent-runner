@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
+use base64::engine::general_purpose::STANDARD;
 use runner_protocol::codec::encoded_size;
 use runner_protocol::files::reads::{
-    FileDiff, FileDiffOutcome, FileDiffReply, FileEncoding, FileError, FileRead, FileReadOutcome,
-    FileReadReply,
+    FileContent, FileDiff, FileDiffOutcome, FileDiffReply, FileEncoding, FileError, FileRead,
+    FileReadOutcome, FileReadReply,
 };
 use runner_protocol::ids::{CommandId, RootId};
 use runner_protocol::limits::MAX_TRANSPORT_BYTES;
@@ -16,7 +17,7 @@ use runner_protocol::replies::Reply;
 use runner_protocol::wire::Count;
 
 use crate::error::Error;
-use crate::file_service::unavailable_file;
+use crate::file_service::{CapturedFile, unavailable_file};
 use crate::filter::OutputFilter;
 use crate::link::Negotiated;
 use crate::settings::RootSettings;
@@ -90,17 +91,7 @@ impl Shared {
                     Err(error) => Err(error),
                 };
                 let result = match result {
-                    Ok(mut file) => {
-                        file.display_path = display(&file.path, filter)?;
-                        file.media_type = filter.text(&file.media_type)?;
-                        if file.encoding == FileEncoding::Utf8 {
-                            file.content = filter.text(&file.content)?;
-                        }
-                        FileReadOutcome::Success {
-                            ok: Default::default(),
-                            file,
-                        }
-                    }
+                    Ok(capture) => file_outcome(capture, filter)?,
                     Err(error) => read_failure(mask_file_error(error, filter)?),
                 };
                 bounded_reply(Reply::FileRead(FileReadReply {
@@ -160,6 +151,30 @@ impl Shared {
             }
         })
     }
+}
+
+fn file_outcome(capture: CapturedFile, filter: &OutputFilter) -> Result<FileReadOutcome, Error> {
+    let (encoding, content) = match std::str::from_utf8(&capture.bytes) {
+        Ok(text) if !text.contains('\0') => (FileEncoding::Utf8, filter.text(text)?),
+        _ => (
+            FileEncoding::Base64,
+            base64::Engine::encode(&STANDARD, filter.bytes(&capture.bytes)?),
+        ),
+    };
+    if encoding == FileEncoding::Base64 && filter.identity(&content).is_err() {
+        return Ok(read_failure(unavailable_file()));
+    }
+    Ok(FileReadOutcome::Success {
+        ok: Default::default(),
+        file: FileContent {
+            display_path: display(&capture.path, filter)?,
+            path: capture.path,
+            media_type: filter.text(&capture.media_type)?,
+            size_bytes: Count::new(capture.bytes.len() as u64)?,
+            encoding,
+            content,
+        },
+    })
 }
 
 fn mask_file_error(mut error: FileError, filter: &OutputFilter) -> Result<FileError, Error> {

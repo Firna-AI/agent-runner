@@ -12,6 +12,7 @@ use crate::agent::AgentStart;
 use crate::error::Error;
 use crate::link::{Inbound, Negotiated};
 
+use super::file_queue::FileQueue;
 use super::intake::Intake;
 use super::reports::{ReportJob, run_jobs};
 use super::turn::{TurnWorker, stopped};
@@ -22,6 +23,7 @@ pub(super) struct Engine {
     pub(super) active: BTreeMap<ThreadId, Active>,
     turns: JoinSet<(TurnContext, Result<(), Error>)>,
     pub(super) jobs: JoinSet<Result<(), Error>>,
+    pub(super) file_queue: FileQueue,
 }
 
 pub(super) struct Active {
@@ -37,6 +39,7 @@ impl Engine {
             active: BTreeMap::new(),
             turns: JoinSet::new(),
             jobs: JoinSet::new(),
+            file_queue: FileQueue::default(),
         }
     }
 
@@ -49,6 +52,7 @@ impl Engine {
         let (jobs, queue) = mpsc::unbounded_channel();
         self.jobs.spawn(run_jobs(self.shared.clone(), queue));
         let result = self.drive(&mut inbox, shutdown, &mut stop, &jobs).await;
+        self.file_queue.abort();
         self.jobs.abort_all();
         while self.jobs.join_next().await.is_some() {}
         for active in self.active.values() {
@@ -92,11 +96,12 @@ impl Engine {
                 completed = self.jobs.join_next(), if !self.jobs.is_empty() => {
                     if let Some(result) = completed { result.or(Err(Error::Task))??; }
                 }
+                completed = self.file_queue.next() => self.resume_file_commands(completed?, jobs).await?,
                 inbound = inbox.recv() => match inbound {
                     Some(Inbound::Welcome(negotiated)) => {
                         jobs.send(ReportJob::Initial(negotiated)).or(Err(Error::Task))?;
                     }
-                    Some(Inbound::Command(command, negotiated)) => self.command(command, negotiated, jobs).await?,
+                    Some(Inbound::Command(command, negotiated)) => self.order_file_command(command, negotiated, jobs).await?,
                     None => return Ok(()),
                 },
             }

@@ -20,7 +20,7 @@ use crate::error::Error;
 use crate::watch::Pending;
 
 use self::codex::{AppServer, CodexDiscovery};
-use self::local::{Entry, local};
+use self::local::{Entry, LocalSkills, local};
 
 #[cfg(feature = "org-skills")]
 pub(crate) use self::org::AnonymousGit;
@@ -30,6 +30,7 @@ pub use self::org::OrgSkillsFetcher;
 pub(crate) struct Skills {
     pub(crate) enabled: bool,
     root: PathBuf,
+    pending: Arc<Pending>,
     discovery: Arc<dyn CodexDiscovery>,
     current: RwLock<Option<Arc<Inventory>>>,
     scan: Mutex<()>,
@@ -75,6 +76,7 @@ impl TurnSkills for TurnInventory {
 impl Skills {
     pub(crate) fn new(
         settings: &Settings,
+        pending: Arc<Pending>,
         #[cfg(feature = "org-skills")] fetcher: Arc<dyn OrgSkillsFetcher>,
     ) -> Option<Self> {
         let enabled = settings.skills.enabled;
@@ -90,6 +92,7 @@ impl Skills {
         Some(Self {
             enabled,
             root: settings.roots.first()?.path.clone(),
+            pending,
             discovery: Arc::new(AppServer(
                 settings
                     .agents
@@ -105,8 +108,12 @@ impl Skills {
         })
     }
 
-    pub(crate) async fn report(&self) -> FileReport {
-        let inventory = self.load().await;
+    pub(crate) async fn report(&self, explicitly_requested: bool) -> FileReport {
+        let inventory = if explicitly_requested {
+            self.refresh(false).await
+        } else {
+            self.load().await
+        };
         FileReport::Skills {
             claude: wire(&inventory.claude),
             codex: wire(&inventory.codex),
@@ -135,56 +142,65 @@ impl Skills {
         Some(Box::new(TurnInventory { inventory, agent }))
     }
 
-    pub(crate) async fn run(self: Arc<Self>, pending: Arc<Pending>) {
+    pub(crate) async fn run(self: Arc<Self>) {
         self.load().await;
         loop {
-            pending.skill_changed().await;
-            let previous = self.current.read().await.clone();
-            let current = self.refresh(false).await;
-            if previous.is_none_or(|previous| !previous.same_reports(&current)) && self.enabled {
-                pending.skills();
+            self.pending.skill_changed().await;
+            self.refresh(false).await;
+            if self.enabled {
+                self.pending.skills();
             }
         }
     }
 
     #[cfg(feature = "org-skills")]
-    pub(crate) async fn copy_org(self: Arc<Self>, pending: Arc<Pending>) {
+    pub(crate) async fn copy_org(self: Arc<Self>) {
         if let Some(org) = &self.org {
-            org.run(pending).await;
+            org.run(self.pending.clone()).await;
         }
     }
 
     async fn load(&self) -> Arc<Inventory> {
-        let current = self.current.read().await.clone();
-        match current {
+        match self.cached().await {
             Some(inventory) => inventory,
             None => self.refresh(true).await,
         }
     }
 
-    async fn refresh(&self, initial: bool) -> Arc<Inventory> {
+    async fn cached(&self) -> Option<Arc<Inventory>> {
+        let inventory = self.current.read().await.clone()?;
+        #[cfg(feature = "org-skills")]
+        if !org::is_current(inventory.org.as_ref(), self.org.as_ref()) {
+            return None;
+        }
+        Some(inventory)
+    }
+
+    async fn refresh(&self, reuse: bool) -> Arc<Inventory> {
         let _scan = self.scan.lock().await;
-        if initial && let Some(inventory) = self.current.read().await.clone() {
+        if reuse && let Some(inventory) = self.cached().await {
             return inventory;
         }
         let root = self.root.clone();
         let claude = tokio::task::spawn_blocking(move || local(&root, Agent::Claude));
         let codex = if self.enabled {
-            match self.discovery.list(&self.root).await {
-                Ok(entries) => entries,
-                Err(_) => {
-                    let root = self.root.clone();
-                    tokio::task::spawn_blocking(move || local(&root, Agent::Codex))
-                        .await
-                        .unwrap_or_default()
-                }
+            let root = self.root.clone();
+            let fallback = tokio::task::spawn_blocking(move || local(&root, Agent::Codex));
+            let discovered = self.discovery.list(&self.root).await;
+            let mut local = fallback.await.unwrap_or_default();
+            if let Ok(entries) = discovered {
+                local.entries = entries;
             }
+            local
         } else {
-            Vec::new()
+            LocalSkills::default()
         };
+        let claude = claude.await.unwrap_or_default();
+        let mut paths = claude.paths;
+        paths.extend(codex.paths);
         let mut inventory = Inventory {
-            claude: claude.await.unwrap_or_default(),
-            codex,
+            claude: claude.entries,
+            codex: codex.entries,
             ..Default::default()
         };
         #[cfg(feature = "org-skills")]
@@ -201,6 +217,7 @@ impl Skills {
                     .then_with(|| left.path.cmp(&right.path))
             });
         }
+        self.pending.track_skill_paths(paths);
         let inventory = Arc::new(inventory);
         self.current.write().await.replace(inventory.clone());
         inventory
@@ -213,17 +230,6 @@ impl Inventory {
             Agent::Claude => &self.claude,
             Agent::Codex => &self.codex,
         }
-    }
-
-    fn same_reports(&self, other: &Self) -> bool {
-        [&self.claude, &self.codex]
-            .into_iter()
-            .zip([&other.claude, &other.codex])
-            .all(|(left, right)| {
-                left.iter()
-                    .map(|entry| &entry.skill)
-                    .eq(right.iter().map(|entry| &entry.skill))
-            })
     }
 }
 

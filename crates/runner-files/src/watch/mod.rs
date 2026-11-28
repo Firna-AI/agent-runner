@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use crate::git::Git;
 use crate::paths::{RootPath, valid_relative};
 
-pub(crate) use pending::Pending;
+pub(crate) use pending::{Pending, SkillPaths};
 
 use self::native::{NativeWatches, RootWatch, WatchPlatform};
 

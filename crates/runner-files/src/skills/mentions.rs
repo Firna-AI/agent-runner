@@ -1,7 +1,8 @@
-//! Find named skill invocations outside backtick code spans.
+//! Find named skill invocations outside Markdown code.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pulldown_cmark::{Event, Parser, Tag};
 use runner_core::file_service::CodexSkillInput;
 use runner_core::protocol::limits::MAX_SKILLS_PER_AGENT;
 
@@ -16,25 +17,21 @@ pub(super) fn inputs(message: &str, entries: &[Entry]) -> Vec<CodexSkillInput> {
     }
     let mut found = Vec::new();
     let mut invoked = BTreeSet::new();
-    let mut code = 0;
+    let mut code = Parser::new(message)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))).then_some(range)
+        })
+        .peekable();
     let mut boundary = true;
     let mut offset = 0;
     while let Some(ch) = message[offset..].chars().next() {
-        if ch == '`' {
-            let count = message[offset..]
-                .bytes()
-                .take_while(|byte| *byte == b'`')
-                .count();
-            if code == 0 {
-                code = count;
-            } else if code == count {
-                code = 0;
-            }
-            offset += count;
-            boundary = false;
+        if let Some(range) = code.next_if(|range| range.start <= offset) {
+            offset = offset.max(range.end);
+            boundary = message[..offset].ends_with(char::is_whitespace);
             continue;
         }
-        if ch == '/' && boundary && code == 0 {
+        if ch == '/' && boundary {
             let rest = &message[offset + 1..];
             let name = rest
                 .split_once(char::is_whitespace)

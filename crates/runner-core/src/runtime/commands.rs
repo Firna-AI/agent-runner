@@ -18,6 +18,7 @@ use super::Shared;
 use super::end::End;
 use super::engine::Engine;
 use super::file_commands::FileReadJob;
+use super::file_queue::ResolvedAttachments;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
 
@@ -27,6 +28,7 @@ impl Engine {
         incoming: IncomingCommand,
         negotiated: Arc<Negotiated>,
         jobs: &mpsc::UnboundedSender<ReportJob>,
+        attachments: ResolvedAttachments,
     ) -> Result<(), Error> {
         let command = match incoming {
             IncomingCommand::Valid(command) => *command,
@@ -53,7 +55,11 @@ impl Engine {
 
         match command {
             BuiltinCommand::Turn(command) => {
-                if let Some((request, read)) = self.shared.prepare(*command, &negotiated).await? {
+                if let Some((request, read)) = self
+                    .shared
+                    .prepare(*command, &negotiated, attachments)
+                    .await?
+                {
                     self.start(request, read, negotiated)?;
                 }
             }
@@ -62,7 +68,7 @@ impl Engine {
                 return self.steer(context(&command), Steering::Interrupt, id).await;
             }
             BuiltinCommand::Message(command) => {
-                return self.file_message(command, &negotiated, id).await;
+                return self.file_message(command, attachments, id).await;
             }
             BuiltinCommand::Notice(mut command) => {
                 command
@@ -101,9 +107,6 @@ impl Engine {
                 return self
                     .file_reply(FileReadJob::Skill(command), negotiated)
                     .await;
-            }
-            BuiltinCommand::AttachmentPut(command) => {
-                return self.shared.put_attachment(command, &negotiated).await;
             }
             BuiltinCommand::ReportRefresh(command) => {
                 if filter.identity(id.as_str()).is_err() {

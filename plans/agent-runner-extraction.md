@@ -452,6 +452,10 @@ depends on `runner-core`.
   explicit file captures. Core owns delta revisions and reply delivery.
   Watch errors trigger periodic scans and attempts to restore the native
   watch. Watch events for the runner's state files stay out of this queue.
+- Milestone 12 call, 28 November 2026: apply an explicit diff base before
+  consulting the root default. Core masks captured file bytes before wire
+  encoding. Attachment operations wait only within their own thread,
+  with Stop able to cancel a pending lookup.
 - Milestone 12 call, 28 November 2026: publish each attachment and its
   thread metadata with one directory rename. The destination uses the
   attachment ID, so the first thread to store an ID owns that path.
@@ -462,6 +466,8 @@ depends on `runner-core`.
   app-server process and use workspace files as its fallback. Organization
   skills use individual provider copies. Each turn retains its copy so a
   later update can replace the current inventory while the turn runs.
+  Linked discovery inputs trigger refreshes. Markdown code spans are
+  excluded before the runner resolves slash invocations.
 
 ### Provider features
 

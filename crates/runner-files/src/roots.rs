@@ -1,14 +1,13 @@
 //! Capture all configured root data and read bounded file contents.
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use runner_core::protocol::files::reads::{FileContent, FileEncoding, FileRead};
+use runner_core::file_service::CapturedFile;
+use runner_core::protocol::files::reads::FileRead;
 use runner_core::protocol::files::reports::{FilesUnavailable, RefreshReport};
 use runner_core::protocol::ids::RootId;
 use runner_core::protocol::limits::MAX_FILE_CONTENT_BYTES;
 use runner_core::{FileReport, RootSettings};
 
-use crate::error::{Error, Result, count};
+use crate::error::{Error, Result};
 use crate::git::{Git, select_changes};
 use crate::paths::{RootPath, read_limited, text};
 use crate::tree;
@@ -62,7 +61,7 @@ pub(crate) fn capture(
     Ok(reports)
 }
 
-pub(crate) fn read(root: &RootSettings, request: FileRead) -> Result<FileContent> {
+pub(crate) fn read(root: &RootSettings, request: FileRead) -> Result<CapturedFile> {
     let path = RootPath::open(&root.path).or(Err(Error::Unavailable))?;
     let resolved = path.resolve(&request.path)?;
     if !resolved.exists {
@@ -70,23 +69,19 @@ pub(crate) fn read(root: &RootSettings, request: FileRead) -> Result<FileContent
     }
     let limit = request.max_bytes.get().min(MAX_FILE_CONTENT_BYTES as u64);
     let bytes = read_limited(path.regular_file(&resolved.path)?, limit)?;
-    let (encoding, content) = match text(&bytes) {
-        Some(text) => (FileEncoding::Utf8, text.to_owned()),
-        None => (FileEncoding::Base64, STANDARD.encode(&bytes)),
-    };
     let media_type = mime_guess::from_path(&request.path)
         .first_raw()
-        .unwrap_or(match encoding {
-            FileEncoding::Utf8 => "text/plain",
-            FileEncoding::Base64 => "application/octet-stream",
+        .unwrap_or_else(|| {
+            if text(&bytes).is_some() {
+                "text/plain"
+            } else {
+                "application/octet-stream"
+            }
         })
         .to_owned();
-    Ok(FileContent {
+    Ok(CapturedFile {
         path: request.path,
-        display_path: None,
-        size_bytes: count(bytes.len() as u64),
         media_type,
-        encoding,
-        content,
+        bytes,
     })
 }

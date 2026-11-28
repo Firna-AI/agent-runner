@@ -23,7 +23,7 @@ impl Git {
     ) -> Result<DiffContent> {
         let path = request.path.as_str();
         let resolved = root.resolve(path)?;
-        let (base_branch, base) = self.base(request.base_branch.as_deref().or(base))?;
+        let (base_branch, base) = self.base(request.base_branch.as_deref(), base)?;
         let comparison = self.comparison(&base, &[])?;
         let changed = comparison
             .deltas()

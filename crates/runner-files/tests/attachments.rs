@@ -63,6 +63,12 @@ async fn attachment_parts_publish_once_and_can_resolve_after_restart() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].path, final_path);
     assert_eq!(found[0].kind, AttachmentKind::CodexImage);
+    fs::write(&final_path, b"truncated").unwrap();
+    let store = restarted.operations();
+    assert_eq!(store.attachment_put(part(1, "YWI=")).await, Ok(()));
+    assert!(!final_path.exists());
+    assert_eq!(store.attachment_put(part(2, "Y2Q=")).await, Ok(()));
+    assert_eq!(fs::read(&final_path).unwrap(), b"abcd");
     let wrong_thread = ThreadId::new("other").unwrap();
     assert!(matches!(
         restarted

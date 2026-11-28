@@ -5,12 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_core::file_service::{
-    FileOperations, FileUpdates, FileWarning, ResolvedAttachment, TurnSkills,
+    CapturedFile, FileOperations, FileUpdates, FileWarning, ResolvedAttachment, TurnSkills,
 };
 use runner_core::protocol::files::AttachmentPut;
-use runner_core::protocol::files::reads::{
-    DiffContent, FileContent, FileDiff, FileError, FileRead,
-};
+use runner_core::protocol::files::reads::{DiffContent, FileDiff, FileError, FileRead};
 use runner_core::protocol::files::reports::{FilesUnavailable, RefreshReport};
 use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::ids::{AttachmentId, RootId, ThreadId};
@@ -68,16 +66,20 @@ impl Files {
         #[cfg(feature = "org-skills")] fetcher: Arc<dyn OrgSkillsFetcher>,
     ) -> Self {
         let first = settings.roots.first();
+        let skill_root = first
+            .filter(|_| {
+                settings.skills.enabled
+                    || (cfg!(feature = "org-skills") && settings.org_skills.repository.is_some())
+            })
+            .map(|root| root.id.clone());
+        let notifications = Arc::new(Pending::new(skill_root));
         let skills = Skills::new(
             settings,
+            notifications.clone(),
             #[cfg(feature = "org-skills")]
             fetcher,
         )
         .map(Arc::new);
-        let skill_root = first
-            .filter(|_| skills.is_some())
-            .map(|root| root.id.clone());
-        let notifications = Arc::new(Pending::new(skill_root));
         let context = first.filter(|_| settings.files.context_folder).map(|root| {
             if context::prepare(&root.path).is_err() {
                 notifications.warning(FileWarning::ContextUnavailable);
@@ -161,7 +163,7 @@ impl FileReporter for Files {
             && let Some(skills) = &self.skills
             && skills.enabled
         {
-            reports.push(skills.report().await);
+            reports.push(skills.report(request.explicit_refresh).await);
         }
         Ok(reports)
     }
@@ -188,7 +190,7 @@ impl FileOperations for Files {
         &self,
         root: &RootSettings,
         request: &FileRead,
-    ) -> std::result::Result<FileContent, FileError> {
+    ) -> std::result::Result<CapturedFile, FileError> {
         let setting = root.clone();
         let request = request.clone();
         Ok(blocking(move || read(&setting, request)).await?)
@@ -252,11 +254,9 @@ impl FileOperations for Files {
             feed.task(tokio::spawn(ports.clone().run(self.notifications.clone())));
         }
         if let Some(skills) = &self.skills {
-            feed.task(tokio::spawn(skills.clone().run(self.notifications.clone())));
+            feed.task(tokio::spawn(skills.clone().run()));
             #[cfg(feature = "org-skills")]
-            feed.task(tokio::spawn(
-                skills.clone().copy_org(self.notifications.clone()),
-            ));
+            feed.task(tokio::spawn(skills.clone().copy_org()));
         }
         Some(Box::new(feed))
     }

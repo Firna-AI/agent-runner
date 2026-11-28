@@ -55,6 +55,20 @@ impl OutputFilter {
         Ok(text::field(text, &filter.patterns).shown)
     }
 
+    pub(crate) fn bytes(&self, source: &[u8]) -> Result<Vec<u8>, Error> {
+        let filter = self.0.lock().or(Err(Error::Task))?;
+        let mut masked = Vec::with_capacity(source.len());
+        for chunk in source.utf8_chunks() {
+            masked.extend_from_slice(
+                text::field(chunk.valid(), &filter.patterns)
+                    .shown
+                    .as_bytes(),
+            );
+            masked.extend_from_slice(chunk.invalid());
+        }
+        Ok(masked)
+    }
+
     pub(crate) fn identity(&self, value: &str) -> Result<(), Error> {
         let filter = self.0.lock().or(Err(Error::Task))?;
         if text::field(value, &filter.patterns).matched {

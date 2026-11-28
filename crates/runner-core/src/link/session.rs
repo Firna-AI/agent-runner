@@ -238,10 +238,14 @@ impl Link {
         let mut changed = self.shared.journal.watch();
         loop {
             changed.borrow_and_update();
-            if let Ok(reply) = replies.try_recv() {
-                transport.send(&Message::Reply(reply)).await?;
-            }
-            while let Some(event) = self.shared.journal.next(&negotiated.stream, sent).await? {
+            let event = tokio::select! {
+                event = self.shared.journal.next(&negotiated.stream, sent) => event?,
+                Some(reply) = replies.recv() => {
+                    transport.send(&Message::Reply(reply)).await?;
+                    continue;
+                }
+            };
+            if let Some(event) = event {
                 if !negotiated.allows(&event.event) {
                     return Err(Error::Replay);
                 }
@@ -249,9 +253,7 @@ impl Link {
                 transport.send(&Message::Event(event)).await?;
                 sent = Count::new(number)?;
                 progress.send_modify(|current| current.sent = sent);
-                if let Ok(reply) = replies.try_recv() {
-                    transport.send(&Message::Reply(reply)).await?;
-                }
+                continue;
             }
             if *drain.borrow() {
                 return Ok(Exit::Drained);

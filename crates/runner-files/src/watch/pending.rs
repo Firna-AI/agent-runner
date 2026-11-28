@@ -1,6 +1,7 @@
 //! Coalesce native updates without dropping invalidation paths between scans.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::Path;
 use std::sync::Mutex;
 
 use runner_core::file_service::{FileUpdate, FileWarning};
@@ -14,6 +15,30 @@ pub(crate) struct Pending {
     ready: Notify,
     skill_root: Option<RootId>,
     skill_changes: Notify,
+    skill_paths: Mutex<SkillPaths>,
+}
+
+#[derive(Default)]
+pub(crate) struct SkillPaths {
+    pub(crate) linked: BTreeSet<String>,
+    pub(crate) unresolved: bool,
+}
+
+impl SkillPaths {
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.linked.extend(other.linked);
+        self.unresolved |= other.unresolved;
+    }
+
+    fn affected(&self, path: &str) -> bool {
+        let path = Path::new(path);
+        self.unresolved
+            || self
+                .linked
+                .iter()
+                .map(Path::new)
+                .any(|link| path.starts_with(link) || link.starts_with(path))
+    }
 }
 
 #[derive(Default)]
@@ -31,11 +56,18 @@ impl Pending {
             notifications: Mutex::default(),
             ready: Notify::new(),
             skill_changes: Notify::new(),
+            skill_paths: Mutex::default(),
         }
     }
 
     pub(crate) async fn skill_changed(&self) {
         self.skill_changes.notified().await;
+    }
+
+    pub(crate) fn track_skill_paths(&self, paths: SkillPaths) {
+        if let Ok(mut current) = self.skill_paths.lock() {
+            *current = paths;
+        }
     }
 
     pub(crate) fn mark_skills_dirty(&self) {
@@ -60,12 +92,15 @@ impl Pending {
         if self.skill_root.as_ref() == Some(id)
             && paths.as_ref().is_none_or(|paths| {
                 paths.iter().any(|path| {
-                    [".claude", ".codex", ".agents"].iter().any(|dir| {
-                        path == dir
-                            || path.strip_prefix(dir).is_some_and(|tail| {
-                                tail == "/skills" || tail.starts_with("/skills/")
-                            })
-                    })
+                    self.skill_paths
+                        .lock()
+                        .is_ok_and(|links| links.affected(path))
+                        || [".claude", ".codex", ".agents"].iter().any(|dir| {
+                            path == dir
+                                || path.strip_prefix(dir).is_some_and(|tail| {
+                                    tail == "/skills" || tail.starts_with("/skills/")
+                                })
+                        })
                 })
             })
         {

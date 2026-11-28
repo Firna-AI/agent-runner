@@ -10,6 +10,7 @@ use rustix::fs::FileType;
 
 use crate::error::{Error, Result};
 use crate::paths::{RootPath, git_name, read_directory, read_limited, text};
+use crate::watch::SkillPaths;
 
 use super::metadata::FrontMatter;
 
@@ -40,39 +41,74 @@ impl Entry {
     }
 }
 
-pub(super) fn local(root: &Path, agent: Agent) -> Vec<Entry> {
+#[derive(Default)]
+pub(super) struct LocalSkills {
+    pub(super) entries: Vec<Entry>,
+    pub(super) paths: SkillPaths,
+}
+
+pub(super) fn local(root: &Path, agent: Agent) -> LocalSkills {
     let Ok(root) = RootPath::open(root) else {
-        return Vec::new();
+        return LocalSkills::default();
     };
     let locations: &[(&str, usize)] = match agent {
         Agent::Claude => &[(".claude/skills", 1)],
         Agent::Codex => &[(".agents/skills", 6), (".codex/skills", 6)],
     };
-    let mut entries = Vec::new();
+    let mut scan = LocalSkills::default();
     for (folder, depth) in locations {
-        let Ok(directory) = root.resolve(folder) else {
-            continue;
-        };
-        let mut pending = vec![(directory.path, 0)];
+        let mut pending = vec![(root.path().join(folder), 0)];
         while let Some((folder, level)) = pending.pop() {
+            let Some(physical) = discovery_path(&root, &folder, &mut scan.paths) else {
+                continue;
+            };
             if agent == Agent::Codex || level == 1 {
                 let file = folder.join(SKILL_FILE);
+                discovery_path(&root, &file, &mut scan.paths);
                 if let Ok(entry) = local_entry(root.path(), file, agent) {
-                    entries.push(entry);
+                    scan.entries.push(entry);
                 }
             }
             if level < *depth
-                && let Ok(children) = read_directory(&folder)
+                && let Ok(children) = read_directory(&physical)
             {
                 pending.extend(children.into_iter().filter_map(|(name, kind)| {
-                    (kind == FileType::Directory && !git_name(&name))
+                    (matches!(kind, FileType::Directory | FileType::Symlink) && !git_name(&name))
                         .then(|| (folder.join(name), level + 1))
                 }));
             }
         }
     }
-    entries.sort_by(|left, right| left.path.cmp(&right.path));
-    entries
+    scan.entries
+        .sort_by(|left, right| left.path.cmp(&right.path));
+    scan
+}
+
+fn discovery_path(
+    root: &RootPath,
+    original: &Path,
+    dependencies: &mut SkillPaths,
+) -> Option<PathBuf> {
+    let relative = original.strip_prefix(root.path()).ok()?.to_str()?;
+    match root.resolve(relative) {
+        Ok(resolved) => {
+            if resolved.path != original {
+                let linked = resolved.path.strip_prefix(root.path()).ok()?.to_str()?;
+                dependencies.linked.insert(linked.to_owned());
+            }
+            Some(resolved.path)
+        }
+        Err(_) => {
+            dependencies.unresolved |= original
+                .ancestors()
+                .take_while(|path| *path != root.path())
+                .any(|path| {
+                    path.symlink_metadata()
+                        .is_ok_and(|metadata| metadata.is_symlink())
+                });
+            None
+        }
+    }
 }
 
 pub(super) fn local_entry(root: &Path, path: PathBuf, agent: Agent) -> Result<Entry> {

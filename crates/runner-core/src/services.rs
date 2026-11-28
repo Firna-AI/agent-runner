@@ -76,6 +76,8 @@ pub struct ReportRequest<'a> {
     pub roots: &'a [RootSettings],
     /// The requested report, or `None` for the initial full reports.
     pub refresh: Option<&'a RefreshReport>,
+    /// This capture answers a backend refresh command.
+    pub explicit_refresh: bool,
     /// Capabilities the backend accepted for the connection.
     pub capabilities: &'a [KnownCapability],
 }

@@ -4,7 +4,7 @@ mod storage;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -27,8 +27,10 @@ const METADATA_NAME: &str = ".attachment.json";
 
 pub(crate) struct Attachments {
     location: Location,
-    transfers: Mutex<BTreeMap<AttachmentId, Transfer>>,
+    transfers: Mutex<BTreeMap<AttachmentId, TransferSlot>>,
 }
+
+type TransferSlot = Arc<Mutex<Option<Transfer>>>;
 
 enum Location {
     Explicit(PathBuf),
@@ -66,17 +68,37 @@ impl Attachments {
     }
 
     pub(crate) fn put(&self, part: AttachmentPut) -> Result<()> {
-        let mut transfers = self.transfers.lock().or(Err(Error::Unavailable))?;
         let id = part.attachment_id.clone();
-        if transfers
-            .get(&id)
+        let slot = self
+            .transfers
+            .lock()
+            .or(Err(Error::Unavailable))?
+            .entry(id.clone())
+            .or_default()
+            .clone();
+        let mut active = slot.lock().or(Err(Error::Unavailable))?;
+        let result = self.write_part(&mut active, part);
+        if active.is_none()
+            && let Ok(mut transfers) = self.transfers.lock()
+            && Arc::strong_count(&slot) == 2
+        {
+            transfers.remove(&id);
+        }
+        result
+    }
+
+    fn write_part(&self, active: &mut Option<Transfer>, part: AttachmentPut) -> Result<()> {
+        let id = &part.attachment_id;
+        if active
+            .as_ref()
             .is_some_and(|active| active.metadata.thread_id != part.thread_id)
         {
             return Err(Error::Unavailable);
         }
-        let mut transfer = transfers.remove(&id);
+        let mut transfer = active.take();
+        let number = part.part_number.get();
         let directory = self.directory()?;
-        if directory.has_attachment(&id)? {
+        if directory.prepare_upload(id, &part.thread_id, number == 1)? {
             return Ok(());
         }
         let metadata = Metadata {
@@ -85,7 +107,6 @@ impl Attachments {
             media_type: part.media_type,
             size_bytes: part.size_bytes,
         };
-        let number = part.part_number.get();
         let total = part.part_count.get();
         if number == 1 {
             transfer = Some(Transfer {
@@ -116,10 +137,10 @@ impl Attachments {
         }
         transfer.staged.write(&bytes)?;
         if number == total {
-            transfer.staged.publish(&id, &transfer.metadata)?;
+            transfer.staged.publish(id, &transfer.metadata)?;
         } else {
             transfer.last_part = number;
-            transfers.insert(id, transfer);
+            *active = Some(transfer);
         }
         Ok(())
     }

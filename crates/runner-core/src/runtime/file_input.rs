@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use runner_protocol::files::AttachmentPut;
 use runner_protocol::handshake::KnownCapability;
-use runner_protocol::ids::{CommandId, MessageId, ThreadId};
+use runner_protocol::ids::{CommandId, MessageId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{Agent, MessageCommand};
 
 use crate::agent::{AgentInput, AgentStart};
-use crate::error::{Error, ServiceError};
+use crate::error::Error;
 use crate::file_service::TurnSkills;
 use crate::link::Negotiated;
 use crate::services::FileCheckpoint;
@@ -18,13 +18,14 @@ use crate::state::Change;
 
 use super::Shared;
 use super::engine::Engine;
+use super::file_queue::ResolvedAttachments;
 use super::steering::Steering;
 
 impl Engine {
     pub(super) async fn file_message(
         &self,
         command: MessageCommand,
-        negotiated: &Negotiated,
+        resolved_attachments: ResolvedAttachments,
         id: CommandId,
     ) -> Result<(), Error> {
         if self
@@ -36,20 +37,17 @@ impl Engine {
         {
             return self.shared.invalid(None).await;
         }
-        let mut input = AgentInput {
+        let message = command.message.id.clone();
+        let input = AgentInput {
+            message: Some(command.message),
             attachments: command.attachments.unwrap_or_default(),
+            resolved_attachments,
             ..Default::default()
         };
-        let work = match self
-            .shared
-            .resolve_attachments(&mut input, &command.thread_id, negotiated)
-            .await
-        {
-            Ok(()) => {
-                input.message = Some(command.message);
-                Steering::Input(input)
-            }
-            Err(_) => Steering::AttachmentMissing(command.message.id),
+        let work = if missing_attachments(&input) {
+            Steering::AttachmentMissing(message)
+        } else {
+            Steering::Input(input)
         };
         self.steer(
             TurnContext {
@@ -132,31 +130,6 @@ impl Shared {
         .await
     }
 
-    pub(super) async fn resolve_attachments(
-        &self,
-        input: &mut AgentInput,
-        thread: &ThreadId,
-        negotiated: &Negotiated,
-    ) -> Result<(), ServiceError> {
-        if input.attachments.is_empty() {
-            return Ok(());
-        }
-        if !negotiated
-            .capabilities
-            .contains(&KnownCapability::Attachments)
-        {
-            return Err(ServiceError);
-        }
-        input.resolved_attachments = Some(
-            self.services
-                .files
-                .operations()
-                .attachments(thread, &input.attachments)
-                .await?,
-        );
-        Ok(())
-    }
-
     pub(super) async fn save_missing_attachment_message(
         &self,
         turn: &TurnContext,
@@ -181,4 +154,8 @@ pub(super) fn add_skills(input: &mut AgentInput, skills: &dyn TurnSkills) {
         let inputs = skills.codex_inputs(&message.text);
         input.codex_skills = (!inputs.is_empty()).then_some(inputs);
     }
+}
+
+pub(super) fn missing_attachments(input: &AgentInput) -> bool {
+    !input.attachments.is_empty() && input.resolved_attachments.is_none()
 }

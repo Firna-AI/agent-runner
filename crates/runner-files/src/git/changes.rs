@@ -74,7 +74,7 @@ impl Git {
         paths: &WorkingPaths,
         context: bool,
     ) -> Result<ChangesReport> {
-        let (base_branch, base) = self.base(configured)?;
+        let (base_branch, base) = self.base(None, configured)?;
         let diff = self.comparison(&base, &[])?;
         let mut files = Vec::new();
         for (index, delta) in diff.deltas().enumerate() {

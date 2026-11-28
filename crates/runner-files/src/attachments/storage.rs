@@ -5,9 +5,9 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Component, PathBuf};
 
-use runner_core::protocol::ids::AttachmentId;
+use runner_core::protocol::ids::{AttachmentId, ThreadId};
 use runner_core::protocol::limits::MAX_COMMAND_BYTES;
-use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, open, openat, renameat, statat, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, open, openat, renameat, unlinkat};
 use rustix::io::Errno;
 use uuid::Uuid;
 
@@ -60,17 +60,42 @@ impl Directory {
         Ok(Self { path, fd })
     }
 
-    pub(super) fn has_attachment(&self, id: &AttachmentId) -> Result<bool> {
-        match statat(&self.fd, id.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(_) => self.open_attachment(id).map(|_| true),
-            Err(Errno::NOENT) => Ok(false),
-            Err(error) => Err(error.into()),
+    pub(super) fn prepare_upload(
+        &self,
+        id: &AttachmentId,
+        thread: &ThreadId,
+        restart: bool,
+    ) -> Result<bool> {
+        match self.published(id)? {
+            Published::Missing => Ok(false),
+            Published::Complete(_) => Ok(true),
+            Published::Incomplete(file) if restart && &file.metadata.thread_id == thread => {
+                match unlinkat(&file.directory, file.name.as_str(), AtFlags::empty()) {
+                    Ok(()) | Err(Errno::NOENT) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                unlinkat(&file.directory, METADATA_NAME, AtFlags::empty())?;
+                unlinkat(&self.fd, id.as_str(), AtFlags::REMOVEDIR)?;
+                Ok(false)
+            }
+            Published::Incomplete(_) => Err(Error::Unavailable),
         }
     }
 
     pub(super) fn open_attachment(&self, id: &AttachmentId) -> Result<(PathBuf, Metadata)> {
-        let dir = openat(&self.fd, id.as_str(), DIRECTORY, Mode::empty())?;
-        let metadata = File::from(openat(&dir, METADATA_NAME, READ_FILE, Mode::empty())?);
+        let Published::Complete(file) = self.published(id)? else {
+            return Err(Error::Missing);
+        };
+        Ok((self.path.join(id.as_str()).join(file.name), file.metadata))
+    }
+
+    fn published(&self, id: &AttachmentId) -> Result<Published> {
+        let directory = match openat(&self.fd, id.as_str(), DIRECTORY, Mode::empty()) {
+            Ok(directory) => directory,
+            Err(Errno::NOENT) => return Ok(Published::Missing),
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = File::from(openat(&directory, METADATA_NAME, READ_FILE, Mode::empty())?);
         if !metadata.metadata()?.is_file() {
             return Err(Error::Unavailable);
         }
@@ -83,12 +108,40 @@ impl Directory {
         }
         let metadata: Metadata = serde_json::from_slice(&bytes).or(Err(Error::Unavailable))?;
         let name = safe_name(&metadata.name);
-        let file = File::from(openat(&dir, name.as_str(), READ_FILE, Mode::empty())?).metadata()?;
-        if !file.is_file() || file.len() != metadata.size_bytes.get() {
-            return Err(Error::Missing);
-        }
-        Ok((self.path.join(id.as_str()).join(name), metadata))
+        let complete = match openat(&directory, name.as_str(), READ_FILE, Mode::empty()) {
+            Ok(fd) => {
+                let file = File::from(fd).metadata()?;
+                if !file.is_file() {
+                    return Err(Error::Unavailable);
+                }
+                file.len() == metadata.size_bytes.get()
+            }
+            Err(Errno::NOENT) => false,
+            Err(error) => return Err(error.into()),
+        };
+        let file = PublishedFile {
+            directory,
+            metadata,
+            name,
+        };
+        Ok(if complete {
+            Published::Complete(file)
+        } else {
+            Published::Incomplete(file)
+        })
     }
+}
+
+enum Published {
+    Missing,
+    Incomplete(PublishedFile),
+    Complete(PublishedFile),
+}
+
+struct PublishedFile {
+    directory: OwnedFd,
+    metadata: Metadata,
+    name: String,
 }
 
 pub(super) struct StagedFile {

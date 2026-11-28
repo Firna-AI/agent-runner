@@ -55,6 +55,7 @@ async fn fallback_lists_duplicate_skill_names_and_passes_distinct_invocations() 
         .report(ReportRequest {
             roots: &settings.roots,
             refresh: None,
+            explicit_refresh: false,
             capabilities: &[KnownCapability::Skills],
         })
         .await
@@ -107,7 +108,8 @@ async fn fallback_lists_duplicate_skill_names_and_passes_distinct_invocations() 
         .unwrap();
     assert!(found.ends_with("Read the diff.\n"));
     let skills = files.operations().turn_skills(Agent::Codex).await.unwrap();
-    let input = skills.codex_inputs("` /plan ` /review /review\n```\n/plan\n```\n/plan");
+    let input =
+        skills.codex_inputs("~~~\n/plan\n~~~\n` /plan ` /review /review\n```\n/plan\n```\n/plan");
     assert_eq!(
         input
             .iter()
@@ -152,6 +154,7 @@ async fn codex_listing_uses_the_app_server_result_when_available() {
         .report(ReportRequest {
             roots: &settings.roots,
             refresh: None,
+            explicit_refresh: false,
             capabilities: &[KnownCapability::Skills],
         })
         .await
@@ -166,4 +169,58 @@ async fn codex_listing_uses_the_app_server_result_when_available() {
             .collect::<Vec<_>>(),
         ["remote-list"]
     );
+}
+
+#[tokio::test]
+async fn linked_skill_targets_refresh_the_catalogue() {
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+
+    use runner_core::file_service::FileUpdate;
+    use runner_core::protocol::files::reports::RefreshReport;
+
+    let directory = tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let source = write_skill(&root, "definitions", "---\ndescription: Original\n---\n");
+    let skill = root.join(".claude/skills/notes");
+    fs::create_dir_all(&skill).unwrap();
+    symlink(&source, skill.join("SKILL.md")).unwrap();
+    let mut settings = config(&root);
+    settings.skills.enabled = true;
+    settings.agents.codex.path = Some(root.join("unavailable-app-server"));
+    let files = Files::new(&settings);
+    let inventory = |refresh, explicit_refresh| ReportRequest {
+        roots: &settings.roots,
+        refresh,
+        explicit_refresh,
+        capabilities: &[KnownCapability::Skills],
+    };
+    let initial = files.report(inventory(None, false)).await.unwrap();
+    let Some(FileReport::Skills { claude, .. }) = initial.last() else {
+        panic!("expected skill inventory");
+    };
+    assert_eq!(claude[0].description, "Original");
+    let mut updates = files.operations().updates().unwrap();
+    fs::write(&source, "---\ndescription: Updated\n---\n").unwrap();
+    let changed = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(update) = updates.next().await {
+            if matches!(update, FileUpdate::Skills) {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    assert!(
+        matches!(changed, Ok(true)),
+        "the linked file's edit should announce a skill report"
+    );
+    let refreshed = files
+        .report(inventory(Some(&RefreshReport::Skills), false))
+        .await
+        .unwrap();
+    let Some(FileReport::Skills { claude, .. }) = refreshed.last() else {
+        panic!("expected updated skills");
+    };
+    assert_eq!(claude[0].description, "Updated");
 }

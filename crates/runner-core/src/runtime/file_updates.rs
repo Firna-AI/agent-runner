@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::pending;
 use std::sync::Arc;
 
-use runner_protocol::files::reports::{ChangesReport, RefreshReport, TreeChange, TreeReport};
+use runner_protocol::files::reports::{
+    ChangesReport, EntryKind, RefreshReport, TreeChange, TreeReport,
+};
 use runner_protocol::ids::RootId;
 use runner_protocol::optional_reports::{ListeningPort, Skill};
 
@@ -123,6 +125,16 @@ pub(super) fn tree_delta(
         .map(|entry| (&entry.path, entry))
         .collect();
     let touched: BTreeSet<_> = paths.iter().collect();
+    let directories: BTreeSet<_> = paths
+        .iter()
+        .filter(|path| {
+            [before.get(path), after.get(path)]
+                .into_iter()
+                .flatten()
+                .any(|entry| entry.kind == EntryKind::Directory)
+        })
+        .map(String::as_str)
+        .collect();
     let moves: BTreeMap<_, _> = changes
         .into_iter()
         .flat_map(|report| &report.files)
@@ -158,7 +170,11 @@ pub(super) fn tree_delta(
             }
             let previous = before.get(path);
             let current = after.get(path);
-            if previous == current && !touched.contains(path) {
+            let scope_changed = touched.contains(path)
+                || path
+                    .match_indices('/')
+                    .any(|(offset, _)| directories.contains(&path[..offset]));
+            if previous == current && !scope_changed {
                 return None;
             }
             Some(match current {

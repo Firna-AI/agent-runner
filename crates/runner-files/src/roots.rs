@@ -33,25 +33,26 @@ pub(crate) fn capture(
         let paths = git.working_paths()?;
         let mut changes = git.changes(root.base_branch.as_deref(), &paths, context)?;
         let tree = capture_tree
-            .then(|| tree::collect(&path, Some((&paths, &changes)), context))
+            .then(|| tree::collect(&path, Some((&paths, &changes.report)), context))
             .transpose()?;
         if capture_changes {
-            select_changes(&mut changes);
+            select_changes(&mut changes.report);
             reports.push(FileReport::Changes {
                 root_id: root.id.clone(),
-                report: changes,
+                report: changes.report,
             });
         }
-        if let Some(tree) = tree {
+        if let Some(mut tree) = tree {
+            tree.old_blobs = changes.old_blobs;
             reports.push(FileReport::Tree {
                 root_id: root.id.clone(),
-                report: tree,
+                capture: tree,
             });
         }
     } else if capture_tree {
         reports.push(FileReport::Tree {
             root_id: root.id.clone(),
-            report: tree::collect(&path, None, context)?,
+            capture: tree::collect(&path, None, context)?,
         });
     } else {
         reports.push(FileReport::Unavailable(FilesUnavailable {

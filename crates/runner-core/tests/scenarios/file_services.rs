@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use runner_core::file_service::{CapturedFile, FileOperations, FileUpdate, FileUpdates};
+use runner_core::file_service::{
+    CapturedFile, FileOperations, FileUpdate, FileUpdates, TreeCapture,
+};
 use runner_core::protocol::codec::Message;
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::{BuiltinEvent, Event};
@@ -115,9 +117,13 @@ impl FileReporter for TestWatch {
     async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
         Ok(vec![FileReport::Tree {
             root_id: request.roots[0].id.clone(),
-            report: TreeReport {
-                entries: vec![test_directory(), test_entry()],
-                omitted_entry_count: Count::ZERO,
+            capture: TreeCapture {
+                report: TreeReport {
+                    entries: vec![test_directory(), test_entry()],
+                    omitted_entry_count: Count::ZERO,
+                },
+                fingerprints: Default::default(),
+                old_blobs: Default::default(),
             },
         }])
     }
@@ -187,9 +193,13 @@ impl FileReporter for BinaryFiles {
     async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
         Ok(vec![FileReport::Tree {
             root_id: request.roots[0].id.clone(),
-            report: TreeReport {
-                entries: Vec::new(),
-                omitted_entry_count: Count::ZERO,
+            capture: TreeCapture {
+                report: TreeReport {
+                    entries: Vec::new(),
+                    omitted_entry_count: Count::ZERO,
+                },
+                fingerprints: Default::default(),
+                old_blobs: Default::default(),
             },
         }])
     }

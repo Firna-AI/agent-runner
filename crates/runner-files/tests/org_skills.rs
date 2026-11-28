@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use runner_core::file_service::{FileUpdate, FileWarning};
+use runner_core::file_service::{FileUpdate, FileWarning, ReportKind};
 use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::turns::Agent;
 use runner_core::{FileReport, FileReporter, ReportRequest, ServiceError, async_trait};
@@ -74,8 +74,7 @@ async fn exported_org_skills_apply_precedence_and_provider_trust() {
         let files = Files::with_org_fetcher(&settings, Arc::new(Fixture { outside }));
         let capture = || ReportRequest {
             roots: &settings.roots,
-            refresh: None,
-            explicit_refresh: false,
+            kind: ReportKind::Full,
             capabilities: &[KnownCapability::Skills],
         };
         files.report(capture()).await.unwrap();

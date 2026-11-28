@@ -139,6 +139,40 @@ pub(super) fn field(text: &str, patterns: &[Pattern]) -> Masked {
     filter(text, true, patterns, &[], 0)
 }
 
+pub(super) fn match_ranges(
+    text: &str,
+    patterns: &[Pattern],
+    offset: usize,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    if patterns.is_empty() {
+        return;
+    }
+    for (start, _) in text.char_indices() {
+        let rest = &text[start..];
+        let mut matches = Matches::default();
+        matches.known(rest, true, patterns);
+        let marker_bytes = if rest.starts_with(MARKER) {
+            MARKER.len()
+        } else {
+            0
+        };
+        let length = matches.longest.max(marker_bytes);
+        if length == 0 {
+            continue;
+        }
+        let start = offset + start;
+        let end = start + length;
+        if let Some(active) = ranges.last_mut()
+            && start < active.end
+        {
+            active.end = active.end.max(end);
+        } else {
+            ranges.push(start..end);
+        }
+    }
+}
+
 pub(super) fn filter(
     text: &str,
     final_text: bool,

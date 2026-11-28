@@ -1,10 +1,13 @@
 //! File command, agent input, and background report interfaces for hosts.
 
+use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use runner_protocol::files::AttachmentPut;
-use runner_protocol::files::reads::{DiffContent, FileDiff, FileError, FileRead};
+use runner_protocol::files::reads::{FileDiff, FileError, FileRead};
+use runner_protocol::files::reports::{RefreshReport, TreeReport};
 use runner_protocol::ids::{AttachmentId, RootId, ThreadId};
 use runner_protocol::optional_reports::{SkillError, SkillErrorCode, SkillRead};
 use runner_protocol::turns::Agent;
@@ -75,6 +78,90 @@ pub struct CapturedFile {
     pub bytes: Vec<u8>,
 }
 
+/// Git file versions and patch before filtering or wire encoding.
+pub struct CapturedDiff {
+    /// The requested path relative to the root.
+    pub path: String,
+    /// The comparison branch, when one applies.
+    pub base_branch: Option<String>,
+    /// The old file version, when it exists.
+    pub old: Option<Vec<u8>>,
+    /// The new file version, when it exists.
+    pub new: Option<Vec<u8>>,
+    /// The patch and the locations of its source lines.
+    pub patch: CapturedPatch,
+}
+
+/// A rendered patch with byte offsets into the captured file versions.
+#[derive(Default)]
+pub struct CapturedPatch {
+    /// The unfiltered patch bytes.
+    pub bytes: Vec<u8>,
+    /// Patch ranges that may contain file contents.
+    pub lines: Vec<PatchLine>,
+}
+
+/// A range of patch text copied from a file version.
+pub enum PatchLine {
+    /// A hunk line with offsets into the old and new file versions.
+    Source {
+        /// The content range in the patch, excluding its prefix and line ending.
+        range: Range<usize>,
+        /// The byte offset of the line in the old file, when present.
+        old: Option<usize>,
+        /// The byte offset of the line in the new file, when present.
+        new: Option<usize>,
+    },
+    /// A label inferred by Git from source lines preceding the hunk.
+    HunkLabel(Range<usize>),
+}
+
+/// An internal view of the readable target of a reported path.
+#[derive(PartialEq, Eq)]
+pub struct FileFingerprint {
+    /// The target's device number.
+    pub device: u64,
+    /// The target's inode number.
+    pub inode: u64,
+    /// The target's byte size.
+    pub size: i64,
+    /// The target's inode change time in seconds and nanoseconds.
+    pub change_time: (i64, i64),
+}
+
+/// The selected tree and the inputs to its file and diff views.
+pub struct TreeCapture {
+    /// Entries and the count omitted by the scan's selection.
+    pub report: TreeReport,
+    /// The fingerprint of each reported path that reads a file.
+    pub fingerprints: BTreeMap<String, FileFingerprint>,
+    /// The old Git object's identity for each changed path with a base version.
+    pub old_blobs: BTreeMap<String, String>,
+}
+
+/// Which reports to capture under the connection's negotiated capabilities.
+#[derive(Clone, Copy)]
+pub enum ReportKind<'a> {
+    /// Initial root and optional reports.
+    Full,
+    /// The report explicitly requested by the backend.
+    Refresh(&'a RefreshReport),
+    /// A periodic or change-driven optional report.
+    Optional(&'a RefreshReport),
+    /// The tree and changes reports for the watched root.
+    Watch,
+}
+
+impl<'a> ReportKind<'a> {
+    /// The requested report for captures that select a single report.
+    pub fn target(self) -> Option<&'a RefreshReport> {
+        match self {
+            Self::Refresh(report) | Self::Optional(report) => Some(report),
+            Self::Full | Self::Watch => None,
+        }
+    }
+}
+
 /// A capture to refresh in the order of other file reports.
 pub enum FileUpdate {
     /// A change to a configured root.
@@ -127,7 +214,7 @@ pub trait FileOperations: Send + Sync {
         &self,
         _root: &RootSettings,
         _request: &FileDiff,
-    ) -> Result<DiffContent, FileError> {
+    ) -> Result<CapturedDiff, FileError> {
         Err(unavailable_file())
     }
 
@@ -194,4 +281,20 @@ pub(crate) fn unavailable_file() -> FileError {
     FileError::Unavailable {
         message: "The file is unavailable.".to_owned(),
     }
+}
+
+pub(crate) fn mask_ranges(source: &[u8], ranges: Vec<Range<usize>>) -> String {
+    let mut shown = Vec::with_capacity(source.len());
+    let mut ranges = ranges.into_iter().peekable();
+    let mut written = 0;
+    while let Some(mut range) = ranges.next() {
+        while let Some(next) = ranges.next_if(|next| next.start < range.end) {
+            range.end = range.end.max(next.end);
+        }
+        shown.extend_from_slice(&source[written..range.start]);
+        shown.extend_from_slice(b"[redacted]");
+        written = range.end;
+    }
+    shown.extend_from_slice(&source[written..]);
+    String::from_utf8_lossy(&shown).into_owned()
 }

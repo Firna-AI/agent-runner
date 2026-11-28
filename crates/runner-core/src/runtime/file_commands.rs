@@ -1,12 +1,13 @@
 //! File command replies and attachment intake outside the report queue.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;
 use runner_protocol::codec::encoded_size;
 use runner_protocol::files::reads::{
-    FileContent, FileDiff, FileDiffOutcome, FileDiffReply, FileEncoding, FileError, FileRead,
-    FileReadOutcome, FileReadReply,
+    DiffContent, FileContent, FileDiff, FileDiffOutcome, FileDiffReply, FileEncoding, FileError,
+    FileRead, FileReadOutcome, FileReadReply,
 };
 use runner_protocol::ids::{CommandId, RootId};
 use runner_protocol::limits::MAX_TRANSPORT_BYTES;
@@ -17,7 +18,7 @@ use runner_protocol::replies::Reply;
 use runner_protocol::wire::Count;
 
 use crate::error::Error;
-use crate::file_service::{CapturedFile, unavailable_file};
+use crate::file_service::{CapturedDiff, CapturedFile, PatchLine, mask_ranges, unavailable_file};
 use crate::filter::OutputFilter;
 use crate::link::{Negotiated, ReplyActivity};
 use crate::settings::RootSettings;
@@ -112,27 +113,10 @@ impl Shared {
                     Err(error) => Err(error),
                 };
                 let result = match result {
-                    Ok(mut diff) => {
-                        diff.display_path = display(&diff.path, filter)?;
-                        if let Some(base) = &diff.base_branch {
-                            diff.display_base_branch = display(base, filter)?;
-                        }
-                        diff.old_content = diff
-                            .old_content
-                            .as_deref()
-                            .map(|text| filter.text(text))
-                            .transpose()?;
-                        diff.new_content = diff
-                            .new_content
-                            .as_deref()
-                            .map(|text| filter.text(text))
-                            .transpose()?;
-                        diff.patch = filter.text(&diff.patch)?;
-                        FileDiffOutcome::Success {
-                            ok: Default::default(),
-                            diff,
-                        }
-                    }
+                    Ok(diff) => FileDiffOutcome::Success {
+                        ok: Default::default(),
+                        diff: mask_diff(diff, filter)?,
+                    },
                     Err(error) => diff_failure(mask_file_error(error, filter)?),
                 };
                 bounded_reply(Reply::FileDiff(FileDiffReply {
@@ -240,4 +224,74 @@ fn bounded_reply(mut reply: Reply) -> Result<Reply, Error> {
 fn display(value: &str, filter: &OutputFilter) -> Result<Option<String>, Error> {
     let masked = filter.text(value)?;
     Ok((masked != value).then_some(masked))
+}
+
+fn mask_diff(diff: CapturedDiff, filter: &OutputFilter) -> Result<DiffContent, Error> {
+    let [old_matches, new_matches] = filter.match_ranges([
+        diff.old.as_deref().unwrap_or_default(),
+        diff.new.as_deref().unwrap_or_default(),
+    ])?;
+    let ranges = patch_ranges(&diff.patch.lines, [&old_matches, &new_matches]);
+    let patch = filter.text(&mask_ranges(&diff.patch.bytes, ranges))?;
+    let old_content =
+        diff_text(diff.old.as_deref()).map(|text| mask_ranges(text.as_bytes(), old_matches));
+    let new_content =
+        diff_text(diff.new.as_deref()).map(|text| mask_ranges(text.as_bytes(), new_matches));
+    let binary = (diff.old.is_some() && old_content.is_none())
+        || (diff.new.is_some() && new_content.is_none());
+    Ok(DiffContent {
+        display_path: display(&diff.path, filter)?,
+        display_base_branch: diff
+            .base_branch
+            .as_deref()
+            .map(|value| display(value, filter))
+            .transpose()?
+            .flatten(),
+        path: diff.path,
+        base_branch: diff.base_branch,
+        old_content,
+        new_content,
+        patch,
+        binary,
+    })
+}
+
+fn diff_text(bytes: Option<&[u8]>) -> Option<&str> {
+    let bytes = bytes?;
+    std::str::from_utf8(bytes)
+        .ok()
+        .filter(|text| !text.contains('\0'))
+}
+
+fn patch_ranges(lines: &[PatchLine], matches: [&[Range<usize>]; 2]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    if matches.iter().all(|ranges| ranges.is_empty()) {
+        return ranges;
+    }
+    for line in lines {
+        let (range, old, new) = match line {
+            PatchLine::Source { range, old, new } => (range, old, new),
+            PatchLine::HunkLabel(range) => {
+                ranges.push(range.clone());
+                continue;
+            }
+        };
+        for (start, matches) in [*old, *new].into_iter().zip(matches) {
+            let Some(start) = start else { continue };
+            let end = start + range.len();
+            let first = matches.partition_point(|candidate| candidate.end <= start);
+            for matched in matches[first..]
+                .iter()
+                .take_while(|matched| matched.start < end)
+            {
+                let from = range.start + matched.start.saturating_sub(start);
+                let to = range.start + matched.end.min(end) - start;
+                if from < to {
+                    ranges.push(from..to);
+                }
+            }
+        }
+    }
+    ranges.sort_unstable_by_key(|range| range.start);
+    ranges
 }

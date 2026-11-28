@@ -1,19 +1,20 @@
 //! Capture confined versions and render a patch from private Git objects.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    Delta, Diff, DiffFormat, DiffOptions, ErrorCode, FileMode, Index, ObjectType, Odb, Oid,
-    Repository, Tree, TreeWalkMode, TreeWalkResult,
+    Delta, DiffOptions, ErrorCode, FileMode, Index, ObjectType, Odb, Oid, Repository, Tree,
+    TreeWalkMode, TreeWalkResult,
 };
-use runner_core::protocol::files::reads::{DiffContent, FileDiff};
+use runner_core::file_service::{CapturedDiff, CapturedPatch};
+use runner_core::protocol::files::reads::FileDiff;
 use runner_core::protocol::limits::MAX_FILE_CONTENT_BYTES;
-use rustix::fs::FileType;
 
 use crate::error::{Error, Result, check_size};
-use crate::paths::{RootPath, read_limited, text, valid_relative};
+use crate::paths::{RootPath, read_limited, valid_relative};
 
+use super::patch;
+use super::work_tree::{WorkingEntry, working_entry};
 use super::{Git, detect_renames, git_path, index_entry};
 
 const LIMIT: u64 = MAX_FILE_CONTENT_BYTES as u64;
@@ -31,7 +32,7 @@ impl Git {
         root: &RootPath,
         request: &FileDiff,
         base: Option<&str>,
-    ) -> Result<DiffContent> {
+    ) -> Result<CapturedDiff> {
         let entry = resolve_git_entry(root, &request.path)?;
         let path = entry
             .strip_prefix(root.path())
@@ -39,27 +40,25 @@ impl Git {
             .and_then(Path::to_str)
             .ok_or(Error::Unavailable)?;
         let (base_branch, base) = self.base(request.base_branch.as_deref(), base)?;
-        let mut old = self.old_version(&base, path)?;
+        let mut old = match &base {
+            Some(base) => self.old_version(base, path)?,
+            None => None,
+        };
         let new = capture_version(root, &entry)?;
         if old.is_none() && new.is_none() {
             return Err(Error::Missing);
         }
         let patch = if old == new {
-            String::new()
+            CapturedPatch::default()
         } else {
-            self.render_patch(root, &base, path, &mut old, new.as_ref())?
+            self.render_patch(root, base.as_ref(), path, &mut old, new.as_ref())?
         };
-        let old_text = old.as_ref().and_then(|version| text(&version.bytes));
-        let new_text = new.as_ref().and_then(|version| text(&version.bytes));
-        Ok(DiffContent {
+        Ok(CapturedDiff {
             path: request.path.clone(),
-            display_path: None,
             base_branch,
-            display_base_branch: None,
             patch,
-            old_content: old_text.map(str::to_owned),
-            new_content: new_text.map(str::to_owned),
-            binary: (old.is_some() && old_text.is_none()) || (new.is_some() && new_text.is_none()),
+            old: old.map(|version| version.bytes),
+            new: new.map(|version| version.bytes),
         })
     }
 
@@ -69,8 +68,10 @@ impl Git {
             Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        if entry.kind() == Some(ObjectType::Commit) {
-            return Ok(Some(Version::gitlink(entry.id())));
+        match entry.kind() {
+            Some(ObjectType::Tree) => return Ok(None),
+            Some(ObjectType::Commit) => return Ok(Some(Version::gitlink(entry.id()))),
+            _ => {}
         }
         let (size, kind) = self.repo.odb()?.read_header(entry.id())?;
         if kind != ObjectType::Blob {
@@ -87,14 +88,14 @@ impl Git {
     fn render_patch(
         &self,
         root: &RootPath,
-        base: &Tree<'_>,
+        base: Option<&Tree<'_>>,
         path: &str,
         old: &mut Option<Version>,
         new: Option<&Version>,
-    ) -> Result<String> {
+    ) -> Result<CapturedPatch> {
         let odb = Odb::new()?;
         odb.add_new_mempack_backend(10)?;
-        let candidates = if old.is_none() && new.is_some() {
+        let candidates = if let (Some(base), None, Some(_)) = (base, old.as_ref(), new) {
             let candidates = deleted_entries(root, base)?;
             if !candidates.is_empty() {
                 let objects = self.repo.commondir().join("objects");
@@ -112,7 +113,7 @@ impl Git {
             Some(mut candidates) => rename_source(&private, &mut candidates, &after)?,
             None => None,
         };
-        if let Some(source) = &source {
+        if let (Some(source), Some(base)) = (&source, base) {
             *old = self.old_version(base, source)?;
         }
         let before = snapshot(&private, source.as_deref().unwrap_or(path), old.as_ref())?;
@@ -121,7 +122,11 @@ impl Git {
         let mut diff =
             private.diff_tree_to_tree(Some(&before), Some(&after), Some(&mut options))?;
         detect_renames(&mut diff)?;
-        patch_text(&diff)
+        patch::capture(
+            &diff,
+            old.as_ref().map(|version| version.bytes.as_slice()),
+            new.map(|version| version.bytes.as_slice()),
+        )
     }
 }
 
@@ -149,32 +154,21 @@ fn resolve_git_entry(root: &RootPath, path: &str) -> Result<PathBuf> {
 }
 
 fn capture_version(root: &RootPath, path: &Path) -> Result<Option<Version>> {
-    let kind = match root.entry_type(path) {
-        Ok(kind) => kind,
-        Err(Error::Missing) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let (bytes, mode) = match kind {
-        FileType::Symlink => (root.read_link(path)?.into_encoded_bytes(), FileMode::Link),
-        FileType::Directory => {
+    let (bytes, mode) = match working_entry(root, path)? {
+        None => return Ok(None),
+        Some(WorkingEntry::Link) => (root.read_link(path)?.into_encoded_bytes(), FileMode::Link),
+        Some(WorkingEntry::Directory) => {
             let nested = RootPath::open(path)?;
             if nested.path() != path {
                 return Err(Error::Unavailable);
             }
-            let git = Git::open(&nested)?.ok_or(Error::Unavailable)?;
+            let Some(git) = Git::open(&nested)? else {
+                return Ok(None);
+            };
             let id = git.repo.head()?.peel_to_commit()?.id();
             return Ok(Some(Version::gitlink(id)));
         }
-        FileType::RegularFile => {
-            let file = root.regular_file(path)?;
-            let mode = if file.metadata()?.permissions().mode() & 0o100 != 0 {
-                FileMode::BlobExecutable
-            } else {
-                FileMode::Blob
-            };
-            (read_limited(file, LIMIT)?, mode)
-        }
-        _ => return Err(Error::Unavailable),
+        Some(WorkingEntry::File(file, mode)) => (read_limited(file, LIMIT)?, mode),
     };
     check_size(bytes.len() as u64, LIMIT)?;
     Ok(Some(Version {
@@ -241,21 +235,4 @@ fn snapshot<'a>(
         index.add(&index_entry(path, version.mode, id))?;
     }
     Ok(private.find_tree(index.write_tree_to(private)?)?)
-}
-
-fn patch_text(diff: &Diff<'_>) -> Result<String> {
-    let mut bytes = Vec::new();
-    let result = diff.print(DiffFormat::Patch, |_, _, line| {
-        if matches!(line.origin(), ' ' | '+' | '-') {
-            bytes.push(line.origin() as u8);
-        }
-        let remaining = LIMIT as usize + 1 - bytes.len();
-        bytes.extend_from_slice(&line.content()[..line.content().len().min(remaining)]);
-        bytes.len() <= LIMIT as usize
-    });
-    check_size(bytes.len() as u64, LIMIT)?;
-    result?;
-    let patch = String::from_utf8_lossy(&bytes).into_owned();
-    check_size(patch.len() as u64, LIMIT)?;
-    Ok(patch)
 }

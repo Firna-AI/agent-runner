@@ -4,14 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::pending;
 use std::sync::Arc;
 
-use runner_protocol::files::reports::{
-    ChangesReport, EntryKind, RefreshReport, TreeChange, TreeReport,
-};
+use runner_protocol::files::reports::{ChangesReport, EntryKind, RefreshReport, TreeChange};
 use runner_protocol::ids::RootId;
 use runner_protocol::optional_reports::{ListeningPort, Skill};
 
 use crate::error::Error;
-use crate::file_service::{FileUpdate, FileUpdates, FileWarning};
+use crate::file_service::{FileUpdate, FileUpdates, FileWarning, TreeCapture};
 use crate::link::Negotiated;
 
 use super::Shared;
@@ -24,7 +22,7 @@ pub(super) struct FileRuntime {
 
 #[derive(Default)]
 pub(super) struct FileHistory {
-    pub(super) trees: BTreeMap<RootId, TreeReport>,
+    pub(super) trees: BTreeMap<RootId, TreeCapture>,
     pub(super) changes: BTreeMap<RootId, ChangesReport>,
     pub(super) ports: Option<Vec<ListeningPort>>,
     pub(super) skills: Option<(Vec<Skill>, Vec<Skill>)>,
@@ -109,22 +107,28 @@ impl FileRuntime {
 }
 
 pub(super) fn tree_delta(
-    before: &TreeReport,
-    after: &TreeReport,
+    before: &TreeCapture,
+    after: &TreeCapture,
     changes: Option<&ChangesReport>,
     paths: &[String],
 ) -> Vec<TreeChange> {
+    let touched: BTreeSet<_> = paths
+        .iter()
+        .chain(changed_inputs(&before.fingerprints, &after.fingerprints))
+        .chain(changed_inputs(&before.old_blobs, &after.old_blobs))
+        .collect();
     let before: BTreeMap<_, _> = before
+        .report
         .entries
         .iter()
         .map(|entry| (&entry.path, entry))
         .collect();
     let after: BTreeMap<_, _> = after
+        .report
         .entries
         .iter()
         .map(|entry| (&entry.path, entry))
         .collect();
-    let touched: BTreeSet<_> = paths.iter().collect();
     let directories: BTreeSet<_> = paths
         .iter()
         .filter(|path| {
@@ -188,4 +192,15 @@ pub(super) fn tree_delta(
             })
         })
         .collect()
+}
+
+fn changed_inputs<'a, T: Eq>(
+    before: &'a BTreeMap<String, T>,
+    after: &'a BTreeMap<String, T>,
+) -> impl Iterator<Item = &'a String> {
+    before
+        .iter()
+        .filter(|(path, value)| after.get(*path) != Some(*value))
+        .map(|(path, _)| path)
+        .chain(after.keys().filter(|path| !before.contains_key(*path)))
 }

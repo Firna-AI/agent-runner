@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use runner_protocol::extensions::{ExtensionCommand, ExtensionEvent, ExtensionName};
 use runner_protocol::files::reports::{
-    ChangesReport, FilesUnavailable, RefreshReport, TreeReport, TurnChangedFile,
+    ChangesReport, FilesUnavailable, RefreshReport, TurnChangedFile,
 };
 use runner_protocol::handshake::KnownCapability;
 use runner_protocol::ids::RootId;
@@ -21,7 +21,7 @@ use runner_transport::Transport;
 use crate::agent::AgentDriver;
 use crate::error::{Error, ServiceError};
 use crate::fake::FakeDriver;
-use crate::file_service::{FileOperations, NoFileOperations};
+use crate::file_service::{FileOperations, NoFileOperations, ReportKind, TreeCapture};
 use crate::filter::OutputFilter;
 use crate::settings::RootSettings;
 use crate::update::Updater;
@@ -75,10 +75,8 @@ pub struct Connected {
 pub struct ReportRequest<'a> {
     /// Configured roots, in request order.
     pub roots: &'a [RootSettings],
-    /// The requested report, or `None` for the initial full reports.
-    pub refresh: Option<&'a RefreshReport>,
-    /// This capture answers a backend refresh command.
-    pub explicit_refresh: bool,
+    /// Which reports to capture.
+    pub kind: ReportKind<'a>,
     /// Capabilities the backend accepted for the connection.
     pub capabilities: &'a [KnownCapability],
 }
@@ -89,8 +87,8 @@ pub enum FileReport {
     Tree {
         /// The captured root.
         root_id: RootId,
-        /// Entries and the count omitted by the scan's selection.
-        report: TreeReport,
+        /// The tree and the inputs to its file and diff views.
+        capture: TreeCapture,
     },
     /// The complete selected changes of one root.
     Changes {
@@ -231,7 +229,7 @@ struct UnavailableReports;
 #[async_trait]
 impl FileReporter for UnavailableReports {
     async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
-        let root_id = match request.refresh {
+        let root_id = match request.kind.target() {
             Some(RefreshReport::Tree { root_id } | RefreshReport::Changes { root_id }) => {
                 Some(root_id)
             }

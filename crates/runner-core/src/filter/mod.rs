@@ -5,6 +5,7 @@ mod fields;
 mod streaming;
 mod text;
 
+use std::ops::Range;
 use std::sync::Mutex;
 
 use runner_protocol::events::Event;
@@ -56,6 +57,22 @@ impl OutputFilter {
     pub fn text(&self, text: &str) -> Result<String, Error> {
         let filter = self.0.lock().or(Err(Error::Task))?;
         Ok(text::field(text, &filter.patterns).shown)
+    }
+
+    pub(crate) fn match_ranges<const N: usize>(
+        &self,
+        sources: [&[u8]; N],
+    ) -> Result<[Vec<Range<usize>>; N], Error> {
+        let filter = self.0.lock().or(Err(Error::Task))?;
+        Ok(sources.map(|source| {
+            let mut ranges = Vec::new();
+            let mut offset = 0;
+            for chunk in source.utf8_chunks() {
+                text::match_ranges(chunk.valid(), &filter.patterns, offset, &mut ranges);
+                offset += chunk.valid().len() + chunk.invalid().len();
+            }
+            ranges
+        }))
     }
 
     pub(crate) fn bytes(&self, source: &[u8]) -> Result<Vec<u8>, Error> {

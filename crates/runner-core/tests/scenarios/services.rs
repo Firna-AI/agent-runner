@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use runner_core::file_service::TreeCapture;
 use runner_core::protocol::commands::{BuiltinCommand, Command};
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::extensions::{
@@ -26,7 +27,7 @@ struct Capture;
 #[async_trait]
 impl FileReporter for Capture {
     async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
-        if matches!(request.refresh, Some(RefreshReport::Changes { .. })) {
+        if matches!(request.kind.target(), Some(RefreshReport::Changes { .. })) {
             return Err(ServiceError);
         }
         Ok(request
@@ -34,24 +35,28 @@ impl FileReporter for Capture {
             .iter()
             .map(|root| FileReport::Tree {
                 root_id: root.id.clone(),
-                report: TreeReport {
-                    entries: if request.refresh.is_some() {
-                        ["one", "two"]
-                            .map(|suffix| {
-                                let name = format!("{}{suffix}", "~".repeat(9_100));
-                                TreeEntry {
-                                    path: name.clone(),
-                                    display_path: None,
-                                    name,
-                                    kind: EntryKind::File,
-                                    change: None,
-                                }
-                            })
-                            .into()
-                    } else {
-                        Vec::new()
+                capture: TreeCapture {
+                    report: TreeReport {
+                        entries: if request.kind.target().is_some() {
+                            ["one", "two"]
+                                .map(|suffix| {
+                                    let name = format!("{}{suffix}", "~".repeat(9_100));
+                                    TreeEntry {
+                                        path: name.clone(),
+                                        display_path: None,
+                                        name,
+                                        kind: EntryKind::File,
+                                        change: None,
+                                    }
+                                })
+                                .into()
+                        } else {
+                            Vec::new()
+                        },
+                        omitted_entry_count: Count::ZERO,
                     },
-                    omitted_entry_count: Count::ZERO,
+                    fingerprints: Default::default(),
+                    old_blobs: Default::default(),
                 },
             })
             .collect())

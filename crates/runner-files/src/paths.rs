@@ -2,11 +2,12 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 
+use runner_core::file_service::FileFingerprint;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, readlinkat, statat};
 
 use crate::error::{Error, Result, check_size};
@@ -42,14 +43,14 @@ impl RootPath {
                     self.checked_relative(&current)?;
                 }
                 Ok(_) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) if missing_entry(&error) => {}
                 Err(error) => return Err(error.into()),
             }
         }
         self.checked_relative(&current)?;
         let exists = match fs::symlink_metadata(&current) {
             Ok(_) => true,
-            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) if missing_entry(&error) => false,
             Err(error) => return Err(error.into()),
         };
         Ok(ResolvedPath {
@@ -76,6 +77,21 @@ impl RootPath {
         let (directory, name) = self.open_entry(path)?;
         let mode = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode;
         Ok(FileType::from_raw_mode(mode))
+    }
+
+    pub(crate) fn file_fingerprint(&self, relative: &str) -> Result<FileFingerprint> {
+        let resolved = self.resolve(relative)?;
+        let (directory, name) = self.open_entry(&resolved.path)?;
+        let stat = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+            return Err(Error::Unavailable);
+        }
+        Ok(FileFingerprint {
+            device: stat.st_dev as u64,
+            inode: stat.st_ino as u64,
+            size: stat.st_size as i64,
+            change_time: (stat.st_ctime as i64, stat.st_ctime_nsec as i64),
+        })
     }
 
     pub(crate) fn read_link(&self, path: &Path) -> Result<OsString> {
@@ -150,6 +166,10 @@ pub(crate) fn valid_relative(path: &str) -> bool {
             && !part.contains('\0')
             && !git_name(OsStr::new(part))
     })
+}
+
+pub(crate) fn missing_entry(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 pub(crate) fn git_name(part: &OsStr) -> bool {

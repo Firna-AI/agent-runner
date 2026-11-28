@@ -11,6 +11,7 @@ use runner_protocol::optional_reports::{PortsUpdated, SkillsUpdated};
 use runner_protocol::wire::{Count, PositiveCount};
 
 use crate::error::Error;
+use crate::file_service::ReportKind;
 use crate::link::Negotiated;
 use crate::services::{FileReport, ReportRequest};
 use crate::state::Change;
@@ -89,23 +90,25 @@ impl Shared {
         capture: Capture<'_>,
         history: &mut FileHistory,
     ) -> Result<(), Error> {
-        let (refresh, id) = match capture {
-            Capture::Refresh(request) => (Some(&request.report), Some(request.command_id.clone())),
-            Capture::Optional(kind) => (Some(kind), None),
-            _ => (None, None),
+        let (kind, id) = match capture {
+            Capture::Refresh(request) => (
+                ReportKind::Refresh(&request.report),
+                Some(request.command_id.clone()),
+            ),
+            Capture::Optional(kind) => (ReportKind::Optional(kind), None),
+            Capture::Full => (ReportKind::Full, None),
+            Capture::Watch(_) => (ReportKind::Watch, None),
         };
-        if refresh.is_some_and(|target| !allows_report(target, &negotiated)) {
+        if kind
+            .target()
+            .is_some_and(|target| !allows_report(target, &negotiated))
+        {
             return Ok(());
         }
         let request = ReportRequest {
             roots,
-            refresh,
-            explicit_refresh: matches!(capture, Capture::Refresh(_)),
-            capabilities: if matches!(capture, Capture::Watch(_)) {
-                &[]
-            } else {
-                &negotiated.capabilities
-            },
+            kind,
+            capabilities: &negotiated.capabilities,
         };
         let reports = match self.services.files.report(request).await {
             Ok(reports) => reports,
@@ -172,12 +175,21 @@ impl Shared {
         prepared: &mut Vec<Report>,
     ) -> Result<(), Error> {
         let event = match report {
-            FileReport::Tree { root_id, report } => {
-                let previous = history.trees.insert(root_id.clone(), report.clone());
-                if let (Capture::Watch(Some(paths)), Some(before)) = (capture, previous) {
-                    let changes =
-                        tree_delta(&before, &report, history.changes.get(&root_id), paths);
-                    let omitted = (before.omitted_entry_count != report.omitted_entry_count)
+            FileReport::Tree {
+                root_id,
+                capture: tree,
+            } => {
+                let delta = match (capture, history.trees.get(&root_id)) {
+                    (Capture::Watch(Some(paths)), Some(before)) => Some((
+                        tree_delta(before, &tree, history.changes.get(&root_id), paths),
+                        before.report.omitted_entry_count,
+                    )),
+                    _ => None,
+                };
+                let report = tree.report.clone();
+                history.trees.insert(root_id.clone(), tree);
+                if let Some((changes, before_omitted)) = delta {
+                    let omitted = (before_omitted != report.omitted_entry_count)
                         .then_some(report.omitted_entry_count);
                     if changes.is_empty() && omitted.is_none() {
                         return Ok(());
@@ -193,8 +205,8 @@ impl Shared {
                     else {
                         return Err(Error::Task);
                     };
-                    let one_part = before.omitted_entry_count != Count::ZERO
-                        || report.omitted_entry_count != Count::ZERO;
+                    let one_part =
+                        before_omitted != Count::ZERO || report.omitted_entry_count != Count::ZERO;
                     let mut snapshot = SnapshotReport::Tree(report);
                     self.services.filter.snapshot(&mut snapshot)?;
                     prepared.push(Report::Delta(delta, one_part, snapshot));

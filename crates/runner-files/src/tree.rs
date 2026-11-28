@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::Path;
 
-use runner_core::protocol::files::reports::{ChangesReport, EntryKind, TreeEntry, TreeReport};
+use runner_core::file_service::TreeCapture;
+use runner_core::protocol::files::reports::{
+    ChangeKind, ChangesReport, EntryKind, TreeEntry, TreeReport,
+};
 use runner_core::protocol::limits::{MAX_CHANGES_FILES, MAX_CONTEXT_ENTRIES, MAX_TREE_ENTRIES};
 use rustix::fs::FileType;
 
@@ -22,7 +25,7 @@ pub(crate) fn collect(
     root: &RootPath,
     git: Option<(&WorkingPaths, &ChangesReport)>,
     context: bool,
-) -> Result<TreeReport> {
+) -> Result<TreeCapture> {
     let mut entries = BTreeMap::new();
     let mut priority = BTreeSet::new();
     if let Some((paths, changes)) = git {
@@ -38,7 +41,10 @@ pub(crate) fn collect(
         }
         for (index, changed) in changes.files.iter().enumerate() {
             let path = &changed.file.path;
-            if let Some(entry) = entries.get_mut(path) {
+            if let Some(entry) = entries.get_mut(path)
+                && (entry.kind != EntryKind::Directory
+                    || changed.file.change != ChangeKind::Deleted)
+            {
                 entry.change = Some(changed.file.change);
             }
             if index < MAX_CHANGES_FILES {
@@ -63,9 +69,18 @@ pub(crate) fn collect(
         take_entries(&entries, &mut priority, room, |_| true);
         entries.retain(|path, _| priority.contains(path));
     }
-    Ok(TreeReport {
-        omitted_entry_count: count((full - entries.len()) as u64),
-        entries: entries.into_values().collect(),
+    let fingerprints = entries
+        .values()
+        .filter(|entry| entry.kind == EntryKind::File)
+        .filter_map(|entry| Some((entry.path.clone(), root.file_fingerprint(&entry.path).ok()?)))
+        .collect();
+    Ok(TreeCapture {
+        report: TreeReport {
+            omitted_entry_count: count((full - entries.len()) as u64),
+            entries: entries.into_values().collect(),
+        },
+        fingerprints,
+        old_blobs: BTreeMap::new(),
     })
 }
 

@@ -3,6 +3,8 @@
 mod changes;
 mod checkpoint;
 mod diff;
+mod patch;
+mod work_tree;
 
 use std::path::Path;
 
@@ -47,8 +49,12 @@ impl Git {
         &self,
         requested: Option<&str>,
         configured: Option<&str>,
-    ) -> Result<(Option<String>, Tree<'_>)> {
-        let head = self.repo.head()?;
+    ) -> Result<(Option<String>, Option<Tree<'_>>)> {
+        let head = match self.repo.head() {
+            Ok(head) => head,
+            Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok((None, None)),
+            Err(error) => return Err(error.into()),
+        };
         let setting = head
             .shorthand()
             .ok()
@@ -64,7 +70,7 @@ impl Git {
         });
         let commit = head.peel_to_commit()?;
         let Some(branch) = branch else {
-            return Ok((None, commit.tree()?));
+            return Ok((None, Some(commit.tree()?)));
         };
         let base = match self
             .repo
@@ -79,11 +85,11 @@ impl Git {
         let merge_base = self.repo.merge_base(commit.id(), base.id())?;
         Ok((
             Some(branch.to_owned()),
-            self.repo.find_commit(merge_base)?.tree()?,
+            Some(self.repo.find_commit(merge_base)?.tree()?),
         ))
     }
 
-    fn comparison(&self, tree: &Tree<'_>) -> Result<Diff<'_>> {
+    fn comparison(&self, tree: Option<&Tree<'_>>) -> Result<Diff<'_>> {
         let mut options = DiffOptions::new();
         options
             .include_typechange(true)
@@ -93,7 +99,7 @@ impl Git {
             .max_size(0);
         let mut diff = self
             .repo
-            .diff_tree_to_workdir_with_index(Some(tree), Some(&mut options))?;
+            .diff_tree_to_workdir_with_index(tree, Some(&mut options))?;
         detect_renames(&mut diff)?;
         Ok(diff)
     }

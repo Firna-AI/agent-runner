@@ -26,9 +26,11 @@ skills.
   `base_branch` of the root in the `roots` setting.
 - The base commit is the merge base of `HEAD` and the base branch. The
   branch is `refs/remotes/origin/<branch>` when that reference exists.
+- Before `HEAD` has a commit, file reports and diffs compare against an
+  empty tree and report `baseBranch` as null.
 - Without a base branch, the changes report lists only the changes against
-  `HEAD`. A base branch that does not resolve fails the scan, as
-  [Watches and scans](#watches-and-scans) says.
+  `HEAD`. Once `HEAD` has a commit, a base branch that does not resolve
+  fails the scan, as [Watches and scans](#watches-and-scans) says.
 - The runner only reads Git. It fetches nothing, and it changes no branch,
   reference, setting, or index of the repository.
 
@@ -84,6 +86,9 @@ Three events carry the file reports of each root:
   changed. So does a remove of a path that the tree does not list.
   Reason: the backend then reads that path again, and the tree does not
   grow.
+- A change to the old Git content of a changed path triggers a tree delta
+  so the backend reads the diff again even when the changes report stays
+  the same.
 
 ### Parts and revisions
 

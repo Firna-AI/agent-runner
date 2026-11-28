@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use runner_core::file_service::{
-    CapturedFile, FileOperations, FileUpdates, FileWarning, ResolvedAttachment, TurnSkills,
+    CapturedDiff, CapturedFile, FileOperations, FileUpdates, FileWarning, ReportKind,
+    ResolvedAttachment, TurnSkills,
 };
 use runner_core::protocol::files::AttachmentPut;
-use runner_core::protocol::files::reads::{DiffContent, FileDiff, FileError, FileRead};
+use runner_core::protocol::files::reads::{FileDiff, FileError, FileRead};
 use runner_core::protocol::files::reports::{FilesUnavailable, RefreshReport};
 use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::ids::{AttachmentId, RootId, ThreadId};
@@ -136,8 +137,12 @@ impl FileReporter for Files {
         request: ReportRequest<'_>,
     ) -> std::result::Result<Vec<FileReport>, ServiceError> {
         let roots = request.roots.to_vec();
-        let context = self.context.clone();
-        let refresh = request.refresh.cloned();
+        let context = self.context.clone().filter(|_| {
+            request
+                .capabilities
+                .contains(&KnownCapability::ContextFolder)
+        });
+        let refresh = request.kind.target().cloned();
         let mut reports = tokio::task::spawn_blocking(move || {
             let mut reports = Vec::new();
             for root in roots {
@@ -157,17 +162,31 @@ impl FileReporter for Files {
         .or(Err(ServiceError))?;
         #[cfg(target_os = "linux")]
         if request.capabilities.contains(&KnownCapability::Ports)
-            && matches!(request.refresh, None | Some(RefreshReport::Ports))
+            && matches!(
+                request.kind,
+                ReportKind::Full
+                    | ReportKind::Refresh(RefreshReport::Ports)
+                    | ReportKind::Optional(RefreshReport::Ports)
+            )
             && let Some(ports) = &self.ports
         {
             reports.push(FileReport::Ports(ports.current()));
         }
         if request.capabilities.contains(&KnownCapability::Skills)
-            && matches!(request.refresh, None | Some(RefreshReport::Skills))
+            && matches!(
+                request.kind,
+                ReportKind::Full
+                    | ReportKind::Refresh(RefreshReport::Skills)
+                    | ReportKind::Optional(RefreshReport::Skills)
+            )
             && let Some(skills) = &self.skills
             && skills.enabled
         {
-            reports.push(skills.report(request.explicit_refresh).await);
+            reports.push(
+                skills
+                    .report(matches!(request.kind, ReportKind::Refresh(_)))
+                    .await,
+            );
         }
         Ok(reports)
     }
@@ -204,7 +223,7 @@ impl FileOperations for Files {
         &self,
         root: &RootSettings,
         request: &FileDiff,
-    ) -> std::result::Result<DiffContent, FileError> {
+    ) -> std::result::Result<CapturedDiff, FileError> {
         let setting = root.clone();
         let request = request.clone();
         Ok(blocking(move || {

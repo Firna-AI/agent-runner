@@ -20,6 +20,11 @@ pub(crate) struct WorkingPaths {
     status_count: usize,
 }
 
+pub(crate) struct GitChanges {
+    pub(crate) report: ChangesReport,
+    pub(crate) old_blobs: BTreeMap<String, String>,
+}
+
 impl Git {
     pub(crate) fn working_paths(&self) -> Result<WorkingPaths> {
         let mut options = StatusOptions::new();
@@ -73,16 +78,21 @@ impl Git {
         configured: Option<&str>,
         paths: &WorkingPaths,
         context: bool,
-    ) -> Result<ChangesReport> {
+    ) -> Result<GitChanges> {
         let (base_branch, base) = self.base(None, configured)?;
-        let diff = self.comparison(&base)?;
+        let diff = self.comparison(base.as_ref())?;
         let mut files = Vec::new();
+        let mut old_blobs = BTreeMap::new();
         for (index, delta) in diff.deltas().enumerate() {
             let Some(file) = changed_file(&diff, index, &delta)? else {
                 continue;
             };
             if context && file.change == ChangeKind::Untracked && is_context(&file.path) {
                 continue;
+            }
+            let old = delta.old_file().id();
+            if !old.is_zero() {
+                old_blobs.insert(file.path.clone(), old.to_string());
             }
             let uncommitted = paths.dirty.contains(&file.path)
                 || file
@@ -97,18 +107,25 @@ impl Git {
                 .cmp(&left.uncommitted)
                 .then_with(|| left.file.path.cmp(&right.file.path))
         });
-        let mut commits = self.repo.revwalk()?;
-        commits.push_head()?;
-        commits.hide_glob("refs/remotes/*")?;
-        let unpushed = commits.try_fold(0, |count, commit| commit.map(|_| count + 1))?;
-        Ok(ChangesReport {
-            base_branch,
-            display_base_branch: None,
-            summary: totals(&files),
-            files,
-            omitted: totals(&[]),
-            unpushed_commits: count(unpushed),
-            uncommitted_file_count: count(paths.status_count as u64),
+        let unpushed = if base.is_some() {
+            let mut commits = self.repo.revwalk()?;
+            commits.push_head()?;
+            commits.hide_glob("refs/remotes/*")?;
+            commits.try_fold(0, |count, commit| commit.map(|_| count + 1))?
+        } else {
+            0
+        };
+        Ok(GitChanges {
+            report: ChangesReport {
+                base_branch,
+                display_base_branch: None,
+                summary: totals(&files),
+                files,
+                omitted: totals(&[]),
+                unpushed_commits: count(unpushed),
+                uncommitted_file_count: count(paths.status_count as u64),
+            },
+            old_blobs,
         })
     }
 }

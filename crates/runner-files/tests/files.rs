@@ -8,9 +8,10 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::time::Duration;
 
-use runner_core::file_service::FileUpdate;
+use runner_core::file_service::{FileUpdate, ReportKind};
 use runner_core::protocol::files::reads::{FileDiff, FileError, FileRead};
 use runner_core::protocol::files::reports::ChangeKind;
+use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::ids::{CommandId, ThreadId, TurnId};
 use runner_core::protocol::turn_events::TurnContext;
 use runner_core::protocol::wire::Count;
@@ -26,6 +27,8 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
     let directory = tempdir().unwrap();
     let root = directory.path();
     git(root, &["init", "-b", "work"]);
+    fs::create_dir(root.join(".context")).unwrap();
+    fs::write(root.join(".context/tracked"), "tracked\n").unwrap();
     fs::write(root.join("notes"), "base\n").unwrap();
     commit(root, "base");
     git(root, &["update-ref", "refs/remotes/origin/base", "HEAD"]);
@@ -48,9 +51,8 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
     let reports = files
         .report(ReportRequest {
             roots: &settings.roots,
-            refresh: None,
-            explicit_refresh: false,
-            capabilities: &[],
+            kind: ReportKind::Full,
+            capabilities: &[KnownCapability::ContextFolder],
         })
         .await
         .unwrap();
@@ -58,7 +60,7 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
         FileReport::Changes {
             report: changes, ..
         },
-        FileReport::Tree { report: tree, .. },
+        FileReport::Tree { capture: tree, .. },
     ] = reports.as_slice()
     else {
         panic!("expected a Git changes report followed by the tree");
@@ -83,9 +85,30 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
         ]
     );
     assert!(
-        tree.entries
+        tree.report
+            .entries
             .iter()
             .any(|entry| entry.path == ".context/brief")
+    );
+    let declined = files
+        .report(ReportRequest {
+            roots: &settings.roots,
+            kind: ReportKind::Full,
+            capabilities: &[],
+        })
+        .await
+        .unwrap();
+    let [FileReport::Changes { .. }, FileReport::Tree { capture, .. }] = declined.as_slice() else {
+        panic!("expected a Git changes report followed by the tree");
+    };
+    assert_eq!(
+        capture
+            .report
+            .entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect::<Vec<_>>(),
+        [".context", ".context/tracked", "new", "notes"]
     );
     assert_eq!(
         fs::read_to_string(root.join(".git/info/exclude"))
@@ -108,12 +131,16 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
         )
         .await
         .unwrap();
-    assert_eq!(diff.old_content.as_deref(), Some("base\n"));
+    assert_eq!(diff.old.as_deref(), Some(b"base\n".as_slice()));
     assert_eq!(
-        diff.new_content.as_deref(),
-        Some("base\ncommitted\ndirty\n")
+        diff.new.as_deref(),
+        Some(b"base\ncommitted\ndirty\n".as_slice())
     );
-    assert!(diff.patch.contains("+dirty"));
+    assert!(
+        std::str::from_utf8(&diff.patch.bytes)
+            .unwrap()
+            .contains("+dirty")
+    );
     let explicit = files
         .operations()
         .diff(
@@ -128,7 +155,10 @@ async fn snapshots_and_diff_use_the_remote_merge_base_and_keep_context_tree_only
         .await
         .unwrap();
     assert_eq!(explicit.base_branch.as_deref(), Some("work"));
-    assert_eq!(explicit.old_content.as_deref(), Some("base\ncommitted\n"));
+    assert_eq!(
+        explicit.old.as_deref(),
+        Some(b"base\ncommitted\n".as_slice())
+    );
 }
 
 #[tokio::test]

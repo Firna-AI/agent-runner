@@ -5,6 +5,7 @@ mod support;
 use std::fs;
 use std::path::Path;
 
+use runner_core::file_service::ReportKind;
 use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::optional_reports::{SkillError, SkillErrorCode, SkillRead};
@@ -54,8 +55,7 @@ async fn fallback_lists_duplicate_skill_names_and_passes_distinct_invocations() 
     let reports = files
         .report(ReportRequest {
             roots: &settings.roots,
-            refresh: None,
-            explicit_refresh: false,
+            kind: ReportKind::Full,
             capabilities: &[KnownCapability::Skills],
         })
         .await
@@ -153,8 +153,7 @@ async fn codex_listing_uses_the_app_server_result_when_available() {
     let reports = files
         .report(ReportRequest {
             roots: &settings.roots,
-            refresh: None,
-            explicit_refresh: false,
+            kind: ReportKind::Full,
             capabilities: &[KnownCapability::Skills],
         })
         .await
@@ -189,13 +188,12 @@ async fn linked_skill_targets_refresh_the_catalogue() {
     settings.skills.enabled = true;
     settings.agents.codex.path = Some(root.join("unavailable-app-server"));
     let files = Files::new(&settings);
-    let inventory = |refresh, explicit_refresh| ReportRequest {
+    let inventory = |kind| ReportRequest {
         roots: &settings.roots,
-        refresh,
-        explicit_refresh,
+        kind,
         capabilities: &[KnownCapability::Skills],
     };
-    let initial = files.report(inventory(None, false)).await.unwrap();
+    let initial = files.report(inventory(ReportKind::Full)).await.unwrap();
     let Some(FileReport::Skills { claude, .. }) = initial.last() else {
         panic!("expected skill inventory");
     };
@@ -216,7 +214,7 @@ async fn linked_skill_targets_refresh_the_catalogue() {
         "the linked file's edit should announce a skill report"
     );
     let refreshed = files
-        .report(inventory(Some(&RefreshReport::Skills), false))
+        .report(inventory(ReportKind::Optional(&RefreshReport::Skills)))
         .await
         .unwrap();
     let Some(FileReport::Skills { claude, .. }) = refreshed.last() else {

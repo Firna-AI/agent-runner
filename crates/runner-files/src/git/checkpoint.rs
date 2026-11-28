@@ -1,11 +1,10 @@
 //! Capture real file content in private Git trees for turn comparisons.
 
 use std::fs;
-use std::io::{self, ErrorKind};
-use std::os::unix::fs::PermissionsExt;
+use std::io;
 use std::path::Path;
 
-use git2::{Index, IndexEntry, Oid, Repository};
+use git2::{FileMode, Index, IndexEntry, Oid, Repository};
 use runner_core::protocol::files::reports::{ChangeKind, TurnChangedFile};
 use runner_core::protocol::ids::RootId;
 use runner_core::protocol::wire::Count;
@@ -17,6 +16,7 @@ use crate::paths::RootPath;
 use crate::tree::is_context;
 
 use super::changes::{WorkingPaths, changed_file};
+use super::work_tree::{WorkingEntry, working_entry};
 use super::{Git, detect_renames, index_entry, require_git};
 
 const GITLINK: u32 = 0o160000;
@@ -110,7 +110,7 @@ fn capture(
 ) -> Result<Oid> {
     let mut index = Index::new()?;
     for (path, mode) in &paths.tracked {
-        if let Some(entry) = working_entry(git, root, private, path, *mode)? {
+        if let Some(entry) = checkpoint_entry(git, root, private, path, *mode)? {
             index.add(&entry)?;
         }
     }
@@ -118,14 +118,14 @@ fn capture(
         if paths.tracked.contains_key(path) || (context && is_context(path)) {
             continue;
         }
-        if let Some(entry) = working_entry(git, root, private, path, 0)? {
+        if let Some(entry) = checkpoint_entry(git, root, private, path, 0)? {
             index.add(&entry)?;
         }
     }
     Ok(index.write_tree_to(private)?)
 }
 
-fn working_entry(
+fn checkpoint_entry(
     git: &Git,
     root: &RootPath,
     private: &Repository,
@@ -133,35 +133,23 @@ fn working_entry(
     git_mode: u32,
 ) -> Result<Option<IndexEntry>> {
     let path = root.path().join(relative);
-    let parent = path.parent().ok_or(Error::Unavailable)?;
-    match parent.canonicalize() {
-        Ok(canonical) if canonical == parent => {}
-        Ok(_) => return Ok(None),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    }
-    let metadata = match path.symlink_metadata() {
-        Ok(metadata) => metadata,
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(None);
+    let (mode, id) = match working_entry(root, &path)? {
+        Some(WorkingEntry::Link) => {
+            let link = fs::read_link(&path)?;
+            (
+                u32::from(FileMode::Link),
+                private.blob(link.as_os_str().as_encoded_bytes())?,
+            )
         }
-        Err(error) => return Err(error.into()),
-    };
-    let (mode, id) = if metadata.is_symlink() {
-        let link = fs::read_link(&path)?;
-        (0o120000, private.blob(link.as_os_str().as_encoded_bytes())?)
-    } else if metadata.is_file() {
-        let mut file = root.regular_file(&path)?;
-        let mut blob = private.blob_writer(None)?;
-        io::copy(&mut file, &mut blob)?;
-        let exec = metadata.permissions().mode() & 0o100 != 0;
-        (if exec { 0o100755 } else { 0o100644 }, blob.commit()?)
-    } else if metadata.is_dir() && git_mode == GITLINK {
-        (GITLINK, submodule_id(git, private, relative, &path)?)
-    } else if metadata.is_dir() {
-        return Ok(None);
-    } else {
-        return Err(Error::Unavailable);
+        Some(WorkingEntry::File(mut file, mode)) => {
+            let mut blob = private.blob_writer(None)?;
+            io::copy(&mut file, &mut blob)?;
+            (u32::from(mode), blob.commit()?)
+        }
+        Some(WorkingEntry::Directory) if git_mode == GITLINK => {
+            (GITLINK, submodule_id(git, private, relative, &path)?)
+        }
+        Some(WorkingEntry::Directory) | None => return Ok(None),
     };
     Ok(Some(index_entry(relative, mode, id)))
 }

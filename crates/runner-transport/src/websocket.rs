@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::Path;
 
 use http::Uri;
 use http::header::HeaderValue;
@@ -19,19 +18,20 @@ use crate::tls;
 use crate::upgrade;
 use crate::websocket_io::WebSocketTransport;
 
+pub use crate::bearer::read_token;
+
 #[cfg(test)]
 #[path = "_tests_/websocket_upgrade_tests.rs"]
 mod websocket_upgrade_tests;
 
-/// Dial a WebSocket endpoint with the runner token from a file.
+/// Dial a WebSocket endpoint with the supplied runner token.
 ///
-/// The token file holds a single bearer credential, with optional surrounding
-/// ASCII whitespace. The `wss` scheme uses Rustls with system trust roots.
+/// Use [read_token] to load the credential from a file. The `wss` scheme
+/// uses Rustls with system trust roots.
 /// The `ws` scheme can only dial an IP loopback address or `localhost`.
-pub async fn connect(url: &str, token_file: &Path) -> Result<Box<dyn Transport>, Error> {
+pub async fn connect(url: &str, token: &SensitiveString) -> Result<Box<dyn Transport>, Error> {
     let Endpoint { uri, address } = Endpoint::parse(url)?;
-    let token = bearer::read_token(token_file).await?;
-    let header = bearer::authorization(&token)?;
+    let header = bearer::authorization(token)?;
     match address {
         Address::Loopback(addresses) => {
             connect_stream(dial(addresses.as_slice()).await?, &uri, &header).await

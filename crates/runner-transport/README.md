@@ -54,7 +54,8 @@ async fn dial(
     token_file: &Path,
     hello: Hello,
 ) -> Result<Box<dyn Transport>, Error> {
-    let transport = websocket::connect(url, token_file).await?;
+    let token = websocket::read_token(token_file).await?;
+    let transport = websocket::connect(url, &token).await?;
     transport.send(&Message::Hello(hello)).await?;
     Ok(transport)
 }
@@ -69,7 +70,8 @@ cargo test --locked -p runner-transport
 ### Key Code
 
 - `Transport` and `Frame` define send, receive, and decode. [Frames](src/frame.rs)
-- `websocket::connect` dials a runner connection. `websocket::accept`
+- `websocket::read_token` loads the runner token. `websocket::connect`
+  dials with the loaded token. `websocket::accept`
   upgrades an accepted backend stream. [WebSocket](src/websocket.rs)
 - `stdio::process` uses standard streams. `stdio::attach` uses caller
   streams. [Stdio](src/stdio.rs)

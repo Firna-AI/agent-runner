@@ -10,7 +10,8 @@ use tokio::io::AsyncReadExt;
 use crate::error::{Error, Operation};
 use crate::upgrade_io::MAX_UPGRADE_BYTES;
 
-pub(crate) async fn read_token(path: &Path) -> Result<SensitiveString, Error> {
+/// Read one bearer credential from a file with optional surrounding ASCII whitespace.
+pub async fn read_token(path: &Path) -> Result<SensitiveString, Error> {
     let file = match fs::File::open(path).await {
         Ok(file) => file,
         Err(error) => return Err(token_file_error(error.kind())),
@@ -36,7 +37,11 @@ fn token_file_error(kind: std::io::ErrorKind) -> Error {
 }
 
 pub(crate) fn authorization(token: &SensitiveString) -> Result<HeaderValue, Error> {
-    let mut header = match HeaderValue::from_str(&format!("Bearer {}", token.expose())) {
+    let token = token.expose();
+    if token.len() as u64 > MAX_UPGRADE_BYTES || !valid_token(token) {
+        return Err(Error::InvalidBearerToken);
+    }
+    let mut header = match HeaderValue::from_str(&format!("Bearer {token}")) {
         Ok(header) => header,
         Err(_) => return Err(Error::InvalidBearerToken),
     };

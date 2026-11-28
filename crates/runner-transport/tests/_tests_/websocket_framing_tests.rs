@@ -17,19 +17,23 @@ use tokio_tungstenite::{WebSocketStream, accept_hdr_async, client_async};
 use super::common::{accept_websocket, confirmation, loopback, transport_pair, within};
 
 #[tokio::test]
-async fn websocket_client_exchanges_frames_with_a_tungstenite_server() {
+async fn websocket_client_uses_the_loaded_token_and_exchanges_frames() {
     within(async {
         let (listener, url) = loopback().await;
         let url = format!("{url}?source=test");
         let temp = tempdir().unwrap();
         let token_file = temp.path().join("token");
-        tokio::fs::write(&token_file, "sample-client-token")
+        tokio::fs::write(&token_file, " \tsample-client-token\n")
+            .await
+            .unwrap();
+        let token = websocket::read_token(&token_file).await.unwrap();
+        tokio::fs::write(&token_file, "rotated-client-token")
             .await
             .unwrap();
         let to_client = confirmation(19);
         let to_server = confirmation(20);
         let client = async {
-            let runner = websocket::connect(&url, &token_file).await.unwrap();
+            let runner = websocket::connect(&url, &token).await.unwrap();
             let frame = runner.receive().await.unwrap().unwrap();
             assert_eq!(frame.decode().unwrap(), to_client);
             runner.send(&to_server).await.unwrap();

@@ -4,9 +4,9 @@ use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use log::{LevelFilter, Log, Metadata, Record};
+use runner_protocol::sensitive::SensitiveString;
 use runner_transport::error::{Error, Operation};
 use runner_transport::websocket;
-use tempfile::tempdir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio_tungstenite::client_async;
@@ -48,8 +48,8 @@ async fn websocket_exchanges_frames_and_redacts_the_upgrade_token() {
 #[tokio::test]
 async fn websocket_refuses_cleartext_urls_that_do_not_name_loopback() {
     within(async {
-        let temp = tempdir().unwrap();
-        let result = websocket::connect("ws://0.0.0.0:9/runner", &temp.path().join("token")).await;
+        let token = SensitiveString::new(PEER_TOKEN);
+        let result = websocket::connect("ws://0.0.0.0:9/runner", &token).await;
         assert_eq!(failure(result), Error::NonLoopbackWebSocket);
     })
     .await;
@@ -60,9 +60,7 @@ async fn secure_urls_start_tls_before_sending_http_authorization() {
     within(async {
         let (listener, url) = loopback().await;
         let secure_url = url.replacen("ws:", "wss:", 1);
-        let temp = tempdir().unwrap();
-        let token_file = temp.path().join("token");
-        tokio::fs::write(&token_file, PEER_TOKEN).await.unwrap();
+        let token = SensitiveString::new(PEER_TOKEN);
         let read_prefix = async {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut first = [0; 1];
@@ -70,8 +68,7 @@ async fn secure_urls_start_tls_before_sending_http_authorization() {
             first
         };
 
-        let (result, prefix) =
-            tokio::join!(websocket::connect(&secure_url, &token_file), read_prefix);
+        let (result, prefix) = tokio::join!(websocket::connect(&secure_url, &token), read_prefix);
         assert_eq!(prefix, [0x16]);
         assert!(matches!(
             failure(result),
@@ -88,9 +85,7 @@ async fn secure_urls_start_tls_before_sending_http_authorization() {
 async fn websocket_upgrade_errors_keep_the_status_and_drop_peer_text() {
     within(async {
         let (listener, url) = loopback().await;
-        let temp = tempdir().unwrap();
-        let token_file = temp.path().join("token");
-        tokio::fs::write(&token_file, PEER_TOKEN).await.unwrap();
+        let token = SensitiveString::new(PEER_TOKEN);
         let reject = async {
             let (stream, _) = listener.accept().await.unwrap();
             let mut stream = BufReader::new(stream);
@@ -113,7 +108,7 @@ async fn websocket_upgrade_errors_keep_the_status_and_drop_peer_text() {
                 .unwrap();
         };
 
-        let (result, ()) = tokio::join!(websocket::connect(&url, &token_file), reject);
+        let (result, ()) = tokio::join!(websocket::connect(&url, &token), reject);
         let error = failure(result);
         assert_eq!(error, Error::UpgradeRefused { status: 403 });
         assert!(!format!("{error:?} {error}").contains(PEER_TOKEN));

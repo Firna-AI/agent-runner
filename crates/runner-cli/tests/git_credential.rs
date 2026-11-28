@@ -54,10 +54,10 @@ async fn git_helper_sends_only_the_process_key_and_prints_the_socket_reply() {
         connection.read_line(&mut request).await.unwrap();
         assert_eq!(
             request,
-            "{\"key\":\"test-process-key\",\"operation\":{\"type\":\"git_credential\"}}\n"
+            "{\"key\":\"test-process-key\",\"operation\":{\"type\":\"gitCredential\"}}\n"
         );
         connection
-            .write_all(b"{\"type\":\"git_credential\",\"data\":\"test-github-token\"}\n")
+            .write_all(b"{\"type\":\"gitCredential\",\"data\":\"test-github-token\"}\n")
             .await
             .unwrap();
     };

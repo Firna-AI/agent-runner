@@ -73,12 +73,17 @@ impl Drop for Closed {
 #[tokio::test]
 async fn upstream_errors_mask_credentials_across_chunks_and_headers() {
     let upstream = Server::start(Router::new().fallback(|| async {
-        let chunks = ["{\"error\":\"test-op", "enai-key\",\"keep\":true}"]
-            .map(|text| Ok::<_, std::io::Error>(Bytes::from_static(text.as_bytes())));
+        let chunks = [
+            "{\"error\":\"test-op",
+            "enai-key\",\"escaped\":\"test-\\u00",
+            "6fpenai-key\",\"keep\":true}",
+        ]
+        .map(|text| Ok::<_, std::io::Error>(Bytes::from_static(text.as_bytes())));
         (
             StatusCode::BAD_REQUEST,
             [
-                ("x-request-id", "test-openai-key-1"),
+                ("x-request-id", "test-\\u006fpenai-key-1"),
+                ("request-id", "test-openai-key-2"),
                 ("set-cookie", "test-openai-key"),
             ],
             Body::from_stream(futures_util::stream::iter(chunks)),
@@ -97,9 +102,10 @@ async fn upstream_errors_mask_credentials_across_chunks_and_headers() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response.headers()["x-request-id"], "[redacted]-1");
+    assert_eq!(response.headers()["request-id"], "[redacted]-2");
     assert_eq!(response.headers().get("set-cookie"), None);
     assert_eq!(
         response.text().await.unwrap(),
-        r#"{"error":"[redacted]","keep":true}"#
+        r#"{"error":"[redacted]","escaped":"[redacted]","keep":true}"#
     );
 }

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::Clock;
 
-use super::{LoginUnavailable, Tokens};
+use super::{LoginUnavailable, Tokens, valid_secret};
 
 /// Provider settings for a refresh exchange.
 pub struct RefreshRequest {
@@ -34,7 +34,7 @@ pub(crate) trait Refresh: Send + Sync {
     async fn refresh(
         &self,
         request: &RefreshRequest,
-        refresh_token: &SensitiveString,
+        previous: &Tokens,
     ) -> Result<Tokens, LoginUnavailable>;
 }
 
@@ -50,10 +50,16 @@ struct GrantRequest<'a> {
 }
 
 #[derive(Deserialize)]
-struct GrantResponse {
-    access_token: SensitiveString,
-    refresh_token: Option<SensitiveString>,
-    expires_in: Option<i64>,
+#[serde(untagged)]
+enum GrantResponse {
+    Access {
+        access_token: SensitiveString,
+        refresh_token: Option<SensitiveString>,
+        expires_in: Option<i64>,
+    },
+    Rotation {
+        refresh_token: SensitiveString,
+    },
 }
 
 #[async_trait::async_trait]
@@ -61,7 +67,7 @@ impl Refresh for HttpRefresh {
     async fn refresh(
         &self,
         request: &RefreshRequest,
-        refresh_token: &SensitiveString,
+        previous: &Tokens,
     ) -> Result<Tokens, LoginUnavailable> {
         let response = self
             .0
@@ -72,7 +78,7 @@ impl Refresh for HttpRefresh {
                 grant_type: "refresh_token",
                 client_id: &request.client_id,
                 client_secret: request.client_secret.as_ref(),
-                refresh_token,
+                refresh_token: &previous.refresh_token,
             })
             .send()
             .await
@@ -81,24 +87,66 @@ impl Refresh for HttpRefresh {
             return Err(LoginUnavailable);
         }
         let reply: GrantResponse = response.json().await.or(Err(LoginUnavailable))?;
-        let now = self.1.now().ok_or(LoginUnavailable)?.as_millis();
-        let duration_expiry = reply
-            .expires_in
-            .and_then(|seconds| seconds.checked_mul(1000))
-            .and_then(|duration| now.checked_add(duration));
-        let expiry = if matches!(request.format, Format::ChatGpt) {
-            jwt_expiry(reply.access_token.expose()).or(duration_expiry)
-        } else {
-            duration_expiry
+        reply.tokens(&request.format, previous, self.1.now())
+    }
+}
+
+impl GrantResponse {
+    fn tokens(
+        self,
+        format: &Format,
+        previous: &Tokens,
+        now: Option<Timestamp>,
+    ) -> Result<Tokens, LoginUnavailable> {
+        let (access, refresh) = match self {
+            Self::Access {
+                access_token,
+                refresh_token,
+                expires_in,
+            } => {
+                let access = now
+                    .and_then(|now| expires_at(format, &access_token, expires_in, now))
+                    .filter(|_| valid_secret(&access_token))
+                    .map(|expiry| (access_token, expiry));
+                (access, refresh_token)
+            }
+            Self::Rotation { refresh_token } => (None, Some(refresh_token)),
+        };
+        let refresh_token = refresh.unwrap_or_else(|| previous.refresh_token.clone());
+        if !valid_secret(&refresh_token) {
+            return Err(LoginUnavailable);
         }
-        .filter(|expires| *expires > now)
-        .ok_or(LoginUnavailable)?;
+        let (access_token, expires_at) = match access {
+            Some(access) => access,
+            None if refresh_token != previous.refresh_token => (
+                previous.access_token.clone(),
+                Timestamp::from_millis(0).or(Err(LoginUnavailable))?,
+            ),
+            None => return Err(LoginUnavailable),
+        };
         Ok(Tokens {
-            access_token: reply.access_token,
-            refresh_token: reply.refresh_token.unwrap_or_else(|| refresh_token.clone()),
-            expires_at: Timestamp::from_millis(expiry).or(Err(LoginUnavailable))?,
+            access_token,
+            refresh_token,
+            expires_at,
         })
     }
+}
+
+fn expires_at(
+    format: &Format,
+    token: &SensitiveString,
+    expires_in: Option<i64>,
+    now: Timestamp,
+) -> Option<Timestamp> {
+    let seconds = expires_in.and_then(|seconds| seconds.checked_mul(1000));
+    let duration_expiry = seconds.and_then(|duration| now.as_millis().checked_add(duration));
+    let expiry = if matches!(format, Format::ChatGpt) {
+        jwt_expiry(token.expose()).or(duration_expiry)
+    } else {
+        duration_expiry
+    };
+    let expiry = Timestamp::from_millis(expiry?).ok()?;
+    (expiry > now).then_some(expiry)
 }
 
 fn jwt_expiry(access: &str) -> Option<i64> {

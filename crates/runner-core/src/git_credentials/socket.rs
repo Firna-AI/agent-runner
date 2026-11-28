@@ -18,13 +18,13 @@ struct Request<'a> {
 }
 
 #[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "camelCase")]
 enum Operation {
     GitCredential,
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+#[serde(tag = "type", content = "data", rename_all = "camelCase")]
 enum Reply {
     GitCredential(Option<SensitiveString>),
 }

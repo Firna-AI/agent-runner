@@ -146,10 +146,7 @@ impl Login {
         state: &mut State,
     ) -> Result<Arc<Tokens>, LoginUnavailable> {
         if state.pending.is_none() {
-            let tokens = oauth
-                .refresher
-                .refresh(&self.spec, &state.current.refresh_token)
-                .await?;
+            let tokens = oauth.refresher.refresh(&self.spec, &state.current).await?;
             tokens.validate()?;
             state.pending = Some(Arc::new(tokens));
         }

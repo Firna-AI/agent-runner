@@ -140,7 +140,7 @@ forwards only these routes relative to those bases:
   and a `User-Agent` that starts with `claude-cli/`. Reason: a process with
   no key of its own can find the profile of Claude. The check is no
   security boundary.
-- On the Codex model routes, the sidecar refuses these bodies with HTTP
+- On the Codex model upload routes, the sidecar refuses these bodies with HTTP
   400 and `model_request_refused`:
   - a body that is not one JSON object
   - a body with a content encoding

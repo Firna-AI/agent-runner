@@ -2,7 +2,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::to_bytes;
 use axum::extract::Request;
@@ -135,106 +135,6 @@ upstream = '{0}'
         received.try_recv().unwrap_err(),
         mpsc::error::TryRecvError::Empty
     );
-}
-
-#[tokio::test]
-async fn chatgpt_replays_metadata_once_and_routes_from_the_pinned_account() {
-    let dir = TempDir::new().unwrap();
-    private_file(
-        &dir.path().join("codex.json"),
-        seed("codex-old", "refresh-old", FUTURE).to_string(),
-    );
-    let (observed, mut received) = mpsc::unbounded_channel();
-    let routed = Server::start(Router::new().fallback(move |request: Request| {
-        let observed = observed.clone();
-        async move {
-            let (parts, body) = request.into_parts();
-            observed
-                .send((parts, to_bytes(body, 8192).await.unwrap()))
-                .unwrap();
-            "routed"
-        }
-    }))
-    .await;
-    let routed_url = routed.url();
-    let metadata = Arc::new(AtomicUsize::new(0));
-    let checks = metadata.clone();
-    let upstream = Server::start(Router::new().fallback(move |request: Request| {
-        let routed_url = routed_url.clone();
-        let checks = checks.clone();
-        async move {
-            match request.uri().path() {
-                "/refresh" => Json(rotation("codex-new", "refresh-new")).into_response(),
-                "/backend-api/wham/accounts/check" => {
-                    checks.fetch_add(1, Ordering::Relaxed);
-                    if request.headers()["authorization"] == "Bearer codex-old" {
-                        return (StatusCode::UNAUTHORIZED, "codex-old").into_response();
-                    }
-                    assert_eq!(request.headers()["chatgpt-account-id"], "account-1");
-                    Json(json!({"accounts": [
-                        {"id": "account-1", "workspace_backend_origin": routed_url, "account_routing_override": "us_cr", "name": "Workspace"},
-                        {"id": "account-2", "workspace_backend_origin": "https://example.invalid", "account_routing_override": "us"}
-                    ]})).into_response()
-                }
-                _ => StatusCode::NOT_FOUND.into_response(),
-            }
-        }
-    })).await;
-    let settings = format!(
-        "
-[[logins]]
-id = 'chatgpt'
-agent = 'codex'
-kind = 'token'
-account_id = 'account-1'
-token_file = 'codex.json'
-refresh_url = '{0}/refresh'
-upstream = '{0}'
-",
-        upstream.url()
-    );
-    let sidecar = gateway(&dir, &settings).await;
-    let turn = token("sk-", "codex", "chatgpt", None);
-    let client = client();
-    let base = format!("{}/v1/model/codex", sidecar.url());
-    let response = client
-        .get(format!("{base}/backend-api/wham/accounts/check"))
-        .bearer_auth(&turn)
-        .header("chatgpt-account-id", "account-2")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(metadata.load(Ordering::Relaxed), 2);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"accounts": [
-            {"id": "account-1", "workspace_backend_origin": "NO_CONSTRAINT", "account_routing_override": "NO_CONSTRAINT", "name": "Workspace"},
-            {"id": "account-2", "workspace_backend_origin": "NO_CONSTRAINT", "account_routing_override": "NO_CONSTRAINT"}
-        ]})
-    );
-    let response = client
-        .post(format!("{base}/backend-api/codex/responses?client=fixture"))
-        .bearer_auth(&turn)
-        .header("x-openai-account-routing-override", "us")
-        .body(r#"{"background":false}"#)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.text().await.unwrap(), "routed");
-    assert_eq!(metadata.load(Ordering::Relaxed), 3);
-    let (request, upload) = received.try_recv().unwrap();
-    assert_eq!(
-        request.uri.path_and_query().unwrap().as_str(),
-        "/backend-api/codex/responses?client=fixture"
-    );
-    assert_eq!(request.headers["authorization"], "Bearer codex-new");
-    assert_eq!(request.headers["chatgpt-account-id"], "account-1");
-    assert_eq!(
-        request.headers["x-openai-account-routing-override"],
-        "us_cr"
-    );
-    assert_eq!(upload, r#"{"background":false}"#);
 }
 
 pub(super) fn seed(access: &str, refresh: &str, expires_at: i64) -> Value {

@@ -49,7 +49,8 @@ pub(crate) async fn receive(
         if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
             return Err(Refusal::Request);
         }
-        serde_json::from_slice::<Foreground>(&bytes).or(Err(Refusal::Request))?;
+        let json = std::str::from_utf8(&bytes).or(Err(Refusal::Request))?;
+        serde_json::from_str::<Foreground>(json).or(Err(Refusal::Request))?;
     }
     Ok(bytes)
 }

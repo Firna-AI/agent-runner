@@ -34,6 +34,7 @@ pub(crate) async fn read(
     response: Response<Body>,
     base: &Url,
     account: &HeaderValue,
+    custom: bool,
 ) -> Result<(Routing, Response<Body>), Refusal> {
     let (mut parts, body) = response.into_parts();
     if encoded(&parts.headers) {
@@ -59,7 +60,7 @@ pub(crate) async fn read(
     }
     let metadata: Metadata = serde_json::from_value(account).or(Err(Refusal::Upstream))?;
     let routing = Routing {
-        upstream: routed_endpoint(base, &metadata.workspace_backend_origin)
+        upstream: routed_endpoint(base, &metadata.workspace_backend_origin, custom)
             .or(Err(Refusal::Upstream))?,
         constraint: match metadata.account_routing_override {
             Constraint::None => None,

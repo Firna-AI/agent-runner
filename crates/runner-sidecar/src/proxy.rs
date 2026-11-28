@@ -46,7 +46,8 @@ pub(crate) async fn forward(
             return proxy.answer(route, response);
         }
         let account = login.account_id.as_ref().ok_or(Refusal::Login)?;
-        let (routing, sanitized) = account::read(response, upstream, account).await?;
+        let (routing, sanitized) =
+            account::read(response, upstream, account, login.custom_upstream).await?;
         if direct {
             return proxy.answer(route, sanitized);
         }

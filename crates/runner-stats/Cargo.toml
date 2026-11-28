@@ -7,3 +7,13 @@ authors.workspace = true
 
 [dependencies]
 runner-core.workspace = true
+rustix = { version = "1.1.6", features = ["fs"] }
+tokio = { version = "1.54.1", features = ["rt"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
+mach2 = "0.7.0"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros"] }
+unimock = "0.6.8"

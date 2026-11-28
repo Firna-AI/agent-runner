@@ -48,9 +48,9 @@ Gate: setting `skills.enabled`. Capability `skills`.
   first root. With no answer in 5 seconds, it holds each `SKILL.md` with a
   `description` below `.agents/skills` and `.codex/skills`, to a depth of
   6 folders.
-- Each list keeps the first 200 skills in name order. A name with white
-  space, a control character, or more than 256 characters stays out. A
-  `SKILL.md` of more than 1 MiB stays out too.
+- Each list keeps the first 200 skills in the UTF-8 byte order of their
+  names. A name with white space, a control character, or more than 256
+  characters stays out. A `SKILL.md` of more than 1 MiB stays out too.
 - A description of more than 4,096 characters goes as an empty string. A
   description that does not fit the 512 KiB budget of the report becomes
   empty too.

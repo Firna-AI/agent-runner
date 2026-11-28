@@ -1,5 +1,6 @@
 //! Apply receiver payload budgets to masked events before numbering them.
 
+use std::collections::BTreeSet;
 use std::mem;
 
 use runner_protocol::codec::encoded_size;
@@ -25,6 +26,9 @@ pub(super) fn bound(event: &mut Event) -> Result<(), Error> {
 }
 
 fn turn_files(end: &mut TurnCompleted) -> Result<(), Error> {
+    let mut seen = BTreeSet::new();
+    end.files
+        .retain(|file| seen.insert((file.root_id.clone(), file.file.path.clone())));
     let mut bytes = 2;
     let mut kept = 0;
     for file in end.files.iter().take(MAX_TURN_CHANGED_FILES) {
@@ -46,6 +50,7 @@ fn turn_files(end: &mut TurnCompleted) -> Result<(), Error> {
 }
 
 fn ports(report: &mut PortsUpdated) -> Result<(), Error> {
+    report.ports.sort_by_key(|port| port.port);
     report.ports.truncate(MAX_PORTS);
     let labels: Vec<_> = report
         .ports
@@ -67,6 +72,7 @@ fn ports(report: &mut PortsUpdated) -> Result<(), Error> {
 fn skills(report: &mut SkillsUpdated) -> Result<(), Error> {
     for skills in [&mut report.claude, &mut report.codex] {
         skills.retain(valid_skill_name);
+        skills.sort_by(|left, right| left.name.cmp(&right.name));
         skills.truncate(MAX_SKILLS_PER_AGENT);
     }
     let descriptions: Vec<_> = report

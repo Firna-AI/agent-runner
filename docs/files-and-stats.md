@@ -135,8 +135,9 @@ Three events carry the file reports of each root:
   changed, with `rootId`, `path`, optional `previousPath`, `change`,
   `added`, and `removed`.
 - The list keeps at most 200 unique paths, and its JSON array holds at
-  most 256 KiB after display text is masked. Entries stay whole.
-  `omittedFileCount` is the full count minus the kept count.
+  most 256 KiB after display text is masked. The runner keeps the first
+  entry for each root and path. Entries stay whole.
+  `omittedFileCount` counts unique changed paths left out.
 - `filesUnavailable: true` says that the runner cannot tell which files
   the turn changed. With the mark, `files` is empty and
   `omittedFileCount` is 0. Without the mark, the field is absent, and an

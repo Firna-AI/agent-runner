@@ -46,11 +46,12 @@ impl FileCheckpoint for Checkpoint {
     }
 }
 
-async fn turn_files_are_bounded(paths: Vec<String>, kept: usize, omitted: u64) {
+async fn turn_files_are_bounded(paths: Vec<String>, expected: &[String], omitted: u64) {
     let (driver, mut starts) = ScriptedDriver::new();
     let files = paths
         .iter()
-        .map(|path| TurnChangedFile {
+        .enumerate()
+        .map(|(index, path)| TurnChangedFile {
             root_id: RootId::new("repo").unwrap(),
             file: ChangedFile {
                 path: path.clone(),
@@ -58,7 +59,7 @@ async fn turn_files_are_bounded(paths: Vec<String>, kept: usize, omitted: u64) {
                 previous_path: None,
                 previous_display_path: None,
                 change: ChangeKind::Modified,
-                added: Count::new(1).unwrap(),
+                added: Count::new(index as u64 + 1).unwrap(),
                 removed: Count::ZERO,
             },
         })
@@ -97,8 +98,9 @@ async fn turn_files_are_bounded(paths: Vec<String>, kept: usize, omitted: u64) {
             .iter()
             .map(|file| file.file.path.as_str())
             .collect::<Vec<_>>(),
-        paths[..kept]
+        expected
     );
+    assert_eq!(end.files[0].file.added.get(), 1);
     assert_eq!(end.omitted_file_count.get(), omitted);
     assert!(end.files_unavailable.is_none());
     host.shutdown().await;
@@ -107,13 +109,15 @@ async fn turn_files_are_bounded(paths: Vec<String>, kept: usize, omitted: u64) {
 #[tokio::test]
 async fn turn_file_budget_counts_masked_display_paths_and_keeps_whole_entries() {
     let paths = ["first", "second"].map(|path| format!("{}{TOKEN}/{path}", "q".repeat(107_000)));
-    turn_files_are_bounded(paths.into(), 1, 4).await;
+    turn_files_are_bounded(paths.to_vec(), &paths[..1], 4).await;
 }
 
 #[tokio::test]
-async fn turn_file_budget_keeps_at_most_two_hundred_entries() {
-    let paths = (0..201).map(|index| format!("file-{index}")).collect();
-    turn_files_are_bounded(paths, 200, 4).await;
+async fn turn_file_budget_keeps_the_first_copy_of_at_most_two_hundred_unique_paths() {
+    let unique: Vec<_> = (0..201).map(|index| format!("file-{index}")).collect();
+    let mut captured = unique.clone();
+    captured.insert(1, unique[0].clone());
+    turn_files_are_bounded(captured, &unique[..200], 4).await;
 }
 
 struct OptionalReport(KnownCapability);
@@ -127,24 +131,32 @@ impl FileReporter for OptionalReport {
     async fn report(&self, _: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
         let report = if self.0 == KnownCapability::Skills {
             FileReport::Skills {
-                claude: (0..200)
+                claude: (0..=200)
+                    .rev()
                     .map(|index| Skill {
                         name: format!("skill-{index:03}"),
                         description: "~".repeat(if index == 0 { 500 } else { 300 }),
                         manual_only: None,
                     })
                     .collect(),
-                codex: Vec::new(),
+                codex: ["é", "a", "Z"]
+                    .map(|name| Skill {
+                        name: name.to_owned(),
+                        description: String::new(),
+                        manual_only: None,
+                    })
+                    .into(),
             }
         } else {
             FileReport::Ports(
-                [3000, 3001]
+                (3000..3065)
+                    .rev()
                     .map(|port| ListeningPort {
                         port,
-                        name: Some("~".repeat(40_000)),
+                        name: (port <= 3001).then(|| "~".repeat(40_000)),
                         folder: None,
                     })
-                    .into(),
+                    .collect(),
             )
         };
         Ok(vec![report])
@@ -198,7 +210,24 @@ async fn masked_skill_descriptions_over_the_length_or_report_budget_are_empty() 
     let BuiltinEvent::SkillsUpdated(report) = optional_report(KnownCapability::Skills).await else {
         panic!("expected skills.updated");
     };
-    assert_eq!(report.claude.len(), 200);
+    assert_eq!(
+        report
+            .claude
+            .iter()
+            .map(|skill| skill.name.clone())
+            .collect::<Vec<_>>(),
+        (0..200)
+            .map(|index| format!("skill-{index:03}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        report
+            .codex
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Z", "a", "é"]
+    );
     assert_eq!(report.claude[0].description, "");
     assert_eq!(report.claude[1].description, "[redacted]".repeat(300));
     assert_eq!(report.claude[199].description, "");
@@ -216,7 +245,7 @@ async fn masked_port_labels_over_the_report_budget_become_null() {
             .iter()
             .map(|port| port.port)
             .collect::<Vec<_>>(),
-        [3000, 3001]
+        (3000..3064).collect::<Vec<_>>()
     );
     assert_eq!(
         report.ports[0].name.as_deref(),

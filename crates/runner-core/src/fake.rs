@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use async_trait::async_trait;
 use runner_protocol::credentials::LoginKind;
 use runner_protocol::handshake::AgentOffer;
-use runner_protocol::ids::NoticeId;
+use runner_protocol::ids::{MessageId, NoticeId};
 use runner_protocol::turns::{Agent, AgentChoice};
 use tokio::sync::Mutex;
 
@@ -84,12 +84,12 @@ impl AgentSession for FakeSession {
         Ok(InputDisposition::Accepted)
     }
 
-    async fn interrupt(&self) -> Result<(), AgentError> {
+    async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError> {
         self.events
             .lock()
             .await
             .retain(|event| matches!(event, AgentEvent::Conversation(_)));
-        Ok(())
+        Ok(Vec::new())
     }
 
     async fn settings(&self, _choice: &AgentChoice) -> Result<(), AgentError> {

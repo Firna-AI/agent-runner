@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::credentials::TurnCredential;
 use crate::ids::{AttachmentId, CommandId, MessageId, NoticeId, ThreadId, TurnId};
@@ -83,6 +84,43 @@ pub struct CommitAuthor {
     pub email: String,
 }
 
+impl CommitAuthor {
+    /// Whether both fields can be used as a Git identity.
+    pub fn is_valid(&self) -> bool {
+        [&self.name, &self.email].into_iter().all(|field| {
+            !field.chars().any(char::is_control)
+                && !field
+                    .trim_matches(|character: char| {
+                        character.is_whitespace()
+                            || matches!(
+                                character,
+                                '.' | ',' | ':' | ';' | '<' | '>' | '"' | '\\' | '\''
+                            )
+                    })
+                    .is_empty()
+        })
+    }
+}
+
+/// Retain the presence of an invalid author so the runner can warn once.
+fn decode_author<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CommitAuthor>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value {
+        Value::Null => None,
+        Value::Object(_) => serde_json::from_value(value).ok().or_else(invalid_author),
+        _ => invalid_author(),
+    })
+}
+
+fn invalid_author() -> Option<CommitAuthor> {
+    Some(CommitAuthor {
+        name: String::new(),
+        email: String::new(),
+    })
+}
+
 /// One MCP server in the named map of a turn.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -137,7 +175,11 @@ pub struct TurnCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
     /// The commit author for the turn.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "decode_author"
+    )]
     pub commit_author: Option<CommitAuthor>,
     /// The MCP servers by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]

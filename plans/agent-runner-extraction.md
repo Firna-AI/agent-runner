@@ -412,6 +412,32 @@ depends on `runner-core`.
   and the docs name how to check a new version. Reason: the control
   messages of `claude` have little public documentation.
 
+- Driver calls, 28 November 2026:
+  - An explicit path and an exact version pin determine each offer.
+    The runner can verify a newly supported provider protocol before
+    advertising it.
+  - Each process serializes provider frames and controls in one task.
+    This keeps in-flight requests correlated with notices and turn output.
+  - The locked state location owns private agent storage. Per-process
+    files can be removed at exit, and transcripts survive later turns.
+  - Claude arms its background deadline with a monotonic clock. A
+    running reply finishes before an expired wait limit takes effect.
+  - Codex uses one shared conversation store for both login kinds. The
+    provider check can resume or fork a conversation without the old login.
+- On 28 November 2026 the user approved the two small core prerequisites
+  on the driver branch. The runner warns and falls back to Git settings
+  for a malformed author. It reports a second Claude drop as
+  `answer_dropped`.
+- On 28 November 2026 the user approved an interrupt receipt that lists
+  the message IDs still queued in the agent. The core waits for replies
+  to those IDs. Codex reports an empty queue.
+- My call, 28 November 2026: Claude's result supplies the final list of
+  answered inputs. It covers tool-only replies and messages consumed
+  between tool rounds. Keep new messages in the core's queue until the
+  first Claude reply starts, so an early interrupt only aborts the initial
+  input. At close, the session returns completed text that the core has
+  yet to save, so the terminal event follows the completed reply.
+
 ### Credential sidecar
 
 - My call: the sidecar runs outside the trust boundary of the agents, in
@@ -683,34 +709,52 @@ Depends on: 5
 
 Depends on: 6
 
-- [ ] Start `claude` with stream-json and the private profile folder.
-- [ ] Map Claude output to events, with text joined across frames.
-- [ ] Send the instructions (F8), attachments (F9), commit author (F12), and
+- [x] Warn once and run with Git defaults when the turn's author is malformed.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Start `claude` with stream-json and the private profile folder.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Map Claude output to events, with text joined across frames.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Send the instructions (F8), attachments (F9), commit author (F12), and
       MCP servers (F13).
-- [ ] Map the effort, the fast mode, and the prompt cache setting.
-- [ ] Write the `runner-agents` README section that says how to check a new
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Map the effort, the fast mode, and the prompt cache setting.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Write the `runner-agents` README section that says how to check a new
       version of `claude` or `codex`.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
 
 ## Milestone 8: Claude steering and long turns
 
 Depends on: 7
 
-- [ ] Add messages into a running turn, interrupt, and settings changes
+- [x] Map a repeated Claude drop to the core's `answer_dropped` failure.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Add messages into a running turn, interrupt, and settings changes
       (F3).
-- [ ] Add the background-work wait and its note (F10).
-- [ ] Add the dropped-answer continue (F11).
-- [ ] Forward subagent events as child threads.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Add the background-work wait and its note (F10).
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Add the dropped-answer continue (F11).
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Forward subagent events as child threads.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
 
 ## Milestone 9: Codex turns
 
 Depends on: 6
 
-- [ ] Start `codex app-server` and generate types from its JSON schema.
-- [ ] Add the API key login request and the ChatGPT temporary login file.
-- [ ] Map threads, turns, the service tier, the instructions, and the MCP
+- [x] Start `codex app-server` and generate types from its JSON schema.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Add the API key login request and the ChatGPT temporary login file.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Map threads, turns, the service tier, the instructions, and the MCP
       servers.
-- [ ] Add steering (F3) and subagent child threads.
-- [ ] Add the resume or fork after a login kind change (F14).
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Add steering (F3) and subagent child threads.
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
+- [x] Add the resume or fork after a login kind change (F14).
+      Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
 
 ## Milestone 10: Credential sidecar
 

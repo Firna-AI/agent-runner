@@ -12,9 +12,9 @@ shell or service.
 ## What This Crate Does
 
 `agent-runner run --config <file>` reads the runner's TOML settings and
-connects to the backend with the configured transport. This build uses an
-in-process agent that echoes input. It can exercise the protocol and
-durable turn state from a local host or test backend.
+connects to the backend with the configured transport. The runner offers
+each configured agent program whose version matches a supported pin.
+See [runner-agents](../runner-agents/README.md) for paths and versions.
 
 `agent-runner mcp` uses `AGENT_RUNNER_SOCKET` and `AGENT_RUNNER_KEY` to
 relay requests for approved secret runs and backend tools to the runner.

@@ -110,6 +110,97 @@ async fn interrupt_resumes_waiting_inputs_in_order_and_stops_once_the_queue_is_e
 }
 
 #[tokio::test]
+async fn interrupt_keeps_driver_queued_messages_until_each_reply_completes() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    let command = turn("thread", "interrupt-with-driver-queue");
+    send(&backend, BuiltinCommand::Turn(Box::new(command.clone()))).await;
+    let mut agent = bounded(starts.recv()).await.unwrap().connect();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+
+    let queued = [
+        MessageId::new("waiting-one").unwrap(),
+        MessageId::new("waiting-two").unwrap(),
+    ];
+    for id in &queued {
+        let message = UserMessage {
+            id: id.clone(),
+            text: "Waiting input".to_owned(),
+        };
+        send(
+            &backend,
+            BuiltinCommand::Message(MessageCommand {
+                command_id: CommandId::new(id.as_str()).unwrap(),
+                thread_id: command.thread_id.clone(),
+                turn_id: command.turn_id.clone(),
+                message: message.clone(),
+                attachments: None,
+            }),
+        )
+        .await;
+        assert!(
+            matches!(agent.call().await, Call::Input(input, InputDisposition::Accepted) if input.message == Some(message))
+        );
+    }
+
+    agent.report_queued_on_interrupt(queued.to_vec()).await;
+    send(
+        &backend,
+        BuiltinCommand::Interrupt(control("cut-first-reply", &command)),
+    )
+    .await;
+    assert!(matches!(agent.call().await, Call::Interrupt));
+    send(
+        &backend,
+        BuiltinCommand::Settings(SettingsCommand {
+            command_id: CommandId::new("change-after-interrupt").unwrap(),
+            thread_id: command.thread_id.clone(),
+            choice: choice(),
+        }),
+    )
+    .await;
+    assert!(
+        matches!(agent.call().await, Call::Settings(_)),
+        "the agent closed before the queued replies"
+    );
+    agent.event(AgentEvent::Idle);
+    agent.event(AgentEvent::Output(ReplyOutput::Completed {
+        id: MessageId::new("reply-to-waiting-one").unwrap(),
+        text: "Answered waiting input".to_owned(),
+        answers: vec![queued[0].clone()],
+    }));
+    let output = event(&mut backend).await;
+    assert!(
+        matches!(&output, BuiltinEvent::AssistantCompleted(reply) if reply.user_message_ids == [queued[0].clone()]),
+        "{output:?}"
+    );
+    for id in &queued {
+        agent.event(AgentEvent::Idle);
+        agent.event(AgentEvent::InputsAnswered(vec![id.clone()]));
+    }
+
+    agent.event(AgentEvent::Idle);
+    assert!(matches!(agent.call().await, Call::Close));
+    let expected_ids = [command.message.id, queued[0].clone(), queued[1].clone()];
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end)
+        if end.state == TurnEndState::Finished && end.user_message_ids == expected_ids)
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
 async fn note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur() {
     let (driver, mut starts) = ScriptedDriver::new();
     let host = Host::spawn(

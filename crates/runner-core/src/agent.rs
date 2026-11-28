@@ -35,7 +35,9 @@ pub trait AgentSession: Send + Sync {
     /// The session must leave deferred input untouched.
     async fn input(&self, input: &AgentInput) -> Result<InputDisposition, AgentError>;
     /// Interrupt the current reply while retaining the conversation.
-    async fn interrupt(&self) -> Result<(), AgentError>;
+    /// Return the runner message IDs still queued in the agent after the interrupt.
+    /// Report the completed replies for those IDs through `AgentEvent::InputsAnswered`.
+    async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError>;
     /// Apply the choice now or at the start of the next reply.
     async fn settings(&self, choice: &AgentChoice) -> Result<(), AgentError>;
     /// Return the next output. A cancelled call leaves pending output readable.
@@ -45,6 +47,22 @@ pub trait AgentSession: Send + Sync {
     /// Process drivers stop first and kill processes still alive after five seconds.
     /// Dropping a session must also arrange teardown after a cancelled run.
     async fn close(&self) -> Vec<NoticeId>;
+    /// Close the session and return receipts and completed text that still need delivery.
+    async fn close_with_output(&self) -> AgentClose {
+        AgentClose {
+            notices: self.close().await,
+            replies: Vec::new(),
+        }
+    }
+}
+
+/// Output from a closed session that can be saved before the turn ends.
+#[derive(Default)]
+pub struct AgentClose {
+    /// Read notices that have yet to be yielded.
+    pub notices: Vec<NoticeId>,
+    /// Completed parent replies that have yet to be yielded.
+    pub replies: Vec<ReplyOutput>,
 }
 
 /// Information supplied to a driver when a turn starts.
@@ -140,6 +158,8 @@ pub enum AgentEvent {
     Conversation(Conversation),
     /// The session took these app notes into its input.
     NoticesRead(Vec<NoticeId>),
+    /// The session finished replying to these user inputs, including replies with no text.
+    InputsAnswered(Vec<MessageId>),
     /// Retry any deferred input in order.
     InputReady,
     /// The session is idle and can finish if no input waits.

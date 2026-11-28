@@ -139,15 +139,21 @@ impl TurnWorker {
         .unwrap_or(Ok(End::Stopped));
         running.intake.close()?;
         mcp.close().await;
-        let notes = session.close().await;
-        let end = match result {
+        let closed = session.close_with_output().await;
+        let mut end = match result {
             Err(Error::Identity) => End::Failed(Failure::Agent(AgentError::Failed)),
             result => result?,
         };
         running
             .inputs
-            .receipt(&running.shared, &turn, notes)
+            .receipt(&running.shared, &turn, closed.notices)
             .await?;
+        for reply in closed.replies {
+            match emit_output(&running.shared, &turn, reply, &running.inputs.messages).await {
+                Err(Error::Identity) => end = End::Failed(Failure::Agent(AgentError::Failed)),
+                result => result?,
+            }
+        }
         running
             .intake
             .finish(&running.shared, turn, end, checkpoint, self.stop)
@@ -250,13 +256,18 @@ impl Running {
             AgentEvent::NoticesRead(notes) => {
                 self.inputs.receipt(&self.shared, &self.turn, notes).await?
             }
+            AgentEvent::InputsAnswered(answers) => self.inputs.answered(&answers),
             AgentEvent::Idle if self.inputs.is_empty() && self.intake.close_if_idle()? => {
                 return Ok(Some(End::Finished(None)));
             }
             AgentEvent::InputReady | AgentEvent::Idle => {
                 return self.inputs.feed(&self.shared, &self.turn, session).await;
             }
-            AgentEvent::Finished(reason) => return Ok(Some(End::Finished(Some(reason)))),
+            AgentEvent::Finished(reason) => {
+                if !self.inputs.waiting_for_agent_replies() {
+                    return Ok(Some(End::Finished(Some(reason))));
+                }
+            }
             AgentEvent::Child(event) => {
                 self.children
                     .accept(&self.shared, &self.turn, event)

@@ -28,7 +28,8 @@ impl RunnerMcp {
     /// Reserved MCP server name used by agent drivers.
     pub const NAME: &str = "agent-runner";
 
-    pub(crate) fn new(command: PathBuf, socket: PathBuf) -> Self {
+    /// Create launch settings with a fresh key for one agent process.
+    pub fn new(command: PathBuf, socket: PathBuf) -> Self {
         Self {
             command,
             socket,

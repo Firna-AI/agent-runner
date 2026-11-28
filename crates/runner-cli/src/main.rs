@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
+use runner_agents::Driver;
 use runner_core::protocol::handshake::Release;
 use runner_core::{
     Error, FileDisk, McpServer, Runner, Runtime, Services, Settings, Shutdown, StdioMcp,
@@ -18,6 +19,7 @@ use runner_files::Files;
 use runner_stats::SystemStats;
 use tokio::io::{BufReader, stdin, stdout};
 use tokio::signal::unix::{SignalKind, signal};
+use tracing_subscriber::filter::LevelFilter;
 
 use crate::connection::ConfiguredConnector;
 use crate::update::UpdateArgs;
@@ -35,7 +37,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the configured runner with the in-process agent.
+    /// Run the configured runner with the installed agent programs.
     Run {
         /// Path to the runner's TOML settings file.
         #[arg(long = "config")]
@@ -90,6 +92,11 @@ pub(crate) async fn load_settings(path: &Path) -> Result<Settings, Error> {
 }
 
 async fn run(path: PathBuf) -> Result<(), Error> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(LevelFilter::WARN)
+        .without_time()
+        .init();
     let settings = load_settings(&path).await?;
     settings.validate()?;
     let shutdown = shutdown()?;
@@ -97,7 +104,6 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         .ok()
         .map(|client| Arc::new(git_credential::Gateway(client)) as _);
     let services = Services {
-        files: Arc::new(Files::new(&settings)),
         git_credentials,
         stats: Arc::new(SystemStats::default()),
         ..Services::default()
@@ -112,6 +118,15 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     };
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
+    let services = Services {
+        files: Arc::new(Files::new(&settings)),
+        driver: Arc::new(
+            Driver::discover(&settings)
+                .await
+                .or(Err(Error::Settings("agents")))?,
+        ),
+        ..services
+    };
     let program = env::current_exe().or(Err(Error::Settings("MCP executable")))?;
     let runner = Runtime::new(
         settings,

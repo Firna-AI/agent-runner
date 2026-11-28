@@ -51,12 +51,29 @@ impl Engine {
         };
 
         match command {
-            BuiltinCommand::Turn(command) => {
+            BuiltinCommand::Turn(mut command) => {
+                let invalid_author = command
+                    .commit_author
+                    .as_ref()
+                    .is_some_and(|author| !author.is_valid());
+                if invalid_author {
+                    command.commit_author = None;
+                }
                 if let Some((request, read)) = self
                     .shared
                     .prepare(*command, &negotiated, files.attachments)
                     .await?
                 {
+                    if invalid_author {
+                        self.shared
+                            .warn(
+                                "invalid_commit_author",
+                                "The commit author is invalid. Git will use its own settings.",
+                                Some(request.turn.clone()),
+                                Some(id),
+                            )
+                            .await?;
+                    }
                     self.start(request, read, negotiated)?;
                 }
             }

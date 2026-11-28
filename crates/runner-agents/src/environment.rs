@@ -180,10 +180,10 @@ pub(crate) async fn servers(
             }
         }
     }
+    entries.extend(turn);
     if entries.remove(RunnerMcp::NAME).is_some() {
         tracing::warn!("[runner-agents/environment] the runner MCP server name is reserved");
     }
-    entries.extend(turn);
     let command = runner.command().to_str().ok_or(AgentError::Failed)?;
     entries.insert(
         RunnerMcp::NAME.to_owned(),

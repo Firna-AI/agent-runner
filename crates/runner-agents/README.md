@@ -29,8 +29,10 @@ optional `export` and matching quotes. Provider and runner keys are
 filtered from inherited and file-based environment additions. Each
 driver registers the private `agent-runner` MCP server from
 `AgentStart::runner_mcp` and records the process environment for approved
-commands. Codex enables the reserved server with a launch override that
-takes precedence over the project's enable setting.
+commands. Codex runs with a private home and disables project-local Codex
+config, hooks, and exec policies. The reserved MCP entry and credential
+environment come from the runner. Codex still reads project `AGENTS.md`
+instructions.
 
 When a turn includes a Git credential route, the driver appends the
 runner's HTTPS GitHub helper entries to the agent's Git configuration.

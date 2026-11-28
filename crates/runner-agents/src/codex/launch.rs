@@ -58,6 +58,11 @@ struct ModelProvider {
     requires_openai_auth: bool,
 }
 
+#[derive(Clone, Copy, Serialize)]
+struct ProjectTrust {
+    trust_level: &'static str,
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Server {
@@ -79,6 +84,9 @@ pub(crate) async fn start(
     prompts: Prompts,
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
+    let directory = tokio::fs::canonicalize(directory)
+        .await
+        .or(Err(AgentError::Failed))?;
     let mut command = program.command();
     environment::configure(&mut command, &request).await?;
     let servers = environment::servers(
@@ -97,14 +105,29 @@ pub(crate) async fn start(
     let login = Login::prepare(files.path(), shared, &request.credential, servers)?;
     command
         .arg("-c")
+        .arg(project_trust_override(&directory)?)
+        .arg("-c")
         .arg(format!("mcp_servers.{}.enabled=true", RunnerMcp::NAME))
         .arg("app-server")
-        .current_dir(directory)
+        .current_dir(&directory)
         .env("CODEX_HOME", files.path());
     environment::record_agent_environment(&mut command, &request.runner_mcp)?;
-    let provider = Codex::new(request, login, directory.to_owned(), prompts);
+    let provider = Codex::new(request, login, directory, prompts);
     let process = Process::spawn(command, files, storage)?;
     Ok(Session::launch(process, Box::new(provider)))
+}
+
+/// Disable project layers, whose MCP tables merge even when overridden by a launch flag.
+fn project_trust_override(directory: &Path) -> Result<String, AgentError> {
+    let untrusted = ProjectTrust {
+        trust_level: "untrusted",
+    };
+    let projects = directory
+        .ancestors()
+        .map(|path| Ok((path.to_str().ok_or(AgentError::Failed)?, untrusted)))
+        .collect::<Result<BTreeMap<_, _>, AgentError>>()?;
+    let projects = toml::Value::try_from(projects).or(Err(AgentError::Failed))?;
+    Ok(format!("projects={projects}"))
 }
 
 impl Login {

@@ -2,6 +2,9 @@
 
 mod support;
 
+#[path = "support/codex_config.rs"]
+mod codex_config;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -33,10 +36,48 @@ async fn claude_registers_the_runner_mcp_server() {
 async fn codex_registers_the_runner_mcp_server() {
     let dir = tempfile::tempdir().unwrap();
     assert_registration(Agent::Codex, &dir).await;
-    let overrides: Vec<String> =
-        serde_json::from_slice(&fs::read(dir.path().join("codex-launch-options.json")).unwrap())
-            .unwrap();
-    assert_eq!(overrides, ["-c", "mcp_servers.agent-runner.enabled=true"]);
+}
+
+#[tokio::test]
+async fn codex_project_cannot_override_the_reserved_server_or_git_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("fixture.project");
+    let working = project.join("nested");
+    for directory in [&project, &working] {
+        let config = directory.join(".codex");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("config.toml"),
+            include_str!("fixtures/codex_project.toml"),
+        )
+        .unwrap();
+    }
+
+    let mut settings = fixture_settings(Agent::Codex, &dir);
+    settings.roots[0].path = working.clone();
+    let driver = bounded(Driver::discover(&settings)).await.unwrap();
+    let mut request = request(&settings, Agent::Codex, LoginKind::ApiKey);
+    request.choice.model = "git-credentials".into();
+    request.credential.git_credential_url =
+        Some("https://gateway.example/v1/git/credential".into());
+    let mcp = request.runner_mcp.clone();
+    let session = bounded(driver.start(request)).await.unwrap();
+    while !matches!(event(&*session).await, AgentEvent::Idle) {}
+
+    let effective = codex_config::effective(&working, &project);
+    let server = &effective["mcp_servers"][RunnerMcp::NAME];
+    assert_eq!(server["command"].as_str(), mcp.command().to_str());
+    assert_eq!(server["enabled"].as_bool(), Some(true));
+    assert_eq!(
+        server["args"].as_array().unwrap(),
+        &[toml::Value::from("mcp")]
+    );
+    let env: BTreeMap<String, SensitiveString> = server["env"].clone().try_into().unwrap();
+    assert_eq!(env, mcp.env());
+    assert_eq!(effective.get("shell_environment_policy"), None);
+    let options = fs::read_to_string(working.join("codex-launch-options.json")).unwrap();
+    assert!(!options.contains(mcp.env()["AGENT_RUNNER_KEY"].expose()));
+    bounded(session.close()).await;
 }
 
 fn fixture_settings(agent: Agent, dir: &TempDir) -> Settings {

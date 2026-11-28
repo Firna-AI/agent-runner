@@ -471,6 +471,9 @@ depends on `runner-core`.
 - My call, 28 November 2026. Signal Stop directly for an already tracked
   turn. A short masking value can match part of an identifier that the
   runner admitted before the grant.
+- My call, 28 November 2026. Use an unconstrained object schema when
+  masking would change a backend tool's input schema. The tool stays
+  discoverable and the backend still receives arguments for validation.
 
 ### Files and stats
 

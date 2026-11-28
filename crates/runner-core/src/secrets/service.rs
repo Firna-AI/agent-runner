@@ -11,6 +11,7 @@ use runner_protocol::ids::{BackendToolName, CallId, RequestId};
 use runner_protocol::secrets::SecretRequest;
 use runner_protocol::sensitive::JsonObject;
 use runner_protocol::wire::Timestamp;
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::error::Error;
@@ -83,14 +84,21 @@ impl Shared {
                 Err(_) => return Err(ToolError::Unavailable),
                 Ok(()) => {}
             }
+            let mut input_schema = filter
+                .object(tool.input_schema.clone())
+                .or(Err(ToolError::Unavailable))?;
+            if input_schema != tool.input_schema {
+                input_schema = JsonObject::new(Map::from_iter([(
+                    "type".to_owned(),
+                    Value::String("object".to_owned()),
+                )]));
+            }
             tools.push(BackendTool {
                 name: tool.name.clone(),
                 description: filter
                     .text(&tool.description)
                     .or(Err(ToolError::Unavailable))?,
-                input_schema: filter
-                    .object(tool.input_schema.clone())
-                    .or(Err(ToolError::Unavailable))?,
+                input_schema,
             });
         }
         Ok(tools)

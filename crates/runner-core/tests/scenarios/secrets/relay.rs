@@ -24,12 +24,16 @@ pub(super) struct Offer(pub(super) &'static str);
 #[async_trait]
 impl Acceptance for Offer {
     async fn accept(&self, _: &Hello, _: Option<&SensitiveString>) -> Option<WelcomeOptions> {
+        let schema = if self.0 == "lookup-new" {
+            json!({"type":"object", "properties":{"query":{"type":"string"}}})
+        } else {
+            json!({"type":"object", "properties":{"limit":{"type":"integer", "minimum":918273}}})
+        };
         Some(WelcomeOptions {
             tools: vec![BackendTool {
                 name: BackendToolName::new(self.0).unwrap(),
                 description: "Find a record.".to_owned(),
-                input_schema: serde_json::from_value::<JsonObject>(json!({"type":"object"}))
-                    .unwrap(),
+                input_schema: serde_json::from_value::<JsonObject>(schema).unwrap(),
             }],
             ..WelcomeOptions::default()
         })
@@ -130,6 +134,10 @@ async fn backend_tools_use_the_process_catalog_and_correlate_replies_across_reco
     assert_eq!(
         old_tools["result"]["tools"][1]["inputSchema"],
         json!({"type":"object"})
+    );
+    assert_eq!(
+        new_tools["result"]["tools"][1]["inputSchema"],
+        json!({"type":"object", "properties":{"query":{"type":"string"}}})
     );
     second_mcp.call(3, "lookup-new", json!({})).await;
     let BuiltinEvent::ToolCall(second_call) = event(&mut backend).await else {

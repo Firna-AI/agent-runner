@@ -65,24 +65,6 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
             env: Default::default(),
         },
     );
-    request.mcp_servers.insert(
-        "agent-runner".into(),
-        McpServer::Stdio {
-            command: "agent-runner".into(),
-            args: vec![SensitiveString::new("mcp")],
-            env: [
-                (
-                    "AGENT_RUNNER_SOCKET".into(),
-                    SensitiveString::new("/fixture/socket"),
-                ),
-                (
-                    "AGENT_RUNNER_KEY".into(),
-                    SensitiveString::new("fixture-mcp-key"),
-                ),
-            ]
-            .into(),
-        },
-    );
     request
         .initial
         .attachments

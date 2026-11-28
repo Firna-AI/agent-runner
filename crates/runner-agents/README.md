@@ -26,9 +26,10 @@ uses the App Server over stdio.
 
 An optional `agents.env_file` accepts literal `NAME=value` lines with
 optional `export` and matching quotes. Provider and runner keys are
-filtered from inherited and file-based environment additions. The core
-can supply its private socket server as the reserved `agent-runner`
-stdio entry in the trusted `AgentStart` request.
+filtered from inherited and file-based environment additions. Each
+driver registers the private `agent-runner` MCP server from
+`AgentStart::runner_mcp` and records the process environment for approved
+commands.
 
 ## Quick Start
 

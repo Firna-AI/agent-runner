@@ -96,20 +96,25 @@ assert thread["params"]["approvalPolicy"] == "never"
 assert thread["params"]["sandbox"] == "danger-full-access"
 respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["modelProvider"]})
 first = request("turn/start")
-assert first["params"]["model"] in ("model-test", "late-steer", "error-before-end")
+mode = first["params"]["model"]
+assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration")
 assert first["params"]["effort"] == "ultra"
 assert first["params"]["serviceTierForTurn"] == "priority"
 respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
 turn("turn/started", thread_id, "turn-one", "inProgress")
 read_input(first, thread_id, "turn-one")
-if token_login:
+if mode == "mcp-registration":
+    pathlib.Path("runner-mcp-env.json").write_text(json.dumps({
+        key: os.environ[key] for key in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY") if key in os.environ
+    }))
+    turn("turn/completed", thread_id, "turn-one", "completed")
+elif token_login:
     turn("turn/completed", thread_id, "turn-one", "completed")
 else:
     notify("item/agentMessage/delta", threadId=thread_id, turnId="turn-one", itemId="main-answer", delta="Hi")
     steer = request("turn/steer")
     assert steer["params"]["threadId"] == thread_id and steer["params"]["expectedTurnId"] == "turn-one"
     assert steer["params"]["input"][0]["text"] == "One more."
-    mode = first["params"]["model"]
     if mode in ("late-steer", "error-before-end"):
         rejection = {"id": steer["id"], "error": {"code": -32600, "message": "no active turn to steer"}}
         if mode == "error-before-end":

@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 
+use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{CommitAuthor, McpServer};
-use runner_core::{AgentError, AgentSettings};
+use runner_core::{AgentError, AgentSettings, RunnerMcp};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::{fs, process::Command};
@@ -95,7 +96,8 @@ struct McpFile {
 pub(crate) async fn servers(
     settings: &AgentSettings,
     turn: BTreeMap<String, McpServer>,
-) -> BTreeMap<String, McpServer> {
+    runner: &RunnerMcp,
+) -> Result<BTreeMap<String, McpServer>, AgentError> {
     let mut entries = BTreeMap::new();
     if !settings.mcp_entries.is_empty() {
         let file = match &settings.mcp_file {
@@ -116,22 +118,39 @@ pub(crate) async fn servers(
             }
         }
     }
-    if entries.remove("agent-runner").is_some() {
+    if entries.remove(RunnerMcp::NAME).is_some() {
         tracing::warn!("[runner-agents/environment] the runner MCP server name is reserved");
     }
     entries.extend(turn);
-    entries
+    let command = runner.command().to_str().ok_or(AgentError::Failed)?;
+    entries.insert(
+        RunnerMcp::NAME.to_owned(),
+        McpServer::Stdio {
+            command: command.to_owned(),
+            args: runner
+                .args()
+                .into_iter()
+                .map(SensitiveString::new)
+                .collect(),
+            env: runner.env(),
+        },
+    );
+    Ok(entries)
 }
 
-/// The core strips this reserved name from backend commands before it builds AgentStart.
-pub(crate) fn runner_socket(command: &mut Command, servers: &BTreeMap<String, McpServer>) {
-    if let Some(McpServer::Stdio { env, .. }) = servers.get("agent-runner") {
-        for name in ["AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY"] {
-            if let Some(value) = env.get(name) {
-                command.env(name, value.expose());
-            }
-        }
+pub(crate) fn record_agent_environment(
+    command: &mut Command,
+    runner: &RunnerMcp,
+) -> Result<(), AgentError> {
+    for (name, value) in runner.env() {
+        command.env(name, value.expose());
     }
+    let environment = command
+        .as_std()
+        .get_envs()
+        .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value.to_owned())))
+        .collect();
+    runner.set_agent_environment(environment)
 }
 
 fn read_mcp(entry: &Value) -> Option<McpServer> {

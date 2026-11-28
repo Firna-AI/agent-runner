@@ -2,6 +2,7 @@
 """Steering, task notifications, Stop hooks and drop results from stream-json."""
 
 import json
+import os
 import pathlib
 import sys
 
@@ -46,7 +47,15 @@ if mode == "startup-error":
     sys.exit(0)
 
 send("system", subtype="init")
-if mode == "drop":
+if mode == "mcp-registration":
+    config = sys.argv[sys.argv.index("--mcp-config") + 1]
+    pathlib.Path("mcp-config-path").write_text(config)
+    pathlib.Path("runner-mcp-env.json").write_text(json.dumps({
+        key: os.environ[key] for key in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY") if key in os.environ
+    }))
+    send("result", subtype="success", user_message_uuid=first["uuid"])
+    sys.stdin.read()
+elif mode == "drop":
     send("result", subtype="error_during_execution", is_error=True,
          errors=["The connection dropped mid-response. The response above may be incomplete."],
          user_message_uuid=first["uuid"])

@@ -27,9 +27,11 @@ servers = json.loads(mcp_file.read_text())["mcpServers"]
 assert set(servers) == {"host", "turn-tool", "agent-runner"}
 assert servers["host"]["type"] == "http"
 assert servers["turn-tool"]["args"] == ["one"]
-assert servers["agent-runner"]["args"] == ["mcp"]
-assert os.environ["AGENT_RUNNER_SOCKET"] == "/fixture/socket"
-assert os.environ["AGENT_RUNNER_KEY"] == "fixture-mcp-key"
+runner_server = servers["agent-runner"]
+assert runner_server["type"] == "stdio"
+assert runner_server["args"] == ["mcp"]
+for variable in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY"):
+    assert os.environ[variable] == runner_server["env"][variable]
 for variable in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
     assert os.environ[variable] == "Fixture Author"
 for variable in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):

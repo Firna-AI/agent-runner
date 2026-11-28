@@ -34,9 +34,12 @@ pub(crate) async fn start(
         request.commit_author.as_ref(),
     )
     .await?;
-    let servers =
-        environment::servers(&request.settings, std::mem::take(&mut request.mcp_servers)).await;
-    environment::runner_socket(&mut command, &servers);
+    let servers = environment::servers(
+        &request.settings,
+        std::mem::take(&mut request.mcp_servers),
+        &request.runner_mcp,
+    )
+    .await?;
     let files = storage.temporary()?;
     let profile = files.path().join("profile");
     storage::private_dir(&profile)?;
@@ -106,6 +109,7 @@ pub(crate) async fn start(
     if let Some(conversation) = &request.conversation {
         command.arg("--resume").arg(&conversation.reference);
     }
+    environment::record_agent_environment(&mut command, &request.runner_mcp)?;
     let process = Process::spawn(command, files, storage)?;
     let provider = Claude::new(request, prompts);
     Ok(Session::launch(process, Box::new(provider)))

@@ -86,9 +86,12 @@ pub(crate) async fn start(
         request.commit_author.as_ref(),
     )
     .await?;
-    let servers =
-        environment::servers(&request.settings, std::mem::take(&mut request.mcp_servers)).await;
-    environment::runner_socket(&mut command, &servers);
+    let servers = environment::servers(
+        &request.settings,
+        std::mem::take(&mut request.mcp_servers),
+        &request.runner_mcp,
+    )
+    .await?;
     let files = storage.temporary()?;
     let shared = storage.home("codex")?;
     for name in ["sessions", "archived_sessions"] {
@@ -101,6 +104,7 @@ pub(crate) async fn start(
         .arg("app-server")
         .current_dir(directory)
         .env("CODEX_HOME", files.path());
+    environment::record_agent_environment(&mut command, &request.runner_mcp)?;
     let provider = Codex::new(request, login, directory.to_owned(), prompts);
     let process = Process::spawn(command, files, storage)?;
     Ok(Session::launch(process, Box::new(provider)))

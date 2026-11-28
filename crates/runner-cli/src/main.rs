@@ -1,6 +1,7 @@
 //! Command-line entry point for the agent runner.
 
 mod connection;
+mod git_credential;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -33,12 +34,15 @@ enum Command {
         #[arg(long = "config")]
         settings: PathBuf,
     },
+    /// Supply the current turn's GitHub credential.
+    GitCredential {
+        /// Git helper operation or `token` for the GitHub CLI.
+        operation: String,
+    },
 }
 
 fn main() -> ExitCode {
-    let Cli {
-        command: Command::Run { settings },
-    } = Cli::parse();
+    let cli = Cli::parse();
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -46,8 +50,17 @@ fn main() -> ExitCode {
         eprintln!("[runner-cli] could not start the async runtime");
         return ExitCode::FAILURE;
     };
-    let result = runtime.block_on(run(settings));
+    let exit = match cli.command {
+        Command::Run { settings } => exit(runtime.block_on(run(settings))),
+        Command::GitCredential { operation } => {
+            exit(runtime.block_on(git_credential::run(&operation)))
+        }
+    };
     runtime.shutdown_background();
+    exit
+}
+
+fn exit(result: Result<(), impl std::fmt::Display>) -> ExitCode {
     if let Err(error) = result {
         eprintln!("{error}");
         return ExitCode::FAILURE;
@@ -62,7 +75,11 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     let settings: Settings = toml::from_str(&source).or(Err(Error::Settings("TOML")))?;
     settings.validate()?;
     let shutdown = shutdown()?;
+    let git_credentials = runner_sidecar::git::client::Client::new()
+        .ok()
+        .map(|client| Arc::new(git_credential::Gateway(client)) as _);
     let services = Services {
+        git_credentials,
         stats: Arc::new(SystemStats::default()),
         ..Services::default()
     };

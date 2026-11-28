@@ -29,3 +29,4 @@ runner-files = { version = "0.1.0", path = "crates/runner-files" }
 runner-stats = { version = "0.1.0", path = "crates/runner-stats" }
 runner-update = { version = "0.1.0", path = "crates/runner-update" }
 runner-receiver = { version = "0.1.0", path = "crates/runner-receiver" }
+runner-sidecar = { version = "0.1.0", path = "crates/runner-sidecar" }

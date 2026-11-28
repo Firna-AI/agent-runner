@@ -214,6 +214,10 @@ fn prepare(prompt: Prompt, id: String) -> (Input, Vec<UserInput>) {
             Part::Image(path) => UserInput::LocalImage {
                 path: path.to_string_lossy().into_owned(),
             },
+            Part::Skill(skill) => UserInput::Skill {
+                name: skill.name,
+                path: skill.path,
+            },
         })
         .collect();
     (

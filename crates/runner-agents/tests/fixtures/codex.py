@@ -97,7 +97,7 @@ assert thread["params"]["sandbox"] == "danger-full-access"
 respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["modelProvider"]})
 first = request("turn/start")
 mode = first["params"]["model"]
-assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration", "git-credentials")
+assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration", "git-credentials", "file-inputs")
 assert first["params"]["effort"] == "ultra"
 assert first["params"]["serviceTierForTurn"] == "priority"
 respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
@@ -112,6 +112,16 @@ if mode in ("mcp-registration", "git-credentials"):
         pathlib.Path("git-config-env.json").write_text(json.dumps({
             name: value for name, value in os.environ.items() if name.startswith("GIT_CONFIG_")
         }))
+    turn("turn/completed", thread_id, "turn-one", "completed")
+elif mode == "file-inputs":
+    notify("item/agentMessage/delta", threadId=thread_id, turnId="turn-one", itemId="answer", delta="Reading.")
+    steer = request("turn/steer")
+    assert steer["params"]["expectedTurnId"] == "turn-one"
+    pathlib.Path("codex-file-inputs.json").write_text(json.dumps([
+        frame["params"]["input"] for frame in (first, steer)
+    ]))
+    respond(steer, turnId="turn-one")
+    read_input(steer, thread_id, "turn-one")
     turn("turn/completed", thread_id, "turn-one", "completed")
 elif token_login:
     turn("turn/completed", thread_id, "turn-one", "completed")

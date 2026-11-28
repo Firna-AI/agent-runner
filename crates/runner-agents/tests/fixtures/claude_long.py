@@ -59,6 +59,15 @@ if mode in ("mcp-registration", "git-credentials"):
         }))
     send("result", subtype="success", user_message_uuid=first["uuid"])
     sys.stdin.read()
+elif mode == "file-inputs":
+    send("system", subtype="thinking_tokens")
+    second = receive()
+    pathlib.Path("claude-file-inputs.json").write_text(json.dumps({
+        "prompts": [frame["message"]["content"] for frame in (first, second)],
+        "skill_directory": sys.argv[sys.argv.index("--add-dir") + 1] if "--add-dir" in sys.argv else None,
+    }))
+    send("result", subtype="success", user_message_uuids=[first["uuid"], second["uuid"]])
+    sys.stdin.read()
 elif mode == "drop":
     send("result", subtype="error_during_execution", is_error=True,
          errors=["The connection dropped mid-response. The response above may be incomplete."],

@@ -104,6 +104,9 @@ pub(crate) async fn start(
     if let Some(conversation) = &request.conversation {
         command.arg("--resume").arg(&conversation.reference);
     }
+    if let Some(directory) = &request.skill_directory {
+        command.arg("--add-dir").arg(directory);
+    }
     environment::record_agent_environment(&mut command, &request.runner_mcp)?;
     let process = Process::spawn(command, files, storage)?;
     let provider = Claude::new(request, prompts);

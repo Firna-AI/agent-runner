@@ -36,6 +36,11 @@ When a turn includes a Git credential route, the driver appends the
 runner's HTTPS GitHub helper entries to the agent's Git configuration.
 The helper uses the same private socket and process key.
 
+Both drivers use the checked attachment paths and metadata provided by
+`runner-core`. Codex also receives eligible images and selected skills
+as structured input. Claude receives the original message text and uses
+the extra skill directory when core supplies one.
+
 ## Quick Start
 
 ```bash

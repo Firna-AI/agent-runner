@@ -114,7 +114,8 @@ pub(in crate::codex) enum {name} {{
 
 
 client = load("ClientRequest")["definitions"]
-request = HEADER + "use runner_core::protocol::sensitive::SensitiveString;\n"
+request = HEADER + "use std::path::PathBuf;\n\n"
+request += "use runner_core::protocol::sensitive::SensitiveString;\n"
 request += "use serde::Serialize;\nuse serde_json::Value;\n\n"
 for name, schema, selection in [
     ("InitializeParams", client["InitializeParams"], "clientInfo capabilities:InitializeCapabilities"),
@@ -135,6 +136,7 @@ for name, schema, selection in [
 request += variants("UserInput", definition("TurnStartParams", "UserInput"), {
     "text": "text text_elements:Vec<Value>",
     "localImage": "path",
+    "skill": "name path:PathBuf",
 }, "Serialize")
 request += variants("LoginAccountParams", load("LoginAccountParams"), {"apiKey": "apiKey:SensitiveString"}, "Serialize")
 for name, value in [("AskForApproval","never"), ("SandboxMode","danger-full-access")]:

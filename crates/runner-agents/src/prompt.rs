@@ -2,12 +2,14 @@
 
 use std::path::PathBuf;
 
+use runner_core::file_service::{AttachmentKind, CodexSkillInput, ResolvedAttachment};
 use runner_core::protocol::ids::{AttachmentId, MessageId, NoticeId};
 use runner_core::{AgentError, AgentInput};
 use serde::Serialize;
 use tokio::fs;
 
 const ATTACHMENT_INSTRUCTION: &str = "The sender attached these files. Read each file, or the parts of a large file that you need, before you answer.";
+const MAX_CODEX_IMAGE_BYTES: u64 = 25_000_000;
 
 #[derive(Clone)]
 pub(crate) struct Prompts {
@@ -23,6 +25,7 @@ pub(crate) struct Prompt {
 pub(crate) enum Part {
     Text(String),
     Image(PathBuf),
+    Skill(CodexSkillInput),
 }
 
 impl Prompt {
@@ -31,7 +34,7 @@ impl Prompt {
             .iter()
             .filter_map(|part| match part {
                 Part::Text(text) => Some(text.as_str()),
-                Part::Image(_) => None,
+                Part::Image(_) | Part::Skill(_) => None,
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -45,6 +48,20 @@ struct Attachment {
     name: String,
     media_type: String,
     size_bytes: u64,
+    #[serde(skip)]
+    kind: AttachmentKind,
+}
+
+impl From<ResolvedAttachment> for Attachment {
+    fn from(file: ResolvedAttachment) -> Self {
+        Self {
+            path: file.path,
+            name: file.name,
+            media_type: file.media_type,
+            size_bytes: file.size_bytes.get(),
+            kind: file.kind,
+        }
+    }
 }
 
 impl Prompts {
@@ -54,13 +71,27 @@ impl Prompts {
             .as_ref()
             .map(|message| vec![Part::Text(message.text.clone())])
             .unwrap_or_default();
-        if !input.attachments.is_empty() {
+        if let Some(skills) = input.codex_skills {
+            parts.extend(skills.into_iter().map(Part::Skill));
+        }
+        let files = match input.resolved_attachments {
+            Some(files) => files.into_iter().map(Attachment::from).collect(),
+            None => {
+                let mut files = Vec::with_capacity(input.attachments.len());
+                for id in &input.attachments {
+                    files.push(self.attachment(id).await?);
+                }
+                files
+            }
+        };
+        if !files.is_empty() {
             parts.push(Part::Text(ATTACHMENT_INSTRUCTION.to_owned()));
-            for id in &input.attachments {
-                let file = self.attachment(id).await?;
+            for file in files {
                 let description = serde_json::to_string(&file).or(Err(AgentError::Failed))?;
                 parts.push(Part::Text(format!("Attached file: {description}")));
-                if file.media_type.starts_with("image/") && file.size_bytes <= 25_000_000 {
+                if file.kind == AttachmentKind::CodexImage
+                    && file.size_bytes <= MAX_CODEX_IMAGE_BYTES
+                {
                     parts.push(Part::Image(file.path));
                 }
             }
@@ -109,13 +140,18 @@ impl Prompts {
                 return Err(AgentError::Failed);
             }
             let path = entry.path();
+            let media_type = mime_guess::from_path(&path).first_or_octet_stream();
+            let kind = if media_type.type_() == "image" {
+                AttachmentKind::CodexImage
+            } else {
+                AttachmentKind::File
+            };
             attachment = Some(Attachment {
-                media_type: mime_guess::from_path(&path)
-                    .first_or_octet_stream()
-                    .to_string(),
+                media_type: media_type.to_string(),
                 name: entry.file_name().to_string_lossy().into_owned(),
                 size_bytes: entry.metadata().await.or(Err(AgentError::Failed))?.len(),
                 path,
+                kind,
             });
         }
         attachment.ok_or(AgentError::Failed)

@@ -91,11 +91,20 @@ impl Host {
 
     pub(crate) fn configured(
         disk: Arc<dyn Disk>,
+        services: Services,
+        configure: impl FnOnce(&mut Settings),
+    ) -> Self {
+        Self::with_clock(disk, services, None, configure)
+    }
+
+    pub(crate) fn with_clock(
+        disk: Arc<dyn Disk>,
         mut services: Services,
+        custom_clock: Option<Arc<dyn Clock>>,
         configure: impl FnOnce(&mut Settings),
     ) -> Self {
         let clock = Arc::new(TestClock(Semaphore::new(0)));
-        services.clock = clock.clone();
+        services.clock = custom_clock.unwrap_or_else(|| clock.clone());
         let (pipes, input) = mpsc::unbounded_channel();
         let connector = Arc::new(Pipes(Mutex::new(input)));
         let mut settings = Settings {

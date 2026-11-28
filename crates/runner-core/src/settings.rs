@@ -122,11 +122,16 @@ pub struct Gate {
 /// Self-update settings for the update service.
 #[derive(Clone, Deserialize)]
 pub struct UpdateSettings {
-    /// Whether update checks are allowed.
+    /// Whether self-update is enabled.
     #[serde(default = "enabled")]
     pub enabled: bool,
     /// Configured signed release feed.
     pub feed_url: Option<String>,
+    /// Install folder for active and staged releases.
+    pub root: Option<PathBuf>,
+    /// Maximum time before the first valid welcome of a trial release.
+    #[serde(default = "confirm_seconds")]
+    pub confirm_seconds: u64,
 }
 
 impl Default for UpdateSettings {
@@ -134,8 +139,14 @@ impl Default for UpdateSettings {
         Self {
             enabled: true,
             feed_url: None,
+            root: None,
+            confirm_seconds: confirm_seconds(),
         }
     }
+}
+
+fn confirm_seconds() -> u64 {
+    600
 }
 
 fn enabled() -> bool {

@@ -12,6 +12,7 @@ mod priority;
 mod reports;
 mod steering;
 mod turn;
+mod update;
 
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -38,6 +39,7 @@ use crate::state::{Change, Journal};
 
 use self::engine::Engine;
 use self::priority::Commands;
+use self::update::UpdateRun;
 
 /// A host's signal to stop active turns and flush their durable ends.
 pub type Shutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -92,6 +94,7 @@ pub(crate) struct Shared {
     pub(crate) journal: Journal,
     pub(crate) commands: Commands,
     offers: Vec<AgentOffer>,
+    update: UpdateRun,
 }
 
 #[async_trait]
@@ -106,40 +109,59 @@ impl Runner for Runtime {
         } = *self;
         let journal = Journal::open(disk, StreamId::new(Uuid::new_v4().to_string())?).await?;
         let offers = services.driver.offers();
+        let update = UpdateRun::start(&settings, &*services.updater).await?;
         let shared = Arc::new(Shared {
             settings,
             services,
             journal,
             commands: Commands::default(),
             offers,
+            update,
         });
         let hello = shared.hello(release).await?;
-        let (inbox, commands) = mpsc::unbounded_channel();
-        let (stop_engine, stopped) = watch::channel(false);
-        let (drain_link, drain) = watch::channel(false);
-        let link = Link {
-            shared: shared.clone(),
-            connector,
-            hello,
-            engine: inbox,
-            stop_engine: stop_engine.clone(),
-        }
-        .run(drain);
-        let engine = Engine::new(shared.clone()).run(commands, shutdown, stopped);
-        tokio::pin!(link, engine);
-        tokio::select! {
-            result = &mut link => {
-                stop_engine.send_replace(true);
-                let engine_result = engine.await;
-                result.and(engine_result)
-            }
-            result = &mut engine => {
-                drain_link.send_replace(true);
-                tokio::select! {
-                    link_result = &mut link => result.and(link_result),
-                    _ = shared.services.clock.sleep(Duration::from_secs(1)) => result,
+        let mut shutdown = shutdown;
+        let run = async {
+            loop {
+                let result = {
+                    let (inbox, commands) = mpsc::unbounded_channel();
+                    let (stop_engine, stopped) = watch::channel(false);
+                    let (drain_link, drain) = watch::channel(false);
+                    let link = Link {
+                        shared: shared.clone(),
+                        connector: connector.clone(),
+                        hello: hello.clone(),
+                        engine: inbox,
+                        stop_engine: stop_engine.clone(),
+                    }
+                    .run(drain);
+                    let engine = Engine::new(shared.clone()).run(commands, &mut shutdown, stopped);
+                    tokio::pin!(link, engine);
+                    tokio::select! {
+                        result = &mut link => {
+                            stop_engine.send_replace(true);
+                            let engine_result = engine.await;
+                            result.and(engine_result)
+                        }
+                        result = &mut engine => {
+                            drain_link.send_replace(true);
+                            tokio::select! {
+                                link_result = &mut link => result.and(link_result),
+                                _ = shared.services.clock.sleep(Duration::from_secs(1)) => result,
+                            }
+                        }
+                    }
+                };
+                result?;
+                if !shared.swap_after_drain(&mut shutdown).await? {
+                    return Ok(());
                 }
             }
+        };
+        tokio::select! {
+            biased;
+            result = shared.update_deadline() => result,
+            result = run => shared.update.finish(result),
+            result = shared.periodic_updates() => result,
         }
     }
 }
@@ -160,10 +182,7 @@ impl Shared {
                 capabilities.push(Capability::Known(capability));
             }
         }
-        if cfg!(target_os = "linux")
-            && self.settings.update.enabled
-            && self.services.updater.available()
-        {
+        if self.update.enabled {
             capabilities.push(Capability::Known(KnownCapability::Update));
         }
         Ok(Hello {

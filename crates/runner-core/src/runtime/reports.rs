@@ -6,7 +6,7 @@ use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::{ExtensionCommand, ExtensionEvent};
 use runner_protocol::files::reports::ReportRefresh;
 use runner_protocol::ids::CommandId;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::error::Error;
 use crate::link::Negotiated;
@@ -19,13 +19,14 @@ pub(super) enum ReportJob {
     Initial(Arc<Negotiated>),
     Refresh(ReportRefresh, Arc<Negotiated>),
     Stats,
-    Update,
+    Update(CommandId),
     Extension(ExtensionCommand, Arc<Negotiated>),
 }
 
 pub(super) async fn run_jobs(
     shared: Arc<Shared>,
     mut jobs: mpsc::UnboundedReceiver<ReportJob>,
+    pending: watch::Sender<usize>,
 ) -> Result<(), Error> {
     while let Some(job) = jobs.recv().await {
         match job {
@@ -34,15 +35,14 @@ pub(super) async fn run_jobs(
                 shared.file_reports(negotiated, Some(command)).await?
             }
             ReportJob::Stats => shared.stats().await?,
-            ReportJob::Update => {
-                if shared.services.updater.check().await.is_err() {
-                    shared.service_warning(None).await?;
-                }
+            ReportJob::Update(id) => {
+                shared.check_update(Some(id)).await?;
             }
             ReportJob::Extension(command, negotiated) => {
                 shared.extension_command(&negotiated, command).await?
             }
         }
+        pending.send_modify(|count| *count -= 1);
     }
     Ok(())
 }

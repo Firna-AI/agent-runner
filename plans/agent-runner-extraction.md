@@ -470,6 +470,26 @@ depends on `runner-core`.
 - My call: the updater never replaces the sidecar. Reason: the sidecar runs
   outside the trust boundary of the agents, under another owner.
 
+### Linux self-update
+
+- My call, 28 November 2026: the builder embeds a short Ed25519 key list at
+  compile time. An empty list leaves the updater unavailable. Reason: the
+  release signer chooses trusted code without a runtime key override.
+- My call, 28 November 2026: the owner-controlled install root uses versioned
+  directories and one atomic `current` symlink. The owner copies staged
+  bytes into a private directory and verifies them there. Reason: staging
+  can change during apply and a crash must leave a complete release active.
+- My call, 28 November 2026: an install-owner control copy handles rollback
+  before dispatching to a newer confirmed build's verifier. Reason: recovery
+  must work after an exec failure and apply must follow key rotation.
+- My call, 28 November 2026: the runner persists the accepted protocol list
+  with the receipt for its trial. A first check without a recorded `welcome`
+  can inspect the manifest and stages only after a valid `welcome`. Reason:
+  startup stays independent of downloads and apply needs the last list.
+- My call, 28 November 2026: the core waits for admitted commands and active
+  turns to finish before attempting an idle swap. It polls for staging after
+  the idle interval so a separate `update check` can trigger the swap.
+
 ## Milestone 1: Documentation and protocol
 
 Depends on: none
@@ -646,14 +666,18 @@ Depends on: 12
 
 Depends on: 6
 
-- [ ] Check the manifest, download changed parts, and stage them (F20).
-- [ ] Apply at the next start, go back after a failed start, and swap when
-      idle.
-- [ ] Go back when a new release gets no `welcome` in time (F34).
-- [ ] Check the signed manifest against the keys of the build before any
+- [x] Check the manifest, download changed parts, and stage them (F20).
+      Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Apply at the next start, go back after a failed start, and swap when
+      idle. Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Go back when a new release gets no `welcome` in time (F34).
+      Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Check the signed manifest against the keys of the build before any
       downloaded code runs (Decision 7 D).
-- [ ] Add the setting that turns self-update off, for a host that ships
+      Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Add the setting that turns self-update off, for a host that ships
       the runner (Decision 7 H).
+      Branch: `calummoore/updates-signed-self-update-75ee`.
 
 ## Milestone 16: Provider features and measure tool
 

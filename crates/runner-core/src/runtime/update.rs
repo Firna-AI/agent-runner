@@ -1,0 +1,225 @@
+//! Schedule update checks and coordinate trial starts and idle swaps.
+
+use std::future::pending;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use runner_protocol::handshake::ProtocolVersion;
+use runner_protocol::ids::CommandId;
+use tokio::sync::{mpsc, watch};
+
+use crate::error::Error;
+use crate::settings::Settings;
+use crate::update::{CheckOutcome, SwapError, UpdateError, Updater};
+
+use super::reports::ReportJob;
+use super::{Shared, Shutdown};
+
+const CHECK_INTERVAL: Duration = Duration::from_secs(600);
+const IDLE_TIME: Duration = Duration::from_secs(120);
+const STAGED_POLL: Duration = Duration::from_secs(5);
+
+pub(super) struct UpdateRun {
+    pub(super) enabled: bool,
+    trial: bool,
+    welcome: watch::Sender<WelcomePhase>,
+    swap_requested: AtomicBool,
+    swap_attempted: AtomicBool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum WelcomePhase {
+    Waiting,
+    Received,
+    Recorded,
+}
+
+impl UpdateRun {
+    pub(super) async fn start(settings: &Settings, updater: &dyn Updater) -> Result<Self, Error> {
+        let supported = cfg!(target_os = "linux") && settings.update.enabled;
+        let enabled = supported && updater.available();
+        let trial = supported
+            && updater
+                .pending_confirmation()
+                .await
+                .or(Err(Error::UpdateStartup))?;
+        Ok(Self {
+            enabled,
+            trial,
+            welcome: watch::Sender::new(WelcomePhase::Waiting),
+            swap_requested: AtomicBool::new(false),
+            swap_attempted: AtomicBool::new(false),
+        })
+    }
+
+    async fn first_welcome(&self, phase: WelcomePhase) {
+        let mut welcome = self.welcome.subscribe();
+        let _ = welcome.wait_for(|&value| value >= phase).await;
+    }
+
+    pub(super) fn finish(&self, result: Result<(), Error>) -> Result<(), Error> {
+        result?;
+        if self.trial && *self.welcome.borrow() != WelcomePhase::Recorded {
+            return Err(Error::UpdateStartup);
+        }
+        Ok(())
+    }
+
+    pub(super) fn request_swap(&self) {
+        self.swap_requested.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Shared {
+    pub(crate) fn update_received_welcome(&self) {
+        self.update.welcome.send_if_modified(|phase| {
+            if *phase == WelcomePhase::Waiting {
+                *phase = WelcomePhase::Received;
+                return true;
+            }
+            false
+        });
+    }
+
+    pub(crate) async fn update_welcome(&self, accepted: &[ProtocolVersion]) -> Result<(), Error> {
+        if self.update.enabled || self.update.trial {
+            match self.services.updater.welcome(accepted).await {
+                Ok(()) => {
+                    self.update.welcome.send_replace(WelcomePhase::Recorded);
+                }
+                Err(_)
+                    if self.update.trial
+                        && *self.update.welcome.borrow() != WelcomePhase::Recorded =>
+                {
+                    return Err(Error::UpdateStartup);
+                }
+                Err(error) => self.update_warning(error, None).await?,
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn update_deadline(&self) -> Result<(), Error> {
+        if self.update.trial {
+            let timeout = Duration::from_secs(self.settings.update.confirm_seconds);
+            tokio::select! {
+                biased;
+                _ = self.update.first_welcome(WelcomePhase::Received) => {},
+                _ = self.services.clock.sleep(timeout) => return Err(Error::UpdateConfirmation),
+            }
+        }
+        pending().await
+    }
+
+    pub(super) async fn periodic_updates(&self) -> Result<(), Error> {
+        if !self.update.enabled {
+            return pending().await;
+        }
+        let (errors, mut warnings) = watch::channel(None);
+        let checks = async {
+            let mut welcomed = false;
+            loop {
+                let awaiting = match self.services.updater.check_release().await {
+                    Ok(result) => matches!(result, CheckOutcome::AwaitingWelcome),
+                    Err(error) => {
+                        errors.send_replace(Some(error));
+                        false
+                    }
+                };
+                if awaiting && !welcomed {
+                    tokio::select! {
+                        _ = self.update.first_welcome(WelcomePhase::Recorded) => welcomed = true,
+                        _ = self.services.clock.sleep(CHECK_INTERVAL) => {},
+                    }
+                } else {
+                    self.services.clock.sleep(CHECK_INTERVAL).await;
+                }
+            }
+        };
+        let report_warnings = async {
+            while warnings.changed().await.is_ok() {
+                let warning = *warnings.borrow_and_update();
+                if let Some(error) = warning {
+                    self.update_warning(error, None).await?;
+                }
+            }
+            Ok(())
+        };
+        tokio::select! {
+            result = checks => result,
+            result = report_warnings => result,
+        }
+    }
+
+    pub(super) async fn check_update(&self, id: Option<CommandId>) -> Result<CheckOutcome, Error> {
+        match self.services.updater.check_release().await {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                self.update_warning(error, id).await?;
+                Ok(CheckOutcome::Complete)
+            }
+        }
+    }
+
+    pub(super) async fn idle_update(&self) -> Result<(), Error> {
+        if !self.update.enabled || self.update.swap_attempted.load(Ordering::Relaxed) {
+            return pending().await;
+        }
+        self.update.first_welcome(WelcomePhase::Recorded).await;
+        self.services.clock.sleep(IDLE_TIME).await;
+        let mut warned = false;
+        loop {
+            match self.services.updater.staged().await {
+                Ok(true) => return Ok(()),
+                Ok(false) => warned = false,
+                Err(error) if !warned => {
+                    self.update_warning(error, None).await?;
+                    warned = true;
+                }
+                Err(_) => {}
+            }
+            self.services.clock.sleep(STAGED_POLL).await;
+        }
+    }
+
+    pub(super) async fn swap_after_drain(&self, shutdown: &mut Shutdown) -> Result<bool, Error> {
+        if !self.update.swap_requested.swap(false, Ordering::Relaxed) {
+            return Ok(false);
+        }
+        self.update.swap_attempted.store(true, Ordering::Relaxed);
+        tokio::select! {
+            biased;
+            _ = shutdown => return Ok(false),
+            _ = std::future::ready(()) => {},
+        }
+        match self.services.updater.swap().await {
+            Ok(never) => match never {},
+            Err(SwapError::Changed) => Err(Error::UpdateStartup),
+            Err(SwapError::Unchanged) => {
+                self.update_warning(UpdateError::Failed, None).await?;
+                Ok(true)
+            }
+        }
+    }
+
+    async fn update_warning(&self, error: UpdateError, id: Option<CommandId>) -> Result<(), Error> {
+        let (code, message) = match error {
+            UpdateError::Refused => ("update_refused", "The runner refused the release."),
+            UpdateError::Failed => ("update_failed", "The runner could not complete the update."),
+        };
+        self.warn(code, message, None, id).await
+    }
+}
+
+/// Counts queued and running report commands until their work is complete.
+pub(super) struct ReportQueue {
+    pub(super) queue: mpsc::UnboundedSender<ReportJob>,
+    pub(super) pending: watch::Sender<usize>,
+}
+
+impl ReportQueue {
+    pub(super) fn send(&self, job: ReportJob) -> Result<(), Error> {
+        self.pending.send_modify(|count| *count += 1);
+        self.queue.send(job).or(Err(Error::Task))
+    }
+}

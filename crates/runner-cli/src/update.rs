@@ -1,0 +1,112 @@
+//! Compose Linux release updates and expose the check and apply commands.
+
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+use runner_update::Error;
+
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
+#[cfg(target_os = "linux")]
+use std::process::Command;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+
+#[cfg(target_os = "linux")]
+use runner_core::protocol::handshake::Release;
+#[cfg(target_os = "linux")]
+use runner_core::{Services, Settings, Updater};
+#[cfg(target_os = "linux")]
+use runner_update::{ApplyStatus, CheckStatus, ReleaseUpdater};
+
+#[cfg(target_os = "linux")]
+use crate::{load_settings, release};
+
+#[derive(Args)]
+pub(crate) struct UpdateArgs {
+    #[command(subcommand)]
+    operation: Operation,
+}
+
+#[derive(Subcommand)]
+enum Operation {
+    /// Check the feed and stage a newer signed release.
+    Check {
+        /// Path to the runner's TOML settings file.
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Apply a staged release or restore the previous release after a failed start.
+    Apply {
+        /// Path to the runner's TOML settings file.
+        #[arg(long)]
+        config: PathBuf,
+    },
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn configure(
+    settings: &mut Settings,
+    release: Release,
+    config: PathBuf,
+    services: &mut Services,
+) -> Result<(), runner_core::Error> {
+    if settings.agents.claude.path.is_none() || settings.agents.codex.path.is_none() {
+        let (claude, codex) = ReleaseUpdater::bundled_programs(&settings.update, &release)
+            .or(Err(runner_core::Error::Settings("update.root")))?;
+        settings.agents.claude.path = settings.agents.claude.path.take().or(claude);
+        settings.agents.codex.path = settings.agents.codex.path.take().or(codex);
+    }
+    if let Some(updater) = ReleaseUpdater::configured(&settings.update, release, config)
+        .or(Err(runner_core::Error::Settings("update")))?
+    {
+        services.updater = Arc::new(updater);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
+    let (config, apply) = match args.operation {
+        Operation::Check { config } => (config, false),
+        Operation::Apply { config } => (config, true),
+    };
+    let settings = load_settings(&config).await.or(Err(Error::Configuration))?;
+    let updater = ReleaseUpdater::configured(&settings.update, release(), config.clone())?
+        .filter(Updater::available)
+        .ok_or(Error::Disabled)?;
+    if apply {
+        match updater.apply().await? {
+            ApplyStatus::Activated => println!("Activated the staged release."),
+            ApplyStatus::Unchanged => println!("No newer staged release."),
+            ApplyStatus::RolledBack => println!("Restored the previous release."),
+            ApplyStatus::UseCurrent(executable) => {
+                let running = std::env::current_exe().or(Err(Error::Process))?;
+                if executable.canonicalize().or(Err(Error::Process))? == running {
+                    return Err(Error::Build);
+                }
+                let _error = Command::new(executable)
+                    .args(["update", "apply", "--config"])
+                    .arg(config)
+                    .exec();
+                return Err(Error::Process);
+            }
+        }
+    } else {
+        match updater.check_now().await? {
+            CheckStatus::Current => println!("The current release is up to date."),
+            CheckStatus::Staged => println!("Staged a verified release."),
+            CheckStatus::AwaitingWelcome => {
+                println!("Waiting for the backend to confirm its supported protocol versions.")
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
+    let (Operation::Check { config } | Operation::Apply { config }) = args.operation;
+    let _ = config;
+    Err(Error::Disabled)
+}

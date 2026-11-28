@@ -15,6 +15,12 @@ connects to the backend with the configured transport. This build uses an
 in-process agent that echoes input. It can exercise the protocol and
 durable turn state from a local host or test backend.
 
+`agent-runner update check --config <file>` stages a signed release on
+Linux. `agent-runner update apply --config <file>` activates it as the
+install owner or restores the previous release after a failed start.
+The [updater README](../runner-update/README.md#quick-start) shows how to
+configure the install root and supervisor.
+
 The binary prints its name and package version with `--version`.
 
 ## Quick Start
@@ -54,6 +60,7 @@ cargo test --locked -p runner-cli
 
 - [Run command](src/main.rs) loads settings and composes the runner.
 - [Connector](src/connection.rs) selects and opens the configured transport.
+- [Update commands](src/update.rs) compose the signed release service.
 
 ### Related Docs
 

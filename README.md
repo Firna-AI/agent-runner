@@ -32,8 +32,8 @@ The runner:
 
 The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-receiver` are built. `runner-core` and `agent-runner run` support
-an in-process fake agent. The remaining crates hold skeletons. The docs
-below state the requirements of each crate.
+an in-process fake agent. `runner-update` supports signed Linux releases.
+The docs below state the requirements of each crate.
 
 ## Crates
 
@@ -61,7 +61,7 @@ the transport. It never depends on `runner-core`.
 | `agent-runner run --config <file>` | Runs the runner with the settings of a TOML file. |
 | `agent-runner mcp` | The stdio MCP server that each agent process starts. It serves secret runs and backend tools. |
 | `agent-runner git-credential` | The Git credential helper of each agent process. |
-| `agent-runner update check`, `agent-runner update apply` | Stage a newer signed release, and make it active. |
+| `agent-runner update check --config <file>`, `agent-runner update apply --config <file>` | Stage a newer signed release, and make it active. |
 | `agent-runner measure` | Times the first agent start with a login that a developer gives. |
 | `agent-runner-sidecar` | Runs the credential sidecar. |
 

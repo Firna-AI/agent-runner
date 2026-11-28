@@ -105,9 +105,11 @@ impl Link {
             result = self.handshake(&*transport) => result?,
         };
         let through = welcome.confirmed_through;
+        let accepted = welcome.accepted_protocol_versions.clone();
         let negotiated = Arc::new(Negotiated::new(&self.hello, welcome, dropped_tools)?);
+        self.shared.update_received_welcome();
         backoff.reset();
-        if self
+        let rotated = self
             .shared
             .journal
             .welcome(
@@ -115,8 +117,9 @@ impl Link {
                 through,
                 self.shared.services.clock.now()?,
             )
-            .await?
-        {
+            .await?;
+        self.shared.update_welcome(&accepted).await?;
+        if rotated {
             return Ok(Exit::Rotate);
         }
         if !*recovered {
@@ -180,6 +183,9 @@ impl Link {
                     });
                 }
                 message => {
+                    if self.engine.is_closed() {
+                        return pending().await;
+                    }
                     let command = IncomingCommand::from_frame(&frame, message);
                     if self.shared.receive_command(&command)? {
                         let _ = self

@@ -23,6 +23,7 @@ use crate::error::{Error, ServiceError};
 use crate::fake::FakeDriver;
 use crate::filter::OutputFilter;
 use crate::settings::RootSettings;
+use crate::update::Updater;
 
 /// Time used for event timestamps, reconnect delays, and shutdown.
 #[cfg_attr(test, unimock::unimock(api = ClockMock))]
@@ -151,15 +152,6 @@ pub trait StatsReader: Send + Sync {
         roots: &[RootSettings],
         at: Timestamp,
     ) -> Result<StatsUpdated, ServiceError>;
-}
-
-/// Perform an on-demand update check.
-#[async_trait]
-pub trait Updater: Send + Sync {
-    /// Whether the implementation can check for an update on this host.
-    fn available(&self) -> bool;
-    /// Check for updates. Install and signature policy belong to the implementation.
-    async fn check(&self) -> Result<(), ServiceError>;
 }
 
 /// Turn information that a negotiated extension can use at agent start.

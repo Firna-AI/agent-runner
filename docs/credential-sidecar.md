@@ -159,10 +159,11 @@ forwards only these routes relative to those bases:
   and removes the routed origins from the account check answer. So Codex
   stays on the gateway.
 - The sidecar sends back only allowed response headers, with no cookie.
-  No response header and no error body carries a real login.
-- Request bodies and answers pass unchanged. An answer streams as it
-  arrives. When the agent program closes its connection, the sidecar
-  cancels the upstream request.
+  It masks provider credentials in those headers and in error bodies.
+  For OAuth, it masks both the access token and the refresh token.
+- Request bodies and successful response bodies pass unchanged. An
+  answer streams as it arrives. When the agent program closes its
+  connection, the sidecar cancels the upstream request.
 - The sidecar adds no model filter, no rate limit, and no limit on an
   answer. Reason: subagents send requests in parallel, and agents choose
   their own models.

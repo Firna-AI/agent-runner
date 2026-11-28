@@ -9,7 +9,8 @@ use futures_util::{StreamExt as _, stream};
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 
-use super::support::{Server, api_key_logins, client, gateway, token};
+use super::oauth_tests::seed;
+use super::support::{FUTURE, Server, api_key_logins, client, gateway, private_file, token};
 
 #[tokio::test]
 async fn forwards_a_live_answer_and_cancels_it_on_disconnect() {
@@ -111,5 +112,43 @@ async fn upstream_errors_mask_credentials_across_chunks_and_headers() {
     assert_eq!(
         response.text().await.unwrap(),
         r#"{"error":"[redacted]","escaped":"[redacted]","keep":true}"#
+    );
+}
+
+#[tokio::test]
+async fn forwarded_oauth_error_masks_access_and_refresh_tokens() {
+    let upstream = Server::start(Router::new().fallback(|| async {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("x-request-id", "fixture-access/fixture-refresh")],
+            r#"{"access":"fixture-access","refresh":"fixture-refresh"}"#,
+        )
+    }))
+    .await;
+    let dir = TempDir::new().unwrap();
+    private_file(
+        &dir.path().join("claude.json"),
+        seed("fixture-access", "fixture-refresh", FUTURE).to_string(),
+    );
+    let address = upstream.url();
+    let settings = format!(
+        "\n[[logins]]\nid = 'claude-oauth'\nagent = 'claude'\nkind = 'token'\n\
+         token_file = 'claude.json'\nrefresh_url = '{address}/refresh'\nupstream = '{address}'\n"
+    );
+    let sidecar = gateway(&dir, &settings).await;
+    let response = client()
+        .post(format!("{}/v1/model/claude/v1/messages", sidecar.url()))
+        .bearer_auth(token("sk-ant-oat01-", "claude", "claude-oauth", None))
+        .header("user-agent", "claude-cli/1")
+        .header("anthropic-beta", "claude-code-20250219, oauth-2025-04-20")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["x-request-id"], "[redacted]/[redacted]");
+    assert_eq!(
+        response.text().await.unwrap(),
+        r#"{"access":"[redacted]","refresh":"[redacted]"}"#
     );
 }

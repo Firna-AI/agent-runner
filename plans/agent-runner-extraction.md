@@ -422,6 +422,23 @@ depends on `runner-core`.
   Reason: the sidecar then needs no call to the backend for each request.
 - A Milestone 10 TODO checks which token prefixes `claude` and `codex` need,
   as Conductive passes a token with the prefix of the real login kind.
+- My call, 28 November 2026: the operator provisions private TOML settings
+  and one locked JSON file per OAuth login. Each rotation saves both
+  credentials before new requests can use the grant. The refresh job
+  finishes even if the request that started it disconnects.
+- My call, 28 November 2026: validate each bounded upload before forwarding
+  it. Pass the original bytes and stream the provider's answer. An omitted Codex
+  `background` field uses the provider's foreground default.
+- My call, 28 November 2026: use signed claims backed by protocol types
+  and the same codec for issuance and verification. Model and Git
+  requests meet at the authorization point for a future revoke check.
+- My call, 28 November 2026: set ChatGPT routing from the configured
+  account's authenticated metadata. Provider destinations use HTTPS.
+  Custom endpoints hold their own origin, and numeric loopback supports
+  local test upstreams. The HTTP client follows no redirects.
+- My call, 28 November 2026: use `POST /v1/git/credential` with the turn
+  bearer and respond with a JSON token. Use HTTP 204 for a token without a
+  GitHub login claim. The helper uses the runner server's process key.
 
 ### Secrets
 
@@ -593,15 +610,20 @@ Depends on: 6
 
 Depends on: 6
 
-- [ ] Check the token prefixes that `claude` and `codex` need.
-- [ ] Check the signature, the expiry, the agent, and the login of each
-      turn token.
-- [ ] Proxy Anthropic and OpenAI requests with the real login.
-- [ ] Refresh the Claude and ChatGPT OAuth tokens.
-- [ ] Document how logins and their first sign-in reach the sidecar, in
-      `docs/credential-sidecar.md`.
+- [x] Check the token prefixes that `claude` and `codex` need. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Check the signature, the expiry, the agent, and the login of each
+      turn token. Branch: `calummoore/sidecar-credential-gateway-knml`.
+- [x] Proxy Anthropic and OpenAI requests with the real login. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Refresh the Claude and ChatGPT OAuth tokens. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Document how logins and their first sign-in reach the sidecar, in
+      `docs/credential-sidecar.md`. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
 - [ ] Add the token revoke that Decision 9 chooses.
-- [ ] Add the GitHub credential helper, in the sidecar (F19 Side).
+- [ ] Add the GitHub credential helper, in the sidecar (F19 Side). Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
 
 ## Milestone 11: Secrets
 

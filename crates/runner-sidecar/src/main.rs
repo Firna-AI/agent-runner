@@ -1,14 +1,47 @@
 //! Entry point for the agent runner credential sidecar.
 
-use std::env;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-fn main() -> ExitCode {
-    if env::args_os().skip(1).eq(["--version"]) {
-        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
+use clap::Parser;
+use runner_sidecar::Gateway;
+use runner_sidecar::error::Error;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
 
-    eprintln!("Use `{} --version`.", env!("CARGO_BIN_NAME"));
-    ExitCode::FAILURE
+#[derive(Parser)]
+#[command(
+    name = "agent-runner-sidecar",
+    version,
+    about = "Serve the credential gateway"
+)]
+struct Cli {
+    /// Path to the sidecar's private TOML settings.
+    #[arg(long)]
+    config: PathBuf,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Result<(), Error> {
+    let gateway = Gateway::load(&cli.config).await?;
+    let listener = TcpListener::bind(gateway.listen())
+        .await
+        .or(Err(Error::Listener))?;
+    let mut interrupt = signal(SignalKind::interrupt()).or(Err(Error::Listener))?;
+    let mut terminate = signal(SignalKind::terminate()).or(Err(Error::Listener))?;
+    gateway
+        .serve(listener, async move {
+            tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+        })
+        .await
 }

@@ -5,6 +5,7 @@ mod disk;
 mod error;
 mod fake;
 mod filter;
+pub mod git_credentials;
 mod link;
 mod runtime;
 mod services;

@@ -23,6 +23,12 @@ fn normalizes_lone_surrogates_without_changing_pairs() {
     assert_eq!(detail, "a�😀�b");
     assert_eq!(detail.len(), 12);
 
+    let after_quote = repair_lone_surrogates(br#""\"\udbff""#);
+    assert_eq!(
+        serde_json::from_slice::<String>(&after_quote).unwrap(),
+        "\"�"
+    );
+
     let unchanged = br#"\udc00 ["\\ud800","\uDbFf\uDc00","\ud8zz"]"#;
     assert!(matches!(
         repair_lone_surrogates(unchanged),

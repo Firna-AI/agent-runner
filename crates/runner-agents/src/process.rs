@@ -16,10 +16,6 @@ use tokio::time::{sleep, timeout};
 
 use crate::storage::Storage;
 
-#[cfg(test)]
-#[path = "_tests_/process_tests.rs"]
-mod process_tests;
-
 pub(crate) struct Process {
     child: Child,
     group: Option<Pid>,

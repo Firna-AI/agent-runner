@@ -98,10 +98,10 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
             "claude-session",
             "note-1",
             "assistant-1=hello ",
-            "assistant-1=world",
+            "assistant-1=world�",
             "tool-running",
             "tool-done",
-            "assistant-1=hello world (first-message)",
+            "assistant-1=hello world� (first-message)",
         ]
     );
     let profile = PathBuf::from(fs::read_to_string(dir.path().join("profile-path")).unwrap());

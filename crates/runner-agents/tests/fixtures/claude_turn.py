@@ -81,13 +81,13 @@ for event in (
     {"type": "message_start", "message": {"id": "assistant-1"}},
     {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
     {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hello "}},
-    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "world"}},
+    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "world\udfff"}},
     {"type": "message_stop"},
 ):
     send("stream_event", event=event, user_message_uuid=uid)
 send("assistant", user_message_uuid=uid, message={
     "id": "assistant-1", "content": [
-        {"type": "text", "text": "hello world"},
+        {"type": "text", "text": "hello world�"},
         {"type": "tool_use", "id": "tool-1", "name": "Read", "input": {"file_path": "note.txt"}},
     ],
 })

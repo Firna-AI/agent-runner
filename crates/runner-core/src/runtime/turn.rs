@@ -85,6 +85,11 @@ impl TurnWorker {
             &self.request.runner_mcp,
             turn.clone(),
             self.request.tools.clone(),
+            self.request
+                .credential
+                .git_credential_url
+                .as_ref()
+                .map(|_| self.request.credential.clone()),
             self.stop.clone(),
             filter,
         )?;

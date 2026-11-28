@@ -26,7 +26,7 @@ fn ignores_an_answer_at_the_deadline_before_the_timer_is_polled() {
     };
     let filter = OutputFilter::default();
     let process = tools
-        .activate(&config, turn, Arc::from([]), cancellation, &filter)
+        .activate(&config, turn, Arc::from([]), None, cancellation, &filter)
         .unwrap();
     process.ready();
     let session = tools.authenticate(&config.key()).unwrap();

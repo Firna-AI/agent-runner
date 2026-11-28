@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tempfile::{Builder, TempDir};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWrite, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -17,7 +17,7 @@ use crate::runtime::Shared;
 
 use super::framing::{read_frame, write_frame};
 use super::mcp::McpError;
-use super::wire::SocketRequest;
+use super::wire::{Operation, SocketReply, SocketRequest, ToolError};
 
 pub(crate) struct ToolSocket {
     listener: UnixListener,
@@ -92,6 +92,36 @@ async fn serve_peer(shared: &Shared, stream: UnixStream) -> Result<(), McpError>
     tokio::select! {
         biased;
         _ = input.fill_buf() => Ok(()),
-        reply = shared.local_tool(request) => write_frame(&mut output, &reply).await,
+        result = serve_request(shared, request, &mut output) => result,
     }
+}
+
+async fn serve_request(
+    shared: &Shared,
+    request: SocketRequest,
+    output: &mut (dyn AsyncWrite + Unpin + Send),
+) -> Result<(), McpError> {
+    let session = match shared.tools.authenticate(&request.key) {
+        Ok(session) => session,
+        Err(error) => return write_frame(output, &SocketReply::Error(error)).await,
+    };
+    let reply = {
+        let _work = session.work.read().await;
+        match request.operation {
+            _ if session.is_ended() => Err(ToolError::Unauthorized),
+            Operation::GitCredential => {
+                return session.write_git_credential(&shared.services, output).await;
+            }
+            Operation::List => shared.tool_list(&session).map(SocketReply::Tools),
+            Operation::Secret { input } => shared
+                .secret(&session, input)
+                .await
+                .map(SocketReply::Secret),
+            Operation::Backend { name, input } => shared
+                .backend_tool(&session, name, input)
+                .await
+                .map(SocketReply::Backend),
+        }
+    };
+    write_frame(output, &reply.unwrap_or_else(SocketReply::Error)).await
 }

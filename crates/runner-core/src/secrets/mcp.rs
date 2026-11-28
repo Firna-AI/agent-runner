@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use runner_protocol::sensitive::SensitiveString;
@@ -57,6 +58,21 @@ struct Proxy {
 }
 
 impl StdioMcp {
+    /// Ask the private runner server for the current process's GitHub token.
+    pub async fn git_credential(&self) -> Option<SensitiveString> {
+        let reply = tokio::time::timeout(
+            Duration::from_secs(35),
+            self.proxy.exchange(Operation::GitCredential),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        match reply {
+            SocketReply::GitCredential(token) => token,
+            _ => None,
+        }
+    }
+
     /// Configure the proxy with the runner socket and process key.
     pub fn new(socket: PathBuf, key: SensitiveString) -> Self {
         Self {

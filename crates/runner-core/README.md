@@ -41,11 +41,13 @@ for approved commands. Use `socket_path()` when a driver needs to mount
 or forward the private socket. Embedders can set the MCP executable with
 `Runtime::with_mcp_program`.
 
-An embedding host can set `Services::git_credentials` to relay the
-turn's GitHub credential request to the sidecar. A private runner server
-can call `Services::git_credential` for an authenticated live turn.
-Drivers can apply the ordered Git entries from
-`AgentStart::git_credential_config` to that agent process.
+The private runner server uses `Services::git_credentials` to relay GitHub
+credential requests for authenticated agent processes to the sidecar.
+When `AgentStart::git_credential_config()` returns a value, append its
+`entries()` in order to the agent's Git configuration. The entries reset
+inherited helpers for HTTPS GitHub and install the helper from the
+configured runner executable. Git uses the socket and process key from
+`RunnerMcp::env()`.
 
 ## Quick Start
 
@@ -70,6 +72,8 @@ cargo test --locked -p runner-core
 - [Service traits](src/services.rs) define clocks, connectors, reports, and extension hooks.
 - [Git credentials](src/git_credentials/mod.rs) relay the authenticated
   turn's request and register the result with the output filter.
+- [Git helper configuration](src/git_credentials/launch.rs) supplies the
+  ordered Git settings for the driver.
 
 ### Related Docs
 

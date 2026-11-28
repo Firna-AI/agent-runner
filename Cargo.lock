@@ -1460,7 +1460,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "http",
- "mime_guess",
  "runner-core",
  "rustix",
  "serde",

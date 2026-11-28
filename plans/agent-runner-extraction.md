@@ -443,6 +443,9 @@ depends on `runner-core`.
   The driver gets ordered Git settings from `AgentStart` for turns with
   a Git credential URL. The helper command uses the configured runner
   executable.
+- My call, 28 November 2026: hold the authenticated session's work guard
+  through the Git credential reply. Closing the turn cancels the lookup
+  or socket write before publishing the terminal event.
 
 ### Secrets
 

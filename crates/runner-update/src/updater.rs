@@ -122,7 +122,7 @@ impl Updater for ReleaseUpdater {
                 Some(_) => {}
             }
             match install.trial(&running)? {
-                Some(trial) => Ok(!install.confirmed(&trial)?),
+                Some(trial) => Ok(!install.confirmed(&trial)),
                 None => Ok(false),
             }
         })

@@ -50,10 +50,18 @@ async fn stages_only_changed_downloads_and_rolls_back_an_unconfirmed_release() {
         Ok(ApplyStatus::Unchanged)
     );
     assert_eq!(fixture.active_binary(), NEW);
+    let status = updater.install.status_path();
+    fs::write(status.join("welcome.json"), b"{").unwrap();
+    fs::write(status.join("trial-confirmation.json"), b"{").unwrap();
+    let restarted = fixture.restarted();
+    let pending = restarted.pending_confirmation().await;
+    let staged = restarted.staged().await;
     assert_eq!(
         updater.apply(ApplyMode::Startup).await,
         Ok(ApplyStatus::RolledBack)
     );
+    assert_eq!(pending, Ok(true));
+    assert_eq!(staged, Ok(false));
     assert_eq!(fixture.active_binary(), ORIGINAL);
     assert_eq!(updater.check_now().await, Err(Error::FailedRelease));
     assert_eq!(
@@ -89,6 +97,9 @@ async fn revalidates_staging_and_keeps_the_release_that_receives_welcome() {
     assert_eq!(restarted.pending_confirmation().await, Ok(true));
     restarted.welcome(&[PROTOCOL_VERSION]).await.unwrap();
     let status = updater.install.status_path();
+    let welcome: serde_json::Value =
+        serde_json::from_slice(&fs::read(status.join("welcome.json")).unwrap()).unwrap();
+    assert_eq!(welcome, json!({"accepted": [1]}));
     fs::remove_file(status.join("welcome.json")).unwrap();
     assert_eq!(restarted.pending_confirmation().await, Ok(false));
     assert_eq!(
@@ -178,12 +189,12 @@ async fn a_forged_stage_receipt_does_not_confirm_the_active_trial() {
         .trial(&Version::parse(NEW_VERSION).unwrap())
         .unwrap()
         .unwrap();
-    fs::write(
-        updater.install.staged_path().join("welcome.json"),
-        serde_json::to_vec(&json!({"accepted": [1], "confirmed": trial.id})).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(fixture.restarted().pending_confirmation().await, Ok(true));
+    let forged = serde_json::to_vec(&json!({"accepted": [1], "confirmed": trial.id})).unwrap();
+    fs::write(updater.install.staged_path().join("welcome.json"), &forged).unwrap();
+    let restarted = fixture.restarted();
+    assert_eq!(restarted.pending_confirmation().await, Ok(true));
+    fs::write(updater.install.status_path().join("welcome.json"), forged).unwrap();
+    assert_eq!(restarted.pending_confirmation().await, Ok(true));
 }
 
 #[tokio::test]

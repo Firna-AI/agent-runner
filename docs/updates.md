@@ -131,9 +131,12 @@ The payload is a JSON object with these fields:
 
 ## Rollback
 
-- A new release records confirmation at its first `welcome`, separately
-  from the accepted protocol versions. The install owner saves the
-  confirmation in its own trial record on the next apply.
+- A new release writes its trial ID to `status/trial-confirmation.json`
+  at its first `welcome`. The install owner uses this file as the sole
+  confirmation receipt and saves a matching confirmation in its own
+  trial record on the next apply. A missing, unreadable, malformed, or
+  mismatched receipt counts as absent. `status/welcome.json` holds the
+  accepted protocol versions.
 - A new release that exits at its start counts as a failed start.
 - A new release that gets no `welcome` within `update.confirm_seconds`
   also counts as a failed start, and exits. The default is 600 seconds.

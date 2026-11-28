@@ -41,7 +41,7 @@ impl Install {
             return Ok(false);
         };
         if let Some(trial) = self.trial(&current)?
-            && !self.confirmed(&trial)?
+            && !self.confirmed(&trial)
         {
             return Ok(false);
         }
@@ -54,7 +54,7 @@ impl Install {
         let current = self.current()?.ok_or(Error::Store)?;
         let mut trial = self.trial(&current)?;
         if let Some(trial) = &mut trial {
-            if self.failed(&current)? || !self.confirmed(trial)? {
+            if self.failed(&current)? || !self.confirmed(trial) {
                 if mode == ApplyMode::Manual {
                     return Ok(ApplyStatus::Unchanged);
                 }

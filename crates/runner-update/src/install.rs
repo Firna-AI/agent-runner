@@ -42,7 +42,6 @@ pub(super) struct Trial {
 #[derive(Deserialize, Serialize)]
 pub(super) struct Welcome {
     pub(super) accepted: Vec<ProtocolVersion>,
-    confirmed: Option<Uuid>,
 }
 
 impl Install {
@@ -173,33 +172,19 @@ impl Install {
             return Err(Error::Store);
         }
         let status = self.status_path();
-        let trial = self.trial(running)?;
-        if let Some(trial) = &trial
+        if let Some(trial) = self.trial(running)?
             && !trial.confirmed
         {
             write_json(&status, CONFIRMATION_FILE, &trial.id)?;
         }
-        write_json(
-            &status,
-            WELCOME_FILE,
-            &Welcome {
-                accepted,
-                confirmed: trial.map(|trial| trial.id),
-            },
-        )
+        write_json(&status, WELCOME_FILE, &Welcome { accepted })
     }
 
-    pub(super) fn confirmed(&self, trial: &Trial) -> Result<bool, Error> {
-        if trial.confirmed {
-            return Ok(true);
-        }
-        let status = Directory::open(&self.status_path())?;
-        Ok(
-            status.json::<Uuid>(CONFIRMATION_FILE, CONTROL_LIMIT)? == Some(trial.id)
-                || status
-                    .json::<Welcome>(WELCOME_FILE, CONTROL_LIMIT)?
-                    .is_some_and(|welcome| welcome.confirmed == Some(trial.id)),
-        )
+    pub(super) fn confirmed(&self, trial: &Trial) -> bool {
+        trial.confirmed
+            || Directory::open(&self.status_path())
+                .and_then(|status| status.json::<Uuid>(CONFIRMATION_FILE, CONTROL_LIMIT))
+                .is_ok_and(|receipt| receipt == Some(trial.id))
     }
 
     pub(super) fn failed(&self, version: &Version) -> Result<bool, Error> {

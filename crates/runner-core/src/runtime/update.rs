@@ -122,7 +122,7 @@ impl Shared {
         let checks = async {
             let mut welcomed = false;
             loop {
-                let awaiting = match self.services.updater.check_release().await {
+                let awaiting = match self.services.updater.check().await {
                     Ok(result) => matches!(result, CheckOutcome::AwaitingWelcome),
                     Err(error) => {
                         errors.send_replace(Some(error));
@@ -155,7 +155,7 @@ impl Shared {
     }
 
     pub(super) async fn check_update(&self, id: CommandId) -> Result<(), Error> {
-        match self.services.updater.check_release().await {
+        match self.services.updater.check().await {
             Ok(_) => Ok(()),
             Err(error) => self.update_warning(error, Some(id)).await,
         }

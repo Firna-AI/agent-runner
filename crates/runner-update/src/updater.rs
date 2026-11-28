@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use runner_core::protocol::handshake::{ProtocolVersion, Release};
-use runner_core::{
-    CheckOutcome, ServiceError, SwapError, UpdateError, UpdateSettings, Updater, async_trait,
-};
+use runner_core::{CheckOutcome, SwapError, UpdateError, UpdateSettings, Updater, async_trait};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -106,12 +104,7 @@ impl Updater for ReleaseUpdater {
         self.manifest.is_some()
     }
 
-    async fn check(&self) -> Result<(), ServiceError> {
-        self.check_now().await.or(Err(ServiceError))?;
-        Ok(())
-    }
-
-    async fn check_release(&self) -> Result<CheckOutcome, UpdateError> {
+    async fn check(&self) -> Result<CheckOutcome, UpdateError> {
         match self.check_now().await {
             Ok(CheckStatus::AwaitingWelcome) => Ok(CheckOutcome::AwaitingWelcome),
             Ok(CheckStatus::Current | CheckStatus::Staged) => Ok(CheckOutcome::Complete),

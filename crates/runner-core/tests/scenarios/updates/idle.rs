@@ -8,7 +8,8 @@ use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::handshake::PROTOCOL_VERSION;
 use runner_core::protocol::ids::CommandId;
 use runner_core::{
-    AgentEvent, Disk, DiskError, Error, MemoryDisk, ServiceError, Services, Updater, async_trait,
+    AgentEvent, CheckOutcome, Disk, DiskError, Error, MemoryDisk, Services, UpdateError, Updater,
+    async_trait,
 };
 use runner_receiver::MemoryStore;
 use tokio::sync::{Semaphore, mpsc};
@@ -163,11 +164,11 @@ impl Updater for PeriodicFailure {
         true
     }
 
-    async fn check(&self) -> Result<(), ServiceError> {
+    async fn check(&self) -> Result<CheckOutcome, UpdateError> {
         if self.0.swap(true, Ordering::Relaxed) {
-            Err(ServiceError)
+            Err(UpdateError::Failed)
         } else {
-            Ok(())
+            Ok(CheckOutcome::Complete)
         }
     }
 }

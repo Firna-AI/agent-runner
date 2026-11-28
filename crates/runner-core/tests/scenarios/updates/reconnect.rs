@@ -7,7 +7,7 @@ use runner_core::protocol::codec::Message;
 use runner_core::protocol::handshake::ProtocolVersion;
 use runner_core::protocol::wire::PositiveCount;
 use runner_core::{
-    Disk, DiskError, MemoryDisk, ServiceError, Services, UpdateError, Updater, async_trait,
+    CheckOutcome, Disk, DiskError, MemoryDisk, Services, UpdateError, Updater, async_trait,
 };
 use tokio::sync::{Semaphore, mpsc};
 
@@ -48,8 +48,8 @@ impl Updater for UpdateReadiness {
         true
     }
 
-    async fn check(&self) -> Result<(), ServiceError> {
-        Ok(())
+    async fn check(&self) -> Result<CheckOutcome, UpdateError> {
+        Ok(CheckOutcome::Complete)
     }
 
     async fn welcome(&self, accepted: &[ProtocolVersion]) -> Result<(), UpdateError> {

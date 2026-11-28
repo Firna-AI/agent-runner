@@ -18,7 +18,7 @@ use runner_core::protocol::handshake::{Capability, KnownCapability, ProtocolVers
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::wire::Timestamp;
 use runner_core::{
-    Clock, Disk, Error, MemoryDisk, ServiceError, Services, Settings, SwapError, UpdateError,
+    CheckOutcome, Clock, Disk, Error, MemoryDisk, Services, Settings, SwapError, UpdateError,
     Updater, async_trait,
 };
 use runner_receiver::MemoryStore;
@@ -35,11 +35,11 @@ impl Updater for FailingUpdater {
         true
     }
 
-    async fn check(&self) -> Result<(), ServiceError> {
+    async fn check(&self) -> Result<CheckOutcome, UpdateError> {
         if self.0.swap(true, Ordering::Relaxed) {
-            Err(ServiceError)
+            Err(UpdateError::Failed)
         } else {
-            Ok(())
+            Ok(CheckOutcome::Complete)
         }
     }
 }
@@ -149,12 +149,12 @@ impl Updater for ObservedUpdater {
         true
     }
 
-    async fn check(&self) -> Result<(), ServiceError> {
+    async fn check(&self) -> Result<CheckOutcome, UpdateError> {
         self.calls.send(Call::Check).unwrap();
         if self.checks.fetch_add(1, Ordering::Relaxed) > 0 {
             self.finished_check.acquire().await.unwrap().forget();
         }
-        Ok(())
+        Ok(CheckOutcome::Complete)
     }
 
     async fn pending_confirmation(&self) -> Result<bool, UpdateError> {

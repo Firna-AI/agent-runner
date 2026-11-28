@@ -5,8 +5,6 @@ use std::convert::Infallible;
 use async_trait::async_trait;
 use runner_protocol::handshake::ProtocolVersion;
 
-use crate::error::ServiceError;
-
 /// Whether an update check can finish with the available backend information.
 #[derive(Clone, Copy)]
 pub enum CheckOutcome {
@@ -41,14 +39,8 @@ pub trait Updater: Send + Sync {
     /// Whether the implementation can check for an update on this host.
     fn available(&self) -> bool;
 
-    /// Check for updates with the service's generic error contract.
-    async fn check(&self) -> Result<(), ServiceError>;
-
     /// Check and stage an eligible release.
-    async fn check_release(&self) -> Result<CheckOutcome, UpdateError> {
-        self.check().await.or(Err(UpdateError::Failed))?;
-        Ok(CheckOutcome::Complete)
-    }
+    async fn check(&self) -> Result<CheckOutcome, UpdateError>;
 
     /// Whether this start must obtain a welcome before its deadline.
     async fn pending_confirmation(&self) -> Result<bool, UpdateError> {

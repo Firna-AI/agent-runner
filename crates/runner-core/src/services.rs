@@ -24,7 +24,7 @@ use crate::fake::FakeDriver;
 use crate::file_service::{FileOperations, NoFileOperations, ReportKind, TreeCapture};
 use crate::filter::OutputFilter;
 use crate::settings::RootSettings;
-use crate::update::Updater;
+use crate::update::{CheckOutcome, UpdateError, Updater};
 
 /// Time used for event timestamps, reconnect delays, and shutdown.
 #[cfg_attr(test, unimock::unimock(api = ClockMock))]
@@ -285,7 +285,7 @@ impl Updater for UnavailableReports {
         false
     }
 
-    async fn check(&self) -> Result<(), ServiceError> {
-        Ok(())
+    async fn check(&self) -> Result<CheckOutcome, UpdateError> {
+        Ok(CheckOutcome::Complete)
     }
 }

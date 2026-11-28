@@ -26,6 +26,7 @@ pub use disk::{Disk, FileDisk, MemoryDisk};
 pub use error::{AgentError, DiskError, Error, ServiceError};
 pub use fake::FakeDriver;
 pub use filter::OutputFilter;
+pub use runtime::stats::StatsSettings;
 pub use runtime::{Runner, Runtime, Shutdown};
 pub use services::{
     Clock, Connected, Connector, ExtensionStart, FileCheckpoint, FileReport, FileReporter,

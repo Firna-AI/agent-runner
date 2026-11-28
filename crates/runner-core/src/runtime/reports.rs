@@ -6,7 +6,7 @@ use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::{ExtensionCommand, ExtensionEvent};
 use runner_protocol::files::reports::ReportRefresh;
 use runner_protocol::ids::CommandId;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::error::Error;
 use crate::link::Negotiated;
@@ -19,6 +19,7 @@ pub(super) enum ReportJob {
     Initial(Arc<Negotiated>),
     Refresh(ReportRefresh, Arc<Negotiated>),
     Stats,
+    TimedStats(Arc<Negotiated>, oneshot::Sender<()>),
     Update,
     Extension(ExtensionCommand, Arc<Negotiated>),
 }
@@ -34,6 +35,9 @@ pub(super) async fn run_jobs(
                 shared.file_reports(negotiated, Some(command)).await?
             }
             ReportJob::Stats => shared.stats().await?,
+            ReportJob::TimedStats(connection, finished) => {
+                shared.timed_stats(connection, finished).await?;
+            }
             ReportJob::Update => {
                 if shared.services.updater.check().await.is_err() {
                     shared.service_warning(None).await?;
@@ -88,14 +92,6 @@ impl Shared {
                 Ok(Change::Save(()))
             })
             .await
-    }
-
-    async fn stats(&self) -> Result<(), Error> {
-        let now = self.services.clock.now()?;
-        match self.services.stats.read(&self.settings.roots, now).await {
-            Ok(stats) => self.emit(BuiltinEvent::StatsUpdated(stats)).await,
-            Err(_) => self.service_warning(None).await,
-        }
     }
 
     pub(super) async fn agent_start(

@@ -12,7 +12,7 @@ if sys.argv[1:] == ["--version"]:
     print("codex-cli 0.170.0")
     sys.exit(0)
 
-assert sys.argv[1:] == ["app-server"]
+assert sys.argv[-1:] == ["app-server"]
 home = pathlib.Path(os.environ["CODEX_HOME"])
 assert stat.S_IMODE(home.stat().st_mode) == 0o700
 assert home.joinpath("sessions").is_symlink()
@@ -104,6 +104,7 @@ respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
 turn("turn/started", thread_id, "turn-one", "inProgress")
 read_input(first, thread_id, "turn-one")
 if mode == "mcp-registration":
+    pathlib.Path("codex-launch-options.json").write_text(json.dumps(sys.argv[1:-1]))
     pathlib.Path("runner-mcp-env.json").write_text(json.dumps({
         key: os.environ[key] for key in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY") if key in os.environ
     }))

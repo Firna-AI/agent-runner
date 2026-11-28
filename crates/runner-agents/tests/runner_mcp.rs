@@ -12,6 +12,7 @@ use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{Agent, McpServer};
 use runner_core::{AgentDriver, AgentError, AgentEvent, RunnerMcp};
 use serde::Deserialize;
+use tempfile::TempDir;
 
 use support::{bounded, event, fixture, request, settings};
 
@@ -23,18 +24,23 @@ struct Configuration {
 
 #[tokio::test]
 async fn claude_registers_the_runner_mcp_server() {
-    assert_registration(Agent::Claude).await;
+    let dir = tempfile::tempdir().unwrap();
+    assert_registration(Agent::Claude, &dir).await;
 }
 
 #[tokio::test]
 async fn codex_registers_the_runner_mcp_server() {
-    assert_registration(Agent::Codex).await;
+    let dir = tempfile::tempdir().unwrap();
+    assert_registration(Agent::Codex, &dir).await;
+    let overrides: Vec<String> =
+        serde_json::from_slice(&fs::read(dir.path().join("codex-launch-options.json")).unwrap())
+            .unwrap();
+    assert_eq!(overrides, ["-c", "mcp_servers.agent-runner.enabled=true"]);
 }
 
-async fn assert_registration(agent: Agent) {
-    let dir = tempfile::tempdir().unwrap();
+async fn assert_registration(agent: Agent, dir: &TempDir) {
     let root = dir.path();
-    let mut settings = settings(&dir);
+    let mut settings = settings(dir);
     match agent {
         Agent::Claude => {
             settings.agents.claude.path = Some(fixture(

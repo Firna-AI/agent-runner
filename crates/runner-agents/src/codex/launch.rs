@@ -11,7 +11,7 @@ use http::Uri;
 use runner_core::protocol::credentials::{AccountClaims, LoginKind, TurnCredential};
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::McpServer;
-use runner_core::{AgentError, AgentSession, AgentStart};
+use runner_core::{AgentError, AgentSession, AgentStart, RunnerMcp};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -101,6 +101,8 @@ pub(crate) async fn start(
     }
     let login = Login::prepare(files.path(), shared, &request.credential, servers)?;
     command
+        .arg("-c")
+        .arg(format!("mcp_servers.{}.enabled=true", RunnerMcp::NAME))
         .arg("app-server")
         .current_dir(directory)
         .env("CODEX_HOME", files.path());

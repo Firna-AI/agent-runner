@@ -1,11 +1,13 @@
 //! Expiry and Stop while a tool event waits for durable publication.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::BuiltinEvent;
+use runner_core::protocol::ids::CommandId;
+use runner_core::protocol::secrets::SecretDeny;
 use runner_core::protocol::turn_events::TurnEndState;
 use runner_core::protocol::turns::TurnCommand;
 use runner_core::protocol::wire::Timestamp;
@@ -87,8 +89,8 @@ impl Clock for ObservedClock {
 }
 
 async fn start(
-    disk: Arc<HeldSave>,
-    time: Arc<TimeRead>,
+    disk: Arc<dyn Disk>,
+    configure: impl FnOnce(&mut Services),
 ) -> (Host, Receiver, AgentPeer, Mcp, TurnCommand) {
     let (driver, mut starts) = ScriptedDriver::new();
     let host = Host::configure_services(
@@ -97,7 +99,7 @@ async fn start(
             driver,
             ..Services::default()
         },
-        |_, services| services.clock = Arc::new(ObservedClock(time, services.clock.clone())),
+        |_, services| configure(services),
     );
     let mut backend = bounded(Receiver::accept(
         host.pipe(),
@@ -124,8 +126,7 @@ async fn start(
 #[tokio::test]
 async fn stop_signals_the_agent_before_a_blocked_tool_save_can_finish() {
     let disk = Arc::new(HeldSave::new(TOOL_CALL));
-    let (host, mut backend, mut agent, mut mcp, command) =
-        start(disk.clone(), Arc::default()).await;
+    let (host, mut backend, mut agent, mut mcp, command) = start(disk.clone(), |_| {}).await;
     mcp.call(2, "lookup", json!({})).await;
     bounded(disk.entered.notified()).await;
     send(&backend, BuiltinCommand::Stop(control("stop", &command))).await;
@@ -150,7 +151,7 @@ async fn stop_signals_the_agent_before_a_blocked_tool_save_can_finish() {
 #[tokio::test]
 async fn approval_expires_while_its_own_save_is_blocked() {
     let disk = Arc::new(HeldSave::new(SECRET_REQUEST));
-    let (host, mut backend, _agent, mut mcp, _) = start(disk.clone(), Arc::default()).await;
+    let (host, mut backend, _agent, mut mcp, _) = start(disk.clone(), |_| {}).await;
     request_approval(&mut mcp, 2).await;
     bounded(disk.entered.notified()).await;
     host.advance_clock_to(Timestamp::from_millis(90_123).unwrap());
@@ -168,7 +169,10 @@ async fn approval_expires_while_its_own_save_is_blocked() {
 async fn approval_that_expires_before_its_save_is_skipped() {
     let time = Arc::new(TimeRead::default());
     let disk = Arc::new(HeldSave::new(TOOL_CALL));
-    let (host, mut backend, _agent, mut mcp, _) = start(disk.clone(), time.clone()).await;
+    let (host, mut backend, _agent, mut mcp, _) = start(disk.clone(), |services| {
+        services.clock = Arc::new(ObservedClock(time.clone(), services.clock.clone()));
+    })
+    .await;
     mcp.call(2, "lookup", json!({})).await;
     bounded(disk.entered.notified()).await;
     time.armed.store(true, Ordering::Release);
@@ -189,6 +193,72 @@ async fn approval_that_expires_before_its_save_is_skipped() {
     );
     mcp.close().await;
     host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_on_time_approval_answer_wins_when_its_deadline_is_also_ready() {
+    let clock = Arc::new(DeadlineClock {
+        now: AtomicI64::new(123),
+        expire_after_read: AtomicI64::new(0),
+        elapsed: Notify::new(),
+    });
+    let (host, mut backend, _agent, mut mcp, _) =
+        start(Arc::new(MemoryDisk::default()), |services| {
+            services.clock = clock.clone();
+        })
+        .await;
+    request_approval(&mut mcp, 2).await;
+    let BuiltinEvent::SecretRequest(request) = event(&mut backend).await else {
+        panic!("expected a published approval request");
+    };
+    clock
+        .expire_after_read
+        .store(request.expires_at.as_millis(), Ordering::Relaxed);
+    send(
+        &backend,
+        BuiltinCommand::SecretDeny(SecretDeny {
+            command_id: CommandId::new("deny-at-deadline").unwrap(),
+            request_id: request.request_id,
+            message: Some("Denied before expiry".into()),
+        }),
+    )
+    .await;
+    assert_eq!(
+        mcp.secret_reply(2).await,
+        json!({"status":"denied", "message":"Denied before expiry"})
+    );
+    assert_eq!(clock.now().unwrap(), request.expires_at);
+    mcp.close().await;
+    host.shutdown().await;
+}
+
+struct DeadlineClock {
+    now: AtomicI64,
+    expire_after_read: AtomicI64,
+    elapsed: Notify,
+}
+
+#[async_trait]
+impl Clock for DeadlineClock {
+    fn now(&self) -> Result<Timestamp, Error> {
+        let now = self.now.load(Ordering::Relaxed);
+        let expires = self.expire_after_read.swap(0, Ordering::Relaxed);
+        if expires != 0 {
+            // The registry uses the instant of receipt. The timer becomes ready
+            // in the same poll that queues the validated answer.
+            self.now.store(expires, Ordering::Relaxed);
+            self.elapsed.notify_one();
+        }
+        Ok(Timestamp::from_millis(now)?)
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        if duration == Duration::from_secs(90) {
+            self.elapsed.notified().await;
+        } else {
+            std::future::pending().await
+        }
+    }
 }
 
 async fn request_approval(mcp: &mut Mcp, id: u64) {

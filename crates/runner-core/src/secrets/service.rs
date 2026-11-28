@@ -117,7 +117,6 @@ impl Shared {
             tokio::select! {
                 biased;
                 _ = session.ended() => return Ok(expired()),
-                _ = clock.sleep(Duration::from_millis(remaining as u64)) => return Ok(expired()),
                 decision = async {
                     if self.publish(session, BuiltinEvent::SecretRequest(request), now).await? {
                         Ok((&mut approval.receive).await.ok())
@@ -125,6 +124,7 @@ impl Shared {
                         Ok(None)
                     }
                 } => decision?,
+                _ = clock.sleep(Duration::from_millis(remaining as u64)) => return Ok(expired()),
             }
         };
         let filter = &self.services.filter;

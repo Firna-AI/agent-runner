@@ -21,6 +21,13 @@ credential. `agent-runner git-credential token` prints the token for the
 GitHub CLI. Both operations use `AGENT_RUNNER_SOCKET` and
 `AGENT_RUNNER_KEY` from the agent process environment.
 
+`agent-runner update check --config <file>` stages a signed release on
+Linux. `agent-runner update apply --config <file>` activates it as the
+install owner. A supervisor adds `--startup` to record a launch attempt
+and restore the predecessor after a failed start. The
+[updater README](../runner-update/README.md#quick-start) shows how to
+configure the install root and supervisor.
+
 The binary prints its name and package version with `--version`.
 
 ## Quick Start
@@ -62,6 +69,7 @@ cargo test --locked -p runner-cli
 - [Connector](src/connection.rs) selects and opens the configured transport.
 - [Git credential command](src/git_credential.rs) connects the helper to
   the private runner socket and the runner to the sidecar.
+- [Update commands](src/update.rs) compose the signed release service.
 
 ### Related Docs
 

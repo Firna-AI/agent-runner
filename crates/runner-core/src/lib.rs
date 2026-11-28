@@ -11,6 +11,7 @@ mod runtime;
 mod services;
 mod settings;
 mod state;
+mod update;
 
 /// Attribute for implementing the asynchronous runner traits.
 pub use async_trait::async_trait;
@@ -31,9 +32,11 @@ pub use runtime::stats::StatsSettings;
 pub use runtime::{Runner, Runtime, Shutdown};
 pub use services::{
     Clock, Connected, Connector, ExtensionStart, FileCheckpoint, FileReport, FileReporter,
-    ReportRequest, Reporter, Services, StatsReader, SystemClock, TurnFiles, Updater,
+    ReportRequest, Reporter, Services, StatsReader, SystemClock, TurnFiles,
 };
 pub use settings::{
     AgentProgram, AgentSettings, ConnectionSettings, FileSettings, Gate, RootSettings,
     RunnerSettings, Settings, TransportKind, UpdateSettings,
 };
+
+pub use update::{CheckOutcome, SwapError, UpdateError, Updater};

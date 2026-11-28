@@ -109,10 +109,9 @@ if mode in ("mcp-registration", "git-credentials"):
         key: os.environ[key] for key in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY") if key in os.environ
     }))
     if mode == "git-credentials":
-        pathlib.Path("git-config-env.json").write_text(json.dumps([
-            [os.environ[f"GIT_CONFIG_KEY_{index}"], os.environ[f"GIT_CONFIG_VALUE_{index}"]]
-            for index in range(int(os.environ["GIT_CONFIG_COUNT"]))
-        ]))
+        pathlib.Path("git-config-env.json").write_text(json.dumps({
+            name: value for name, value in os.environ.items() if name.startswith("GIT_CONFIG_")
+        }))
     turn("turn/completed", thread_id, "turn-one", "completed")
 elif token_login:
     turn("turn/completed", thread_id, "turn-one", "completed")

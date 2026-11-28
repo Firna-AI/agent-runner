@@ -5,6 +5,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use runner_agents::Driver;
 use runner_core::protocol::credentials::LoginKind;
@@ -118,48 +119,69 @@ async fn assert_git_registration(agent: Agent) {
     let root = dir.path();
     let mut settings = fixture_settings(agent, &dir);
     let env_file = root.join("git-environment");
-    fs::write(
-        &env_file,
-        concat!(
-            "GIT_CONFIG_COUNT=2\n",
-            "GIT_CONFIG_KEY_0=user.email\n",
-            "GIT_CONFIG_VALUE_0=fixture@example.test\n",
-            "GIT_CONFIG_KEY_1=credential.helper\n",
-            "GIT_CONFIG_VALUE_1=fixture-legacy\n",
-        ),
-    )
-    .unwrap();
-    settings.agents.env_file = Some(env_file);
+    settings.agents.env_file = Some(env_file.clone());
     let driver = bounded(Driver::discover(&settings)).await.unwrap();
-    let inherited = [
-        ("user.email".to_owned(), "fixture@example.test".to_owned()),
-        ("credential.helper".to_owned(), "fixture-legacy".to_owned()),
-    ];
-    for (route, installs_helper) in [
-        (Some("https://gateway.example/v1/git/credential"), true),
-        (None, false),
+    let key = "credential.https://github.com.helper";
+    let helper = format!(
+        "!'{}'\\''s ! executable' git-credential",
+        root.join("runner").display()
+    );
+    let reset = format!("{key}\n\0{key}\n{helper}\0");
+    let legacy = format!("{key}\n\0{key}\nfixture-override\0");
+    let parameters = "'credential.https://github.com.helper'='' 'credential.https://github.com.helper'='fixture-override'";
+    let route = Some("https://gateway.example/v1/git/credential");
+    for (route, parameters, expected) in [
+        (route, "", reset.clone()),
+        (route, parameters, format!("{legacy}{reset}")),
+        (None, "", String::new()),
+        (None, parameters, legacy),
     ] {
+        fs::write(
+            &env_file,
+            format!(
+                "GIT_CONFIG_COUNT=2\nGIT_CONFIG_KEY_0=user.email\nGIT_CONFIG_VALUE_0=fixture@example.test\nGIT_CONFIG_KEY_1=credential.helper\nGIT_CONFIG_VALUE_1=fixture-legacy\nGIT_CONFIG_PARAMETERS=\"{parameters}\"\n"
+            ),
+        )
+        .unwrap();
         let mut request = request(&settings, agent, LoginKind::ApiKey);
         request.choice.model = "git-credentials".into();
         request.credential.git_credential_url = route.map(str::to_owned);
+        request.runner_mcp = RunnerMcp::new(
+            root.join("runner's ! executable"),
+            request.runner_mcp.socket_path().to_owned(),
+        );
         let mcp = request.runner_mcp.clone();
-        let mut expected = inherited.to_vec();
-        if installs_helper {
-            let key = "credential.https://github.com.helper";
-            expected.extend([
-                (key.to_owned(), String::new()),
-                (
-                    key.to_owned(),
-                    format!("!'{}' git-credential", mcp.command().display()),
-                ),
-            ]);
-        }
         let session = bounded(driver.start(request)).await.unwrap();
         while !matches!(event(&*session).await, AgentEvent::Idle) {}
 
-        let entries: Vec<(String, String)> =
+        let environment: BTreeMap<String, String> =
             serde_json::from_slice(&fs::read(root.join("git-config-env.json")).unwrap()).unwrap();
-        assert_eq!(entries, expected, "Git route {route:?}");
+        let git = Command::new("git")
+            .current_dir(root)
+            .env_clear()
+            .envs(environment)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args([
+                "config",
+                "--null",
+                "--get-regexp",
+                r"^(user\.email|credential\..*helper)$",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            git.status.success(),
+            "{}",
+            String::from_utf8_lossy(&git.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(git.stdout).unwrap(),
+            format!(
+                "user.email\nfixture@example.test\0credential.helper\nfixture-legacy\0{expected}"
+            ),
+            "Git route {route:?}, inherited parameters {parameters:?}"
+        );
         assert_eq!(read_mcp_environment(root), mcp.env());
         bounded(session.close()).await;
     }

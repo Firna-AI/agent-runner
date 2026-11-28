@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use runner_core::git_credentials::GitCredentialConfig;
 use runner_core::protocol::sensitive::SensitiveString;
@@ -73,6 +74,25 @@ fn append_git_config(
     command: &mut Command,
     config: GitCredentialConfig<'_>,
 ) -> Result<(), AgentError> {
+    let entries = config.entries();
+    let parameters = command
+        .as_std()
+        .get_envs()
+        .find(|(name, _)| *name == "GIT_CONFIG_PARAMETERS")
+        .and_then(|(_, value)| value)
+        .filter(|value| !value.is_empty());
+    if let Some(parameters) = parameters {
+        let mut parameters = parameters.to_os_string();
+        for (key, value) in entries {
+            parameters.push(" '");
+            parameters.push(key);
+            parameters.push("'=");
+            parameters.push(quote_git_parameter(&value));
+        }
+        command.env("GIT_CONFIG_PARAMETERS", parameters);
+        return Ok(());
+    }
+
     let count = command
         .as_std()
         .get_envs()
@@ -81,7 +101,6 @@ fn append_git_config(
         .and_then(OsStr::to_str)
         .and_then(|value| value.trim_start().parse::<usize>().ok())
         .unwrap_or_default();
-    let entries = config.entries();
     let total = count.checked_add(entries.len()).ok_or(AgentError::Failed)?;
     for (index, (key, value)) in (count..total).zip(entries) {
         command
@@ -90,6 +109,19 @@ fn append_git_config(
     }
     command.env("GIT_CONFIG_COUNT", total.to_string());
     Ok(())
+}
+
+fn quote_git_parameter(value: &OsStr) -> OsString {
+    let mut quoted = vec![b'\''];
+    for &byte in value.as_bytes() {
+        if matches!(byte, b'\'' | b'!') {
+            quoted.extend_from_slice(&[b'\'', b'\\', byte, b'\'']);
+        } else {
+            quoted.push(byte);
+        }
+    }
+    quoted.push(b'\'');
+    OsString::from_vec(quoted)
 }
 
 fn assignment(line: &str) -> Option<(&str, &str)> {

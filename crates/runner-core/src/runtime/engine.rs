@@ -13,6 +13,7 @@ use crate::agent::AgentStart;
 use crate::error::Error;
 use crate::link::{Inbound, Negotiated};
 
+use super::file_queue::FileQueue;
 use super::intake::Intake;
 use super::reports::{ReportJob, run_jobs};
 use super::turn::{TurnWorker, stopped};
@@ -23,7 +24,8 @@ pub(super) struct Engine {
     pub(super) shared: Arc<Shared>,
     pub(super) active: BTreeMap<ThreadId, Active>,
     turns: JoinSet<(TurnContext, Result<(), Error>)>,
-    jobs: JoinSet<Result<(), Error>>,
+    pub(super) jobs: JoinSet<Result<(), Error>>,
+    pub(super) file_queue: FileQueue,
 }
 
 pub(super) struct Active {
@@ -39,6 +41,7 @@ impl Engine {
             active: BTreeMap::new(),
             turns: JoinSet::new(),
             jobs: JoinSet::new(),
+            file_queue: FileQueue::default(),
         }
     }
 
@@ -66,6 +69,7 @@ impl Engine {
         let result = self
             .drive(&mut inbox, shutdown, &mut stop, &jobs, &mut activity)
             .await;
+        self.file_queue.abort();
         self.jobs.abort_all();
         while self.jobs.join_next().await.is_some() {}
         for active in self.active.values() {
@@ -97,7 +101,7 @@ impl Engine {
         let mut idle = None;
         loop {
             let busy = *activity.borrow_and_update() != 0;
-            if busy || !self.active.is_empty() {
+            if busy || !self.active.is_empty() || !self.file_queue.is_empty() {
                 idle = None;
             } else {
                 idle.get_or_insert_with(|| Box::pin(shared.idle_update()));
@@ -119,6 +123,7 @@ impl Engine {
                 completed = self.jobs.join_next(), if !self.jobs.is_empty() => {
                     if let Some(result) = completed { result.or(Err(Error::Task))??; }
                 }
+                completed = self.file_queue.next() => self.resume_file_commands(completed?, jobs).await?,
                 inbound = inbox.recv() => match inbound {
                     Some(Inbound::Welcome(negotiated)) => {
                         idle = None;
@@ -126,7 +131,7 @@ impl Engine {
                     }
                     Some(Inbound::Command(command, negotiated)) => {
                         idle = None;
-                        self.command(command, negotiated, jobs).await?;
+                        self.order_file_command(command, negotiated, jobs).await?;
                     }
                     Some(Inbound::TimedStats(connection, finished)) => {
                         jobs.queue.send(ReportJob::TimedStats(connection, finished)).or(Err(Error::Task))?;

@@ -14,6 +14,7 @@ use runner_core::protocol::handshake::Release;
 use runner_core::{
     Error, FileDisk, McpServer, Runner, Runtime, Services, Settings, Shutdown, StdioMcp,
 };
+use runner_files::Files;
 use runner_stats::SystemStats;
 use tokio::io::{BufReader, stdin, stdout};
 use tokio::signal::unix::{SignalKind, signal};
@@ -96,6 +97,7 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         .ok()
         .map(|client| Arc::new(git_credential::Gateway(client)) as _);
     let services = Services {
+        files: Arc::new(Files::new(&settings)),
         git_credentials,
         stats: Arc::new(SystemStats::default()),
         ..Services::default()

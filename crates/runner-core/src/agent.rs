@@ -1,6 +1,7 @@
 //! Driver contracts for one process per turn and saved provider conversations.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,6 +15,7 @@ use runner_protocol::turns::{AgentChoice, CommitAuthor, McpServer, Notice, UserM
 use serde::{Deserialize, Serialize};
 
 use crate::error::AgentError;
+use crate::file_service::{CodexSkillInput, ResolvedAttachment};
 use crate::secrets::RunnerMcp;
 use crate::settings::AgentSettings;
 
@@ -69,15 +71,21 @@ pub struct AgentStart {
     pub credential: TurnCredential,
     /// Program and input settings.
     pub settings: Arc<AgentSettings>,
+    /// Extra Claude discovery root for the duration of this turn, when supplied.
+    pub skill_directory: Option<PathBuf>,
 }
 
 /// A message, its attachments, and notes in provider input order.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct AgentInput {
     /// The user message, if this input contains one.
     pub message: Option<UserMessage>,
     /// Attachment IDs in prompt order.
     pub attachments: Vec<AttachmentId>,
+    /// The checked files for this message, in attachment ID order.
+    pub resolved_attachments: Option<Vec<ResolvedAttachment>>,
+    /// The Codex skills selected by the message, in invocation order.
+    pub codex_skills: Option<Vec<CodexSkillInput>>,
     /// App notes presented after the message and attachments.
     pub notices: Vec<Notice>,
 }

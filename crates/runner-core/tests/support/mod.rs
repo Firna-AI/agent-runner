@@ -32,7 +32,7 @@ use tokio::time::timeout;
 
 use self::clock::TestClock;
 
-pub(crate) use self::driver::{Call, ScriptedDriver};
+pub(crate) use self::driver::{AgentPeer, Call, ScriptedDriver};
 pub(crate) use self::raw::{
     begin_stdio, builtin, read, send_line, send_raw, send_wire, stats, welcome,
 };
@@ -108,11 +108,12 @@ impl Host {
             connection: Default::default(),
             agents: Default::default(),
             files: Default::default(),
-            ports: Default::default(),
-            skills: Default::default(),
             stats: StatsSettings {
                 interval_seconds: 0,
             },
+            ports: Default::default(),
+            skills: Default::default(),
+            org_skills: Default::default(),
             update: Default::default(),
         };
         configure(&mut settings, &mut services);

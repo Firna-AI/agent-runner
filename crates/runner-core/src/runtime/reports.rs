@@ -14,6 +14,7 @@ use crate::services::ExtensionStart;
 use crate::state::Change;
 
 use super::Shared;
+use super::file_updates::{FileHistory, FileRuntime};
 
 pub(super) enum ReportJob {
     Initial(Arc<Negotiated>),
@@ -28,12 +29,30 @@ pub(super) async fn run_jobs(
     mut jobs: mpsc::UnboundedReceiver<ReportJob>,
     pending: watch::Sender<usize>,
 ) -> Result<(), Error> {
-    while let Some(job) = jobs.recv().await {
+    let mut files = FileRuntime::new(&shared);
+    loop {
+        let job = tokio::select! {
+            job = jobs.recv() => match job {
+                Some(job) => job,
+                None => return Ok(()),
+            },
+            update = files.next() => {
+                files.publish(&shared, update).await?;
+                continue;
+            }
+        };
         let counts_as_command = !matches!(&job, ReportJob::TimedStats(..));
         match job {
-            ReportJob::Initial(negotiated) => shared.initial_reports(negotiated).await?,
+            ReportJob::Initial(negotiated) => {
+                files.connected(negotiated.clone());
+                shared
+                    .initial_reports(negotiated, &mut files.history)
+                    .await?;
+            }
             ReportJob::Refresh(command, negotiated) => {
-                shared.file_reports(negotiated, Some(command)).await?
+                shared
+                    .file_reports(negotiated, Some(&command), &mut files.history)
+                    .await?
             }
             ReportJob::Stats => shared.stats().await?,
             ReportJob::TimedStats(connection, finished) => {
@@ -47,11 +66,14 @@ pub(super) async fn run_jobs(
             pending.send_modify(|count| *count -= 1);
         }
     }
-    Ok(())
 }
 
 impl Shared {
-    async fn initial_reports(&self, negotiated: Arc<Negotiated>) -> Result<(), Error> {
+    async fn initial_reports(
+        &self,
+        negotiated: Arc<Negotiated>,
+        history: &mut FileHistory,
+    ) -> Result<(), Error> {
         if negotiated.dropped_tools {
             self.warn(
                 "invalid_backend_tool",
@@ -64,7 +86,7 @@ impl Shared {
         if !negotiated.open() {
             return Ok(());
         }
-        self.file_reports(negotiated.clone(), None).await?;
+        self.file_reports(negotiated.clone(), None, history).await?;
         if !negotiated.open() {
             return Ok(());
         }

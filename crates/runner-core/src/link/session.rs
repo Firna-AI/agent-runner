@@ -15,7 +15,7 @@ use crate::runtime::Shared;
 use crate::services::{Connected, Connector};
 
 use super::command::IncomingCommand;
-use super::negotiation::{Negotiated, Scope};
+use super::negotiation::{Negotiated, PendingReply, Scope};
 
 pub(crate) enum Inbound {
     Welcome(Arc<Negotiated>),
@@ -107,7 +107,13 @@ impl Link {
         };
         let through = welcome.confirmed_through;
         let accepted = welcome.accepted_protocol_versions.clone();
-        let negotiated = Arc::new(Negotiated::new(&self.hello, welcome, dropped_tools)?);
+        let (replies, reply_rx) = mpsc::channel(4);
+        let negotiated = Arc::new(Negotiated::new(
+            &self.hello,
+            welcome,
+            dropped_tools,
+            replies,
+        )?);
         self.shared.update_received_welcome(!shutdown_on_eof);
         backoff.reset();
         let rotated = self
@@ -141,7 +147,7 @@ impl Link {
             let _ = self.engine.send(Inbound::Welcome(negotiated.clone()));
             tokio::select! {
                 biased;
-                result = self.write(&*transport, &scope.0, through, sent, &mut drain) => result,
+                result = self.write(&*transport, &scope.0, through, sent, &mut drain, reply_rx) => result,
                 result = &mut applied => return result.and(Err(Error::Task)),
                 result = self.read(&*transport, &scope.0, progress, shutdown_on_eof) => result,
                 never = self.shared.schedule_stats(&self.engine, &scope.0) => match never {},
@@ -234,11 +240,19 @@ impl Link {
         mut sent: Count,
         progress: watch::Sender<ConfirmProgress>,
         drain: &mut watch::Receiver<bool>,
+        mut replies: mpsc::Receiver<PendingReply>,
     ) -> Result<Exit, Error> {
         let mut changed = self.shared.journal.watch();
         loop {
             changed.borrow_and_update();
-            while let Some(event) = self.shared.journal.next(&negotiated.stream, sent).await? {
+            let event = tokio::select! {
+                event = self.shared.journal.next(&negotiated.stream, sent) => event?,
+                Some(reply) = replies.recv() => {
+                    reply.send(transport).await?;
+                    continue;
+                }
+            };
+            if let Some(event) = event {
                 if !negotiated.allows(&event.event) {
                     return Err(Error::Replay);
                 }
@@ -246,12 +260,17 @@ impl Link {
                 transport.send(&Message::Event(event)).await?;
                 sent = Count::new(number)?;
                 progress.send_modify(|current| current.sent = sent);
+                continue;
             }
             if *drain.borrow() {
+                while let Ok(reply) = replies.try_recv() {
+                    reply.send(transport).await?;
+                }
                 return Ok(Exit::Drained);
             }
             tokio::select! {
                 result = changed.changed() => result.or(Err(Error::Task))?,
+                Some(reply) = replies.recv() => reply.send(transport).await?,
                 _ = drained(drain) => {},
             }
         }

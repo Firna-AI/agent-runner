@@ -14,6 +14,7 @@ const REPLACEMENT: &[u8] = b"[redacted]";
 
 pub(crate) struct Mask {
     matches: AhoCorasick,
+    header_patterns: Vec<String>,
     replacement: &'static [u8],
 }
 
@@ -26,6 +27,10 @@ impl Mask {
         if login.custom_upstream {
             patterns.push(login.upstream.origin().ascii_serialization());
         }
+        let header_patterns = patterns
+            .iter()
+            .map(|pattern| pattern.to_ascii_lowercase())
+            .collect();
         let has_brackets = patterns.iter().any(|pattern| pattern.contains(['[', ']']));
         let matches = AhoCorasick::builder()
             .match_kind(MatchKind::LeftmostLongest)
@@ -38,8 +43,16 @@ impl Mask {
         };
         Ok(Self {
             matches,
+            header_patterns,
             replacement,
         })
+    }
+
+    pub(crate) fn permits_header_name(&self, name: &str) -> bool {
+        !self
+            .header_patterns
+            .iter()
+            .any(|pattern| name.contains(pattern))
     }
 
     pub(crate) fn header(&self, value: &HeaderValue) -> Option<HeaderValue> {

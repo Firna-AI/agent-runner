@@ -84,6 +84,8 @@ async fn upstream_errors_mask_credentials_across_chunks_and_headers() {
             [
                 ("x-request-id", "test-\\u006fpenai-key-1"),
                 ("request-id", "test-openai-key-2"),
+                ("x-ratelimit-test-openai-key", "10"),
+                ("x-ratelimit-limit", "100"),
                 ("set-cookie", "test-openai-key"),
             ],
             Body::from_stream(futures_util::stream::iter(chunks)),
@@ -103,6 +105,8 @@ async fn upstream_errors_mask_credentials_across_chunks_and_headers() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response.headers()["x-request-id"], "[redacted]-1");
     assert_eq!(response.headers()["request-id"], "[redacted]-2");
+    assert_eq!(response.headers().get("x-ratelimit-test-openai-key"), None);
+    assert_eq!(response.headers()["x-ratelimit-limit"], "100");
     assert_eq!(response.headers().get("set-cookie"), None);
     assert_eq!(
         response.text().await.unwrap(),

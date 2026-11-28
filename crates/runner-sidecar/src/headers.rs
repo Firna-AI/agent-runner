@@ -159,7 +159,7 @@ pub(crate) fn downstream(headers: &HeaderMap, chatgpt: bool, mask: &Mask) -> Hea
                 || (chatgpt && CHATGPT_RESPONSE.contains(&field))
                 || field.starts_with("anthropic-ratelimit-")
                 || field.starts_with("x-ratelimit-");
-            if !allowed || connection_names(headers, field) {
+            if !allowed || connection_names(headers, field) || !mask.permits_header_name(field) {
                 return None;
             }
             Some((name.clone(), mask.header(value)?))

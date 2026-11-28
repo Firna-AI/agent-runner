@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use runner_protocol::backend_tools::{BackendTool, ToolResult};
+use runner_protocol::credentials::TurnCredential;
 use runner_protocol::ids::{CallId, RequestId, SecretName};
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turn_events::TurnContext;
@@ -52,6 +53,7 @@ enum Phase {
 
 pub(super) struct Session {
     pub(super) turn: TurnContext,
+    pub(super) git_turn_credential: Option<TurnCredential>,
     pub(super) tools: Arc<[BackendTool]>,
     pub(super) environment: Arc<OnceLock<AgentEnvironment>>,
     pub(super) work: RwLock<()>,
@@ -80,6 +82,7 @@ impl Tools {
         config: &RunnerMcp,
         turn: TurnContext,
         tools: Arc<[BackendTool]>,
+        git_turn_credential: Option<TurnCredential>,
         stop: watch::Receiver<bool>,
         filter: &OutputFilter,
     ) -> Result<ProcessTools, Error> {
@@ -87,6 +90,7 @@ impl Tools {
         let (phase, signal) = watch::channel(Phase::Starting);
         let session = Arc::new(Session {
             turn,
+            git_turn_credential,
             tools,
             environment: config.environment.clone(),
             work: RwLock::default(),

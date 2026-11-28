@@ -65,6 +65,9 @@ impl Shared {
         }
         match request.operation {
             Operation::List => self.tool_list(&session).map(SocketReply::Tools),
+            Operation::GitCredential => Ok(SocketReply::GitCredential(
+                session.request_git_credential(&self.services).await,
+            )),
             Operation::Secret { input } => {
                 self.secret(&session, input).await.map(SocketReply::Secret)
             }

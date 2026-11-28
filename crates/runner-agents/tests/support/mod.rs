@@ -13,7 +13,8 @@ use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turn_events::TurnContext;
 use runner_core::protocol::turns::{Agent, AgentChoice, Effort, UserMessage};
 use runner_core::{
-    AgentEvent, AgentInput, AgentSession, AgentStart, RootSettings, RunnerSettings, Settings,
+    AgentEvent, AgentInput, AgentSession, AgentStart, RootSettings, RunnerMcp, RunnerSettings,
+    Settings,
 };
 use tempfile::TempDir;
 
@@ -69,6 +70,10 @@ pub(crate) fn request(settings: &Settings, agent: Agent, login_kind: LoginKind) 
         commit_author: None,
         mcp_servers: Default::default(),
         tools: Arc::from([]),
+        runner_mcp: RunnerMcp::new(
+            settings.roots[0].path.join("runner executable"),
+            settings.roots[0].path.join("runner.sock"),
+        ),
         credential: TurnCredential {
             gateway_url: "http://127.0.0.1:9/gateway".into(),
             token: SensitiveString::new("fixture-turn-token"),

@@ -86,9 +86,18 @@ impl State {
     }
 
     pub(crate) fn append(&mut self, event: Event, time: Timestamp) -> Result<(), Error> {
+        self.append_or_warn(event, time)?;
+        Ok(())
+    }
+
+    /// Record an event or its size warning. Report whether the event was recorded.
+    pub(crate) fn append_or_warn(&mut self, event: Event, time: Timestamp) -> Result<bool, Error> {
         match self.try_append(event, time) {
-            Ok(()) => Ok(()),
-            Err(Error::Protocol(ProtocolError::TooLarge { .. })) => self.append_size_warning(time),
+            Ok(()) => Ok(true),
+            Err(Error::Protocol(ProtocolError::TooLarge { .. })) => {
+                self.append_size_warning(time)?;
+                Ok(false)
+            }
             Err(error) => Err(error),
         }
     }

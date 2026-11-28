@@ -10,6 +10,7 @@ attribute for implementing its traits.
 - Hand the runner's hello and any WebSocket bearer to backend policy.
 - Commit each numbered event or refusal with its cursor and confirm it.
 - Track turn ends, assemble tool details, and request report repairs.
+- Deliver secret requests and backend tool calls, and send their answers.
 
 ## What This Crate Does
 
@@ -20,6 +21,11 @@ transport, an `Arc<dyn RunnerStore>`, and the policy. Pass the token from
 a local transport. Use `Receiver::next` for committed event notifications
 and connection-local replies. Clone `CommandSender` to send typed commands
 while reading notifications.
+
+Advertise backend tools in `WelcomeOptions::tools`. Handle committed
+`SecretRequest` and `ToolCall` events with backend policy. Send the result
+using `CommandSender::grant_secrets`, `deny_secrets`, or `reply_to_tool`.
+Give each answer a command ID and keep that ID when retrying an answer.
 
 Implement `RunnerStore` with a transaction per receipt. `RunnerState`
 provides the transitions for the cursor, turn identities, pending tool
@@ -51,6 +57,7 @@ cargo test --locked -p runner-receiver
 - [`Receiver`](src/receiver.rs) accepts a hello and exposes the notification stream.
 - [`RunnerStore` and `RunnerState`](src/store.rs) define the storage boundary and receipt transitions.
 - [`CommandSender`](src/command.rs) sends commands and registers new turn identities.
+- [Secret and tool replies](src/secrets.rs) send answers tied to a committed request or call.
 - [`MemoryStore`](src/memory.rs) implements the storage boundary for tests and examples.
 
 ### Related Docs
@@ -58,3 +65,4 @@ cargo test --locked -p runner-receiver
 - [Architecture](../../docs/architecture.md#crates)
 - [Runner protocol](../../docs/protocol.md)
 - [Refusals and repairs](../../docs/refusals.md)
+- [Secrets](../../docs/secrets.md)

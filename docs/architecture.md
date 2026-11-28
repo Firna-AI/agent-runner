@@ -140,10 +140,11 @@ These rules hold at the boundaries:
   new state file starts a new stream.
 - The state file holds the stream ID, the event counter, the unconfirmed
   events, and the turn records. For each thread, it holds the agent, the
-  conversation reference, and the saved instructions. It also holds the
-  revisions of the file reports.
-- The state file holds no token, no login, no secret value, and no
-  command data except IDs.
+  conversation reference, and the saved masked instructions. It also
+  holds the revisions of the file reports.
+- Command data can persist in saved instructions, identifiers, and
+  fields of unconfirmed events. The state file holds no complete incoming
+  command, token, login, or secret value.
 - Each save replaces the whole file atomically. A crash leaves either the
   old file or the new file.
 

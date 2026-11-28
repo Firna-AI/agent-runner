@@ -119,7 +119,8 @@ connection to the backend for each request.
 ## Gateway routes
 
 The `gatewayUrl` of a turn is the base of the routes of its agent. The
-sidecar forwards only these routes:
+model bases are `/v1/model/claude` and `/v1/model/codex`. The sidecar
+forwards only these routes relative to those bases:
 
 | Agent and login | Method and route | Upstream base |
 | --- | --- | --- |
@@ -129,6 +130,8 @@ sidecar forwards only these routes:
 | Codex, ChatGPT sign-in | `POST /backend-api/codex/responses` | The backend origin that OpenAI selects, or `https://chatgpt.com` |
 
 - A login can name its own upstream base in place of the provider API.
+- Upstream requests use HTTPS, with HTTP allowed on numeric loopback
+  addresses for local testing. The sidecar follows no redirects.
 - The sidecar refuses each other route and method, and each WebSocket
   upgrade, with no upstream call. Codex then uses HTTP streaming.
 - On the Claude routes, the sidecar refuses a request without the markers
@@ -137,11 +140,11 @@ sidecar forwards only these routes:
   and a `User-Agent` that starts with `claude-cli/`. Reason: a process with
   no key of its own can find the profile of Claude. The check is no
   security boundary.
-- On the Codex model routes, the sidecar refuses these bodies with HTTP
+- On the Codex model upload routes, the sidecar refuses these bodies with HTTP
   400 and `model_request_refused`:
   - a body that is not one JSON object
   - a body with a content encoding
-  - a body whose top-level `background` field is not `false`
+  - a body with a top-level `background` value other than `false`
 - Reason: a background response runs on after its connection closes.
 - A request body holds at most 100,000,000 bytes. A larger body gets
   HTTP 413.
@@ -182,6 +185,26 @@ sidecar forwards only these routes:
 - After a refresh, a body-less `GET` can replay once. A model upload goes
   to the upstream once.
 
+### First sign-in
+
+- The operator completes sign-in in a trusted environment and provisions
+  the sidecar directly. API keys go in the sidecar's private settings.
+- For Claude, sign in to Claude Code with the subscription and transfer
+  its access token, refresh token, and expiry from the trusted login store.
+  A standalone token from `claude setup-token` supplies no refresh token.
+- For ChatGPT, complete `codex login` on the trusted machine. Transfer the
+  access and refresh tokens and set the login's `account_id` to the
+  ChatGPT account ID. Use the access token expiry from its `exp` claim
+  and convert seconds to milliseconds.
+- For GitHub, complete user authorization for a GitHub App with expiring
+  user tokens enabled. Install the access and refresh tokens and expiry.
+  Give the sidecar the client ID and secret of the app that issued them.
+- Store each OAuth login in its own private file. Run the sidecar as the
+  sole owner of rotation for that grant. Stop the sidecar before replacing
+  the file after a new sign-in.
+- The [sidecar README](../crates/runner-sidecar/README.md) gives the
+  settings and credential file formats.
+
 ## The runner side
 
 - The runner gives Claude the gateway URL and the turn token in a private
@@ -220,7 +243,9 @@ sidecar forwards only these routes:
   `gitCredentialUrl` with the turn token.
 - The Git route checks the turn token as a model route does, for either
   agent. It answers with a fresh token of the login that `githubLoginId`
-  names. A turn token with no `githubLoginId` gets no GitHub token.
+  names. Send a bearer-authenticated `POST /v1/git/credential`. The reply
+  is JSON with a `token` field. A turn token with no `githubLoginId` gets
+  HTTP 204.
 - Without `gitCredentialUrl`, and after the end of the turn, the helper
   gives Git no credential.
 - `agent-runner git-credential token` prints only the token, for the

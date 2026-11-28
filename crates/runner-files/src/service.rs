@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use runner_core::file_service::{
     CapturedFile, FileOperations, FileUpdates, FileWarning, ResolvedAttachment, TurnSkills,
@@ -42,7 +42,7 @@ pub struct Files {
     #[cfg(target_os = "linux")]
     ports: Option<Arc<Ports>>,
     notifications: Arc<Pending>,
-    watching: AtomicBool,
+    watching: Arc<AtomicBool>,
 }
 
 impl Files {
@@ -98,7 +98,7 @@ impl Files {
                 .enabled
                 .then(|| Arc::new(Ports::new(settings.roots.clone()))),
             notifications,
-            watching: AtomicBool::new(false),
+            watching: Arc::default(),
         }
     }
 }
@@ -245,10 +245,12 @@ impl FileOperations for Files {
     }
 
     fn updates(&self) -> Option<Box<dyn FileUpdates>> {
-        if self.watching.swap(true, Ordering::AcqRel) {
-            return None;
-        }
-        let mut feed = WatchFeed::new(&self.roots, &self.state_file, self.notifications.clone());
+        let mut feed = WatchFeed::new(
+            &self.roots,
+            &self.state_file,
+            self.notifications.clone(),
+            self.watching.clone(),
+        )?;
         #[cfg(target_os = "linux")]
         if let Some(ports) = &self.ports {
             feed.task(tokio::spawn(ports.clone().run(self.notifications.clone())));

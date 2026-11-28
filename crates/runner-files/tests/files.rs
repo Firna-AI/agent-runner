@@ -236,6 +236,16 @@ async fn native_watch_invalidates_a_file_after_an_edit() {
     );
 }
 
+#[tokio::test]
+async fn native_watches_can_restart_after_their_feed_closes() {
+    let directory = tempdir().unwrap();
+    let files = Files::new(&config(directory.path()));
+    let first = files.operations().updates().unwrap();
+    assert!(files.operations().updates().is_none());
+    drop(first);
+    assert!(files.operations().updates().is_some());
+}
+
 fn read_request(root_id: &runner_core::protocol::ids::RootId, path: &str, limit: u64) -> FileRead {
     FileRead {
         command_id: CommandId::new("read").unwrap(),

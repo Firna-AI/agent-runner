@@ -24,6 +24,7 @@ use crate::settings::RootSettings;
 
 use super::Shared;
 use super::engine::Engine;
+use super::update_jobs::ServiceJobs;
 
 pub(super) enum FileReadJob {
     Read(FileRead),
@@ -36,6 +37,7 @@ impl Engine {
         &mut self,
         job: FileReadJob,
         negotiated: Arc<Negotiated>,
+        jobs: &ServiceJobs,
     ) -> Result<(), Error> {
         if self
             .shared
@@ -47,16 +49,24 @@ impl Engine {
             return self.shared.invalid(None).await;
         }
         let shared = self.shared.clone();
+        let pending = jobs.pending.clone();
+        pending.send_modify(|count| *count += 1);
         self.jobs.spawn(async move {
-            let Ok(_slot) = negotiated.reply_slots.acquire().await else {
-                return Ok(());
+            let reply = async {
+                let Ok(_slot) = negotiated.reply_slots.acquire().await else {
+                    return Ok(());
+                };
+                let reply = shared.read_reply(job).await?;
+                let _ = negotiated.replies.send(reply).await;
+                Ok(())
             };
-            if !negotiated.open() {
-                return Ok(());
-            }
-            let reply = shared.read_reply(job).await?;
-            let _ = negotiated.replies.send(reply).await;
-            Ok(())
+            let result = tokio::select! {
+                biased;
+                _ = negotiated.replies.closed() => Ok(()),
+                result = reply => result,
+            };
+            pending.send_modify(|count| *count -= 1);
+            result
         });
         Ok(())
     }

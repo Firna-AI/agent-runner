@@ -422,6 +422,23 @@ depends on `runner-core`.
   Reason: the sidecar then needs no call to the backend for each request.
 - A Milestone 10 TODO checks which token prefixes `claude` and `codex` need,
   as Conductive passes a token with the prefix of the real login kind.
+- My call, 28 November 2026: the operator provisions private TOML settings
+  and one locked JSON file per OAuth login. Each rotation saves both
+  credentials before new requests can use the grant. The refresh job
+  finishes even if the request that started it disconnects.
+- My call, 28 November 2026: validate each bounded upload before forwarding
+  it. Pass the original bytes and stream the provider's answer. An omitted Codex
+  `background` field uses the provider's foreground default.
+- My call, 28 November 2026: use signed claims backed by protocol types
+  and the same codec for issuance and verification. Model and Git
+  requests meet at the authorization point for a future revoke check.
+- My call, 28 November 2026: set ChatGPT routing from the configured
+  account's authenticated metadata. Provider destinations use HTTPS.
+  Custom endpoints hold their own origin, and numeric loopback supports
+  local test upstreams. The HTTP client follows no redirects.
+- My call, 28 November 2026: use `POST /v1/git/credential` with the turn
+  bearer and respond with a JSON token. Use HTTP 204 for a token without a
+  GitHub login claim. The helper uses the runner server's process key.
 
 ### Secrets
 
@@ -456,9 +473,30 @@ depends on `runner-core`.
   consulting the root default. Core masks captured file bytes before wire
   encoding. Attachment operations wait only within their own thread,
   with Stop able to cancel a pending lookup.
+- Milestone 12 call, 28 November 2026: include file commands in the
+  self-update idle check. A swap waits for attachment work and replies
+  owed to the active connection. The runner can start a new watch feed
+  after an unsuccessful swap.
 - Milestone 12 call, 28 November 2026: publish each attachment and its
   thread metadata with one directory rename. The destination uses the
   attachment ID, so the first thread to store an ID owns that path.
+- Milestone 13 call, 28 November 2026: use cgroup leaf counters and the
+  tightest visible ancestor limits. Fall back per measure and report
+  `cgroup` if any measure comes from the hierarchy. Reason: a process can
+  inherit limits and have only some controllers enabled.
+- Milestone 13 call, 28 November 2026: compute CPU use from matching
+  counters. Use monotonic time with cgroup counters. Include steal time
+  only in elapsed host CPU time. Use user and system counters at a
+  cgroup root where available. Return null if a delta has no valid
+  baseline.
+- Milestone 13 call, 28 November 2026: use Mach host counters for macOS
+  CPU use and estimate available memory from free and inactive pages.
+  Use `sysctl` for hardware capacity. Reason: the usage counters come
+  from a different Darwin interface than the hardware capacity.
+- Milestone 13 call, 28 November 2026: the welcomed connection owns the
+  timer, and the report queue handles one timed sample at a time.
+  Disconnect also releases any active timed read from the queue.
+  Reason: timed work must finish with its connection.
 - Milestone 14 call, 28 November 2026: track port observations by socket
   identity. The report retains matching port numbers while the cutoff
   decision stays open.
@@ -492,6 +530,37 @@ depends on `runner-core`.
   Decision 2 removes.
 - My call: the updater never replaces the sidecar. Reason: the sidecar runs
   outside the trust boundary of the agents, under another owner.
+
+### Linux self-update
+
+- My call, 28 November 2026: the builder embeds a short Ed25519 key list at
+  compile time. An empty list leaves the updater unavailable. Reason: the
+  release signer chooses trusted code without a runtime key override.
+- My call, 28 November 2026: the owner-controlled install root uses versioned
+  directories and one atomic `current` symlink. The owner copies staged
+  bytes into a private directory and verifies them there. Reason: staging
+  can change during apply and a crash must leave a complete release active.
+- My call, 28 November 2026: an install-owner control copy handles rollback
+  before dispatching to a newer confirmed build's verifier. Reason: recovery
+  must work after an exec failure and apply must follow key rotation. The
+  supervisor marks an actual launch with `update apply --startup`. Reason:
+  repeated manual activation leaves the first startup attempt available.
+  A disabled verifier leaves the active release available for startup.
+- My call, 28 November 2026: the runner persists the accepted protocol list
+  with the receipt for its trial in a separate status directory. Reason:
+  verification treats staging as untrusted and needs the last protocol list.
+  A check can inspect the manifest before the first `welcome` and stage it
+  after the backend confirms its supported versions.
+- My call, 28 November 2026: the core waits for admitted commands and active
+  turns to finish before attempting an idle swap. It polls for staging after
+  the idle interval so a separate `update check` can trigger the swap.
+  A new `welcome` blocks activation until its accepted versions are saved.
+  The idle swap needs a reconnectable transport. Inherited stdio applies its
+  staged release at the next host start.
+- My call, 28 November 2026: update commands use a separate ordered queue and
+  count toward idle work. Reason: reports continue during part downloads.
+  Timed stats samples preserve the idle timer because they run without a
+  backend command.
 
 ## Milestone 1: Documentation and protocol
 
@@ -616,15 +685,20 @@ Depends on: 6
 
 Depends on: 6
 
-- [ ] Check the token prefixes that `claude` and `codex` need.
-- [ ] Check the signature, the expiry, the agent, and the login of each
-      turn token.
-- [ ] Proxy Anthropic and OpenAI requests with the real login.
-- [ ] Refresh the Claude and ChatGPT OAuth tokens.
-- [ ] Document how logins and their first sign-in reach the sidecar, in
-      `docs/credential-sidecar.md`.
+- [x] Check the token prefixes that `claude` and `codex` need. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Check the signature, the expiry, the agent, and the login of each
+      turn token. Branch: `calummoore/sidecar-credential-gateway-knml`.
+- [x] Proxy Anthropic and OpenAI requests with the real login. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Refresh the Claude and ChatGPT OAuth tokens. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Document how logins and their first sign-in reach the sidecar, in
+      `docs/credential-sidecar.md`. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
 - [ ] Add the token revoke that Decision 9 chooses.
-- [ ] Add the GitHub credential helper, in the sidecar (F19 Side).
+- [ ] Add the GitHub credential helper, in the sidecar (F19 Side). Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
 
 ## Milestone 11: Secrets
 
@@ -653,13 +727,15 @@ Depends on: 6
 - [x] Add the `.context/` setup, as a runtime setting (F18 Run).
       Branch: `calummoore/files-reports-watches-and-optional-58s3`.
 
+Merge notes: `.context/agent-runner-extraction/primary-merge.md`.
+
 ## Milestone 13: Stats
 
 Depends on: 6
 
-- [ ] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
-      platform trait. Add macOS (Decision 8).
-- [ ] Send `stats.updated` on an interval and on `stats.read`.
+- [x] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
+      platform trait. Add macOS (Decision 8). Branch: `calummoore/stats-cpu-memory-and-disk-xz6n`.
+- [x] Send `stats.updated` on an interval and on `stats.read`. Branch: `calummoore/stats-cpu-memory-and-disk-xz6n`.
 
 ## Milestone 14: Optional reports
 
@@ -677,14 +753,18 @@ Depends on: 12
 
 Depends on: 6
 
-- [ ] Check the manifest, download changed parts, and stage them (F20).
-- [ ] Apply at the next start, go back after a failed start, and swap when
-      idle.
-- [ ] Go back when a new release gets no `welcome` in time (F34).
-- [ ] Check the signed manifest against the keys of the build before any
+- [x] Check the manifest, download changed parts, and stage them (F20).
+      Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Apply at the next start, go back after a failed start, and swap when
+      idle. Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Go back when a new release gets no `welcome` in time (F34).
+      Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Check the signed manifest against the keys of the build before any
       downloaded code runs (Decision 7 D).
-- [ ] Add the setting that turns self-update off, for a host that ships
+      Branch: `calummoore/updates-signed-self-update-75ee`.
+- [x] Add the setting that turns self-update off, for a host that ships
       the runner (Decision 7 H).
+      Branch: `calummoore/updates-signed-self-update-75ee`.
 
 ## Milestone 16: Provider features and measure tool
 

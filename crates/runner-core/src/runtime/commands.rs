@@ -7,7 +7,6 @@ use runner_protocol::handshake::KnownCapability;
 use runner_protocol::ids::{CommandId, ThreadId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{AgentChoice, TurnControl};
-use tokio::sync::mpsc;
 
 use crate::agent::AgentInput;
 use crate::error::Error;
@@ -21,13 +20,14 @@ use super::file_commands::FileReadJob;
 use super::file_queue::ResolvedAttachments;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
+use super::update_jobs::ServiceJobs;
 
 impl Engine {
     pub(super) async fn command(
         &mut self,
         incoming: IncomingCommand,
         negotiated: Arc<Negotiated>,
-        jobs: &mpsc::UnboundedSender<ReportJob>,
+        jobs: &ServiceJobs,
         attachments: ResolvedAttachments,
     ) -> Result<(), Error> {
         let command = match incoming {
@@ -46,9 +46,7 @@ impl Engine {
             if let Command::Extension(command) = command
                 && negotiated.active(command.message_type.extension_name())
             {
-                return jobs
-                    .send(ReportJob::Extension(command, negotiated))
-                    .or(Err(Error::Task));
+                return jobs.send(ReportJob::Extension(command, negotiated));
             }
             return self.shared.invalid(Some(id)).await;
         };
@@ -93,36 +91,34 @@ impl Engine {
             }
             BuiltinCommand::FileRead(command) => {
                 return self
-                    .file_reply(FileReadJob::Read(command), negotiated)
+                    .file_reply(FileReadJob::Read(command), negotiated, jobs)
                     .await;
             }
             BuiltinCommand::FileDiff(command) => {
                 return self
-                    .file_reply(FileReadJob::Diff(command), negotiated)
+                    .file_reply(FileReadJob::Diff(command), negotiated, jobs)
                     .await;
             }
             BuiltinCommand::SkillRead(command)
                 if negotiated.capabilities.contains(&KnownCapability::Skills) =>
             {
                 return self
-                    .file_reply(FileReadJob::Skill(command), negotiated)
+                    .file_reply(FileReadJob::Skill(command), negotiated, jobs)
                     .await;
             }
             BuiltinCommand::ReportRefresh(command) => {
                 if filter.identity(id.as_str()).is_err() {
                     return self.shared.invalid(None).await;
                 }
-                return jobs
-                    .send(ReportJob::Refresh(command, negotiated))
-                    .or(Err(Error::Task));
+                return jobs.send(ReportJob::Refresh(command, negotiated));
             }
             BuiltinCommand::StatsRead(_) => {
-                return jobs.send(ReportJob::Stats).or(Err(Error::Task));
+                return jobs.send(ReportJob::Stats);
             }
             BuiltinCommand::UpdateCheck(_)
                 if negotiated.capabilities.contains(&KnownCapability::Update) =>
             {
-                return jobs.send(ReportJob::Update).or(Err(Error::Task));
+                return jobs.check(id);
             }
             _ => {
                 let id = filter.identity(id.as_str()).is_ok().then_some(id);

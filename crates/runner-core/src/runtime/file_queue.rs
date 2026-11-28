@@ -8,7 +8,7 @@ use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::handshake::KnownCapability;
 use runner_protocol::ids::{ThreadId, TurnId};
 use runner_protocol::turn_events::TurnContext;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::error::Error;
@@ -18,7 +18,7 @@ use crate::state::TurnRecord;
 
 use super::Shared;
 use super::engine::Engine;
-use super::reports::ReportJob;
+use super::update_jobs::ServiceJobs;
 
 pub(super) type ResolvedAttachments = Option<Vec<ResolvedAttachment>>;
 
@@ -49,7 +49,7 @@ impl Engine {
         &mut self,
         command: IncomingCommand,
         negotiated: Arc<Negotiated>,
-        jobs: &mpsc::UnboundedSender<ReportJob>,
+        jobs: &ServiceJobs,
     ) -> Result<(), Error> {
         if let Some(input) = self.file_queue.route(
             &self.shared,
@@ -67,7 +67,7 @@ impl Engine {
     pub(super) async fn resume_file_commands(
         &mut self,
         done: Completed,
-        jobs: &mpsc::UnboundedSender<ReportJob>,
+        jobs: &ServiceJobs,
     ) -> Result<(), Error> {
         let waiting = self
             .file_queue
@@ -87,8 +87,12 @@ impl Engine {
 }
 
 impl FileQueue {
+    pub(super) fn is_empty(&self) -> bool {
+        self.running.is_empty()
+    }
+
     pub(super) async fn next(&mut self) -> Result<Completed, Error> {
-        if self.running.is_empty() {
+        if self.is_empty() {
             return pending().await;
         }
         self.running

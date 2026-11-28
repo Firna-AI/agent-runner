@@ -44,14 +44,15 @@ fn two_scans_stabilize_each_socket_without_collapsing_equal_ports() {
         scanner: Arc::new(scanner),
         state: Mutex::default(),
     };
+    let scan = || ports.observe(ports.scanner.scan().unwrap());
     let before = ports.current();
-    ports.scan();
+    scan();
     assert_eq!(ports.current(), before);
-    ports.scan();
+    scan();
     let both = vec![listener("left"), listener("right")];
     assert_eq!(ports.current(), both);
-    ports.scan();
+    scan();
     assert_eq!(ports.current(), both);
-    ports.scan();
+    scan();
     assert_eq!(ports.current(), vec![listener("right")]);
 }

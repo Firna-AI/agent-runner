@@ -9,7 +9,7 @@ use runner_protocol::replies::Reply;
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::Error;
 use crate::runtime::Shared;
@@ -21,6 +21,7 @@ use super::negotiation::{Negotiated, Scope};
 pub(crate) enum Inbound {
     Welcome(Arc<Negotiated>),
     Command(IncomingCommand, Arc<Negotiated>),
+    TimedStats(Arc<Negotiated>, oneshot::Sender<()>),
 }
 
 pub(crate) struct Link {
@@ -106,6 +107,7 @@ impl Link {
             result = self.handshake(&*transport) => result?,
         };
         let through = welcome.confirmed_through;
+        let accepted = welcome.accepted_protocol_versions.clone();
         let (replies, reply_rx) = mpsc::channel(4);
         let negotiated = Arc::new(Negotiated::new(
             &self.hello,
@@ -113,8 +115,9 @@ impl Link {
             dropped_tools,
             replies,
         )?);
+        self.shared.update_received_welcome(!shutdown_on_eof);
         backoff.reset();
-        if self
+        let rotated = self
             .shared
             .journal
             .welcome(
@@ -122,8 +125,9 @@ impl Link {
                 through,
                 self.shared.services.clock.now()?,
             )
-            .await?
-        {
+            .await?;
+        self.shared.update_welcome(&accepted).await?;
+        if rotated {
             return Ok(Exit::Rotate);
         }
         if !*recovered {
@@ -147,6 +151,7 @@ impl Link {
                 result = self.write(&*transport, &scope.0, through, sent, &mut drain, reply_rx) => result,
                 result = &mut applied => return result.and(Err(Error::Task)),
                 result = self.read(&*transport, &scope.0, progress, shutdown_on_eof) => result,
+                never = self.shared.schedule_stats(&self.engine, &scope.0) => match never {},
             }
         };
         applied.await?;
@@ -187,6 +192,9 @@ impl Link {
                     });
                 }
                 message => {
+                    if self.engine.is_closed() {
+                        return pending().await;
+                    }
                     let command = IncomingCommand::from_frame(&frame, message);
                     if self.shared.receive_command(&command)? {
                         let _ = self
@@ -256,6 +264,9 @@ impl Link {
                 continue;
             }
             if *drain.borrow() {
+                while let Ok(reply) = replies.try_recv() {
+                    transport.send(&Message::Reply(reply)).await?;
+                }
                 return Ok(Exit::Drained);
             }
             tokio::select! {

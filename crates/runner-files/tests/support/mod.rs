@@ -19,6 +19,7 @@ pub fn config(path: &Path) -> Settings {
         connection: Default::default(),
         agents: Default::default(),
         files: Default::default(),
+        stats: Default::default(),
         ports: Default::default(),
         skills: Default::default(),
         org_skills: Default::default(),

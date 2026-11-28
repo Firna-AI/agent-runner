@@ -24,6 +24,7 @@ use crate::fake::FakeDriver;
 use crate::file_service::{FileOperations, NoFileOperations};
 use crate::filter::OutputFilter;
 use crate::settings::RootSettings;
+use crate::update::Updater;
 
 /// Time used for event timestamps, reconnect delays, and shutdown.
 #[cfg_attr(test, unimock::unimock(api = ClockMock))]
@@ -161,15 +162,6 @@ pub trait StatsReader: Send + Sync {
     ) -> Result<StatsUpdated, ServiceError>;
 }
 
-/// Perform an on-demand update check.
-#[async_trait]
-pub trait Updater: Send + Sync {
-    /// Whether the implementation can check for an update on this host.
-    fn available(&self) -> bool;
-    /// Check for updates. Install and signature policy belong to the implementation.
-    async fn check(&self) -> Result<(), ServiceError>;
-}
-
 /// Turn information that a negotiated extension can use at agent start.
 pub struct ExtensionStart {
     /// The turn being started.
@@ -203,6 +195,8 @@ pub trait Reporter: Send + Sync {
 pub struct Services {
     /// The driver for agent turns.
     pub driver: Arc<dyn AgentDriver>,
+    /// The GitHub credential gateway used by the private runner server.
+    pub git_credentials: Option<Arc<dyn crate::git_credentials::Gateway>>,
     /// File and optional report implementation.
     pub files: Arc<dyn FileReporter>,
     /// Resource sample implementation.
@@ -221,6 +215,7 @@ impl Default for Services {
     fn default() -> Self {
         Self {
             driver: Arc::new(FakeDriver),
+            git_credentials: None,
             files: Arc::new(UnavailableReports),
             stats: Arc::new(UnavailableReports),
             updater: Arc::new(UnavailableReports),

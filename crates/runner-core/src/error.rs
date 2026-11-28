@@ -74,6 +74,12 @@ pub enum Error {
     /// The runtime clock could not represent the current time.
     #[error("[runner-core] invalid clock time")]
     Clock,
+    /// A trial release reached its deadline before its first welcome.
+    #[error("[runner-core] release did not receive welcome in time")]
+    UpdateConfirmation,
+    /// Release activation or confirmation could not be completed.
+    #[error("[runner-core] could not start or confirm the active release")]
+    UpdateStartup,
     /// A value could not be safely used as persistent identity.
     #[error("[runner-core] unsafe persistent identity")]
     Identity,

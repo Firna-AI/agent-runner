@@ -65,17 +65,16 @@ impl Ports {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
-            let instance = self.clone();
-            if let Ok(true) = tokio::task::spawn_blocking(move || instance.scan()).await {
+            let scanner = self.scanner.clone();
+            if let Ok(Ok(rows)) = tokio::task::spawn_blocking(move || scanner.scan()).await
+                && self.observe(rows)
+            {
                 pending.ports();
             }
         }
     }
 
-    fn scan(&self) -> bool {
-        let Ok(rows) = self.scanner.scan() else {
-            return false;
-        };
+    fn observe(&self, rows: Vec<(Socket, ListeningPort)>) -> bool {
         let Ok(mut state) = self.state.lock() else {
             return false;
         };

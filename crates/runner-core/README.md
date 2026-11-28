@@ -42,6 +42,12 @@ directory. The runner retains the directory through the turn.
 the agent-start hook. `OutputFilter` retains registered tokens and secret
 values in memory for the life of the run.
 
+An embedding host can set `Services::git_credentials` to relay the
+turn's GitHub credential request to the sidecar. A private runner server
+can call `Services::git_credential` for an authenticated live turn.
+Drivers can apply the ordered Git entries from
+`AgentStart::git_credential_config` to that agent process.
+
 ## Quick Start
 
 ```bash
@@ -61,7 +67,10 @@ cargo test --locked -p runner-core
 - [Agent driver and session](src/agent.rs) define provider input and output.
 - [Journal](src/state/journal.rs) commits state and outbox changes together.
 - [Service traits](src/services.rs) define clocks, connectors, reports, and extension hooks.
-- [File operations](src/file_service.rs) defines file commands, capture notifications, and typed provider inputs.
+- [File operations](src/file_service.rs) defines file commands, capture
+  notifications, and typed provider inputs.
+- [Git credentials](src/git_credentials/mod.rs) relay the authenticated
+  turn's request and register the result with the output filter.
 
 ### Related Docs
 

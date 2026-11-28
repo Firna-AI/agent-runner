@@ -1,0 +1,45 @@
+# Report repairs end only on matching replies
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review findings 5 and 6, which the round 1 check found to share one cause. Options A to D are those of finding 5, and the check added D. Options E, F, and G were options A, B, and C of finding 6. Option D of finding 6 is option D here.
+- **Location:** `crates/runner-receiver/src/reports.rs:145`, `Repair::complete`. `crates/runner-receiver/src/reports.rs:151`, `Repair::refuse`. `crates/runner-receiver/src/reports.rs:54` and `:78`, `Reports::accept` and `Reports::refuse`. `crates/runner-receiver/src/receiver.rs:130`, in `run`. `crates/runner-receiver/tests/cases/repairs.rs:221`, in `optional_report_kinds_repair_independently`. `docs/refusals.md:36`. `docs/files-and-stats.md:52`, `:95`, `:184`, and `:186`.
+- **Reason:** D adds a rule to `docs/refusals.md` for when a repair ends, and the user reviews each new requirement.
+
+- **Terms:**
+  - **Report repair:** the request of the receiver for a full replacement report after it refuses a report or a tree delta.
+  - **Failed repair:** a repair whose replacement the receiver refused too, so that its marker carries `repairFailed: true` and no request follows.
+  - **`refreshCommandId`:** the optional field of a full report that answers a `report.refresh`, with the `commandId` of that command.
+  - **`files.unavailable`:** the event that says that the last scan of a root failed, with only the `rootId`.
+  - **Tree delta:** a `files.changed` event, which updates the tree report of a root with the next revision.
+- **Background:**
+  - The receiver keeps at most one repair for each report kind. The kinds are the tree and the changes report of each root, the ports report, and the skills report. `Reports` in `crates/runner-receiver/src/reports.rs` holds them.
+  - Each full report and each tree delta carries a revision number of its kind.
+  - A refused report opens a repair, and the receiver sends one `report.refresh` for it. A refused replacement makes the repair fail, as `docs/refusals.md` says under "Repairs".
+  - The receiver stores a receipt for each numbered event, and a refusal marker for a refused event.
+  - The receiver sends each open repair again, with the same command ID, on each new connection.
+  - A full report that answers a `report.refresh` carries `refreshCommandId`. Reports sent on connect or after a change omit it, as `docs/files-and-stats.md:95` says.
+  - A design call of 28 November 2026 added the optional `refreshCommandId`, so that the receiver matches a repair to its request without a guess. Since commit `a578cbd`, `Repair::complete` ends a repair only for a report with the matching `refreshCommandId`.
+  - When the runner cannot read the root of a `report.refresh` of kind `tree` or `changes`, it answers with `files.unavailable`. The next good scan sends full reports, as `docs/files-and-stats.md:184` says.
+  - A runner process ignores a repeated command ID, so the same process does not answer a resent repair again.
+  - The backend can always ask for a fresh report itself.
+- **Problem:** A later valid full report without the old command ID does not end a failed repair. That failed repair then suppresses each later repair of its kind. A `files.unavailable` answer ends no repair, because it names only the root.
+- **Impact if no action:** A later refusal can leave the backend with no automatic recovery, and later tree deltas fail when they skip the refused revision. An answered scan can also hold its repair, and the receiver sends that repair again on each reconnect.
+- **Root question:** When does an open or failed report repair end, so that a later refusal can start a new one?
+- **Options:**
+  - **A.** Clear a failed repair in the shared completion method when a full report of its kind is stored. Add a regression case that checks for a fresh request after recovery. An open repair still ends only on its matching reply. Effort: Small.
+  - **B.** Give the repair state explicit pending and failed outcomes. Let each report kind leave the failed state when it commits a complete report, and keep the failure history in the stored receipt. This changes the stored repair state, which each backend persists. Effort: Medium.
+  - **C.** Let any complete report of the same kind settle an open or failed repair. This also changes how pending requests behave when an unsolicited report arrives. Effort: Medium.
+  - **D.** Add a rule to `docs/refusals.md`: a stored complete report of a kind ends its repair, open or failed. Apply the rule in `Repair::complete`. Change the assertion in `optional_report_kinds_repair_independently` that expects an unsolicited complete `ports.updated` to leave both repairs open. D makes the code change of C and adds the doc rule and the test change. An unsolicited report then ends an open repair before the runner answers it. Effort: Medium.
+  - **E.** Settle both file repairs of a root when the root becomes unavailable. This can settle an independent request that has yet to answer. Effort: Small.
+  - **F.** Include the optional `refreshCommandId` when `files.unavailable` answers a refresh. Settle only the matching attempt as unavailable. This adds a field to `files.unavailable` and a rule to `docs/files-and-stats.md`. Effort: Medium.
+  - **G.** Define explicit, correlated success and failure outcomes for every report refresh. This changes the result contract for file reports and optional reports. Effort: Large.
+- **Left out:**
+  - Clearing failures only on reconnect leaves the same connection unable to repair again after a healthy report.
+  - Guessing from the order of arrival fails when the runner also reports a routine scan failure for the same root.
+- **Wider fix:** D. One rule ends a repair of each kind at its next stored complete report, whatever the reply carries.
+- **Previous examples:** None found in this repository. Conductive already follows the rule of D, in `docs/protocol/lost-workspace-updates.md` at commit `e3a55a956cc4ac78c3ceefcf4eb90dd2d3811292`. There, a stored complete report of a kind ends its repair, also a failed one. Conductive also answers an unreadable refresh with `files.unavailable`.
+- **Related:**
+  - `plans/follow-ups/unrelated-fields-hide-refused-turn-ends.md`: same code. Its `WireHints` read also supplies the report hint and the `refreshCommandId` that `Reports::refuse` uses. So a refused report that fails to decode can open no repair.
+- **Recommendation:** D. It gives every report kind one recovery rule with no wire change, as Conductive does. Under D, the next good scan also ends a repair that a `files.unavailable` answer holds, because that scan sends full reports. E is an optional addition to D, which frees the file repairs at once. The first recommendation was B.
+- **Action:** ask the user, because D adds a rule to `docs/refusals.md`, and it changes the repair match that a design call of 28 November 2026 chose.

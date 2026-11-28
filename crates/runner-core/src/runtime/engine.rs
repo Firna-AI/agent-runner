@@ -1,6 +1,7 @@
 //! Route commands to independent turn workers and ordered service jobs.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::pending;
 use std::sync::Arc;
 
 use runner_protocol::ids::{ThreadId, TurnId};
@@ -16,6 +17,7 @@ use super::file_queue::FileQueue;
 use super::intake::Intake;
 use super::reports::{ReportJob, run_jobs};
 use super::turn::{TurnWorker, stopped};
+use super::update_jobs::{ServiceJobs, run_checks};
 use super::{Shared, Shutdown};
 
 pub(super) struct Engine {
@@ -46,12 +48,27 @@ impl Engine {
     pub(super) async fn run(
         mut self,
         mut inbox: mpsc::UnboundedReceiver<Inbound>,
-        shutdown: Shutdown,
+        shutdown: &mut Shutdown,
         mut stop: watch::Receiver<bool>,
     ) -> Result<(), Error> {
-        let (jobs, queue) = mpsc::unbounded_channel();
-        self.jobs.spawn(run_jobs(self.shared.clone(), queue));
-        let result = self.drive(&mut inbox, shutdown, &mut stop, &jobs).await;
+        let (queue, work) = mpsc::unbounded_channel();
+        let (checks, update_work) = mpsc::unbounded_channel();
+        let (pending, mut activity) = watch::channel(0);
+        let jobs = ServiceJobs {
+            queue,
+            checks,
+            pending,
+        };
+        self.jobs
+            .spawn(run_jobs(self.shared.clone(), work, jobs.pending.clone()));
+        self.jobs.spawn(run_checks(
+            self.shared.clone(),
+            update_work,
+            jobs.pending.clone(),
+        ));
+        let result = self
+            .drive(&mut inbox, shutdown, &mut stop, &jobs, &mut activity)
+            .await;
         self.file_queue.abort();
         self.jobs.abort_all();
         while self.jobs.join_next().await.is_some() {}
@@ -75,13 +92,23 @@ impl Engine {
     async fn drive(
         &mut self,
         inbox: &mut mpsc::UnboundedReceiver<Inbound>,
-        mut shutdown: Shutdown,
+        shutdown: &mut Shutdown,
         stop: &mut watch::Receiver<bool>,
-        jobs: &mpsc::UnboundedSender<ReportJob>,
+        jobs: &ServiceJobs,
+        activity: &mut watch::Receiver<usize>,
     ) -> Result<(), Error> {
+        let shared = self.shared.clone();
+        let mut idle = None;
         loop {
+            let busy = *activity.borrow_and_update() != 0;
+            if busy || !self.active.is_empty() || !self.file_queue.is_empty() {
+                idle = None;
+            } else {
+                idle.get_or_insert_with(|| Box::pin(shared.idle_update()));
+            }
+            let try_swap = idle.is_some() && inbox.is_empty();
             tokio::select! {
-                _ = &mut shutdown => return Ok(()),
+                _ = &mut *shutdown => return Ok(()),
                 _ = stopped(stop) => return Ok(()),
                 completed = self.turns.join_next(), if !self.turns.is_empty() => {
                     if let Some(completed) = completed {
@@ -99,11 +126,33 @@ impl Engine {
                 completed = self.file_queue.next() => self.resume_file_commands(completed?, jobs).await?,
                 inbound = inbox.recv() => match inbound {
                     Some(Inbound::Welcome(negotiated)) => {
-                        jobs.send(ReportJob::Initial(negotiated)).or(Err(Error::Task))?;
+                        idle = None;
+                        jobs.send(ReportJob::Initial(negotiated))?;
                     }
-                    Some(Inbound::Command(command, negotiated)) => self.order_file_command(command, negotiated, jobs).await?,
+                    Some(Inbound::Command(command, negotiated)) => {
+                        idle = None;
+                        self.order_file_command(command, negotiated, jobs).await?;
+                    }
+                    Some(Inbound::TimedStats(connection, finished)) => {
+                        jobs.queue.send(ReportJob::TimedStats(connection, finished)).or(Err(Error::Task))?;
+                    }
                     None => return Ok(()),
                 },
+                _ = async { let _ = activity.wait_for(|&count| count == 0).await; }, if busy => {},
+                result = async {
+                    match &mut idle {
+                        Some(timer) => timer.await,
+                        None => pending().await,
+                    }
+                }, if try_swap => {
+                    idle = None;
+                    result?;
+                    if inbox.is_empty() {
+                        inbox.close();
+                        self.shared.update.request_swap();
+                        return Ok(());
+                    }
+                }
             }
         }
     }

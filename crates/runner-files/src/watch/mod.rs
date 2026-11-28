@@ -5,6 +5,7 @@ mod pending;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use notify::event::ModifyKind;
@@ -26,10 +27,19 @@ const FALLBACK_INTERVAL: Duration = Duration::from_secs(10);
 pub(crate) struct WatchFeed {
     pending: Arc<Pending>,
     tasks: Vec<JoinHandle<()>>,
+    watching: Arc<AtomicBool>,
 }
 
 impl WatchFeed {
-    pub(crate) fn new(roots: &[RootSettings], state: &Path, pending: Arc<Pending>) -> Self {
+    pub(crate) fn new(
+        roots: &[RootSettings],
+        state: &Path,
+        pending: Arc<Pending>,
+        watching: Arc<AtomicBool>,
+    ) -> Option<Self> {
+        if watching.swap(true, Ordering::AcqRel) {
+            return None;
+        }
         let platform: Arc<dyn WatchPlatform> = Arc::new(NativeWatches);
         let state = absolute_state_file(state);
         let tasks = roots
@@ -46,7 +56,11 @@ impl WatchFeed {
                 tokio::spawn(monitor.run(native, failed))
             })
             .collect();
-        Self { pending, tasks }
+        Some(Self {
+            pending,
+            tasks,
+            watching,
+        })
     }
 
     pub(crate) fn task(&mut self, task: JoinHandle<()>) {
@@ -59,6 +73,7 @@ impl Drop for WatchFeed {
         for task in &self.tasks {
             task.abort();
         }
+        self.watching.store(false, Ordering::Release);
     }
 }
 

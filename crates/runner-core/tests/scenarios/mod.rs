@@ -11,3 +11,6 @@ mod secrets;
 mod services;
 mod stats;
 mod validation;
+
+#[cfg(target_os = "linux")]
+mod updates;

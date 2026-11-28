@@ -2,9 +2,10 @@
 
 mod connection;
 mod git_credential;
+mod update;
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ use tokio::io::{BufReader, stdin, stdout};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::connection::ConfiguredConnector;
+use crate::update::UpdateArgs;
 
 #[derive(Parser)]
 #[command(
@@ -45,6 +47,8 @@ enum Command {
         /// Git helper operation or `token` for the GitHub CLI.
         operation: String,
     },
+    /// Check for or apply a signed release.
+    Update(UpdateArgs),
 }
 
 fn main() -> ExitCode {
@@ -62,6 +66,7 @@ fn main() -> ExitCode {
         Command::GitCredential { operation } => {
             exit(runtime.block_on(git_credential::run(&operation)))
         }
+        Command::Update(args) => exit(runtime.block_on(update::execute(args))),
     };
     runtime.shutdown_background();
     exit
@@ -75,11 +80,16 @@ fn exit(result: Result<(), impl std::fmt::Display>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-async fn run(path: PathBuf) -> Result<(), Error> {
+pub(crate) async fn load_settings(path: &Path) -> Result<Settings, Error> {
     let source = tokio::fs::read_to_string(path)
         .await
         .or(Err(Error::Settings("file")))?;
     let settings: Settings = toml::from_str(&source).or(Err(Error::Settings("TOML")))?;
+    Ok(settings)
+}
+
+async fn run(path: PathBuf) -> Result<(), Error> {
+    let settings = load_settings(&path).await?;
     settings.validate()?;
     let shutdown = shutdown()?;
     let git_credentials = runner_sidecar::git::client::Client::new()
@@ -90,12 +100,20 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         stats: Arc::new(SystemStats::default()),
         ..Services::default()
     };
+    let release = release();
+    #[cfg(target_os = "linux")]
+    let (settings, services) = {
+        let mut settings = settings;
+        let mut services = services;
+        update::configure(&mut settings, release.clone(), path, &mut services)?;
+        (settings, services)
+    };
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
     let program = env::current_exe().or(Err(Error::Settings("MCP executable")))?;
     let runner = Runtime::new(
         settings,
-        release(),
+        release,
         Arc::new(disk),
         Arc::new(connector),
         services,
@@ -113,7 +131,7 @@ async fn mcp() -> Result<(), Error> {
         .await?)
 }
 
-fn release() -> Release {
+pub(crate) fn release() -> Release {
     let features = [
         ("boat", cfg!(feature = "boat")),
         ("org-skills", cfg!(feature = "org-skills")),

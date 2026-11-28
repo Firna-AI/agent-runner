@@ -48,7 +48,7 @@ impl ToolSocket {
     }
 
     pub(crate) async fn while_running(
-        self,
+        &self,
         shared: Arc<Shared>,
         stop: watch::Sender<bool>,
         runner: impl Future<Output = Result<(), Error>>,

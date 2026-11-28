@@ -2,6 +2,7 @@
 
 use runner_protocol::backend_tools::BackendTool;
 use runner_protocol::ids::BackendToolName;
+use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::sensitive::JsonObject;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Number, Value, json};
@@ -86,7 +87,8 @@ pub(super) enum Action {
 
 impl Phase {
     pub(super) fn request(&mut self, frame: &[u8]) -> Action {
-        let request = match serde_json::from_slice::<Request>(frame) {
+        let repaired = repair_lone_surrogates(frame);
+        let request = match serde_json::from_slice::<Request>(&repaired) {
             Ok(request) => request,
             Err(error) if error.is_syntax() || error.is_eof() => {
                 return Action::Reply(error_reply(None, -32700, "Invalid JSON."));
@@ -218,4 +220,26 @@ pub(super) fn error_reply(id: Option<Id>, code: i32, message: &str) -> Value {
 
 fn success(id: Id, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Action, Id, Phase};
+    use crate::secrets::wire::Operation;
+
+    #[test]
+    fn mcp_tool_call_receives_repaired_arguments() {
+        let frame = br#"{"jsonrpc":"2.0","id":"call-1","method":"tools/call",
+            "params":{"name":"test-tool","arguments":{"text":"before\udfff after"}}}"#;
+        let Action::Invoke(Id::String(id), Operation::Backend { name, input }) =
+            Phase::Ready.request(frame)
+        else {
+            panic!("expected a backend tool invocation");
+        };
+        assert_eq!(id, "call-1");
+        assert_eq!(name.as_str(), "test-tool");
+        assert_eq!(input.fields().get("text"), Some(&json!("before� after")));
+    }
 }

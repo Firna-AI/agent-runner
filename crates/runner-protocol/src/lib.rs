@@ -11,6 +11,7 @@ pub mod extensions;
 pub mod files;
 pub mod handshake;
 pub mod ids;
+pub mod json;
 pub mod limits;
 pub mod optional_reports;
 pub mod refusals;

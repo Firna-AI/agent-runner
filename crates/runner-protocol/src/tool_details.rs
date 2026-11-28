@@ -97,13 +97,6 @@ pub struct ToolDetailPart {
     pub tool: Option<AgentTool>,
 }
 
-/// Convert a UTF-16 source before filtering or counting its UTF-8 bytes.
-///
-/// Each unpaired surrogate becomes U+FFFD. Each valid pair remains one scalar.
-pub fn normalize_utf16_detail(detail: &[u16]) -> String {
-    String::from_utf16_lossy(detail)
-}
-
 /// Keep the longest whole-code-point prefix within the tool detail cap.
 ///
 /// Pass detail through the output filter before calling this function.

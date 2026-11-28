@@ -5,15 +5,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use runner_core::AgentError;
+use runner_core::protocol::json::repair_lone_surrogates;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::{sleep, timeout};
 
 use crate::storage::Storage;
+
+#[cfg(test)]
+#[path = "_tests_/process_tests.rs"]
+mod process_tests;
 
 pub(crate) struct Process {
     child: Child,
@@ -99,16 +104,22 @@ impl Pipe {
     }
 
     pub(crate) async fn read<T: DeserializeOwned>(&mut self) -> Result<T, AgentError> {
-        loop {
-            let line = self
-                .output
-                .next_line()
-                .await
-                .or(Err(AgentError::Failed))?
-                .ok_or(AgentError::Failed)?;
-            if !line.trim().is_empty() {
-                return serde_json::from_str(&line).or(Err(AgentError::Failed));
-            }
+        read_json_line(&mut self.output).await
+    }
+}
+
+async fn read_json_line<T: DeserializeOwned>(
+    output: &mut Lines<impl AsyncBufRead + Unpin>,
+) -> Result<T, AgentError> {
+    loop {
+        let line = output
+            .next_line()
+            .await
+            .or(Err(AgentError::Failed))?
+            .ok_or(AgentError::Failed)?;
+        if !line.trim().is_empty() {
+            let repaired = repair_lone_surrogates(line.as_bytes());
+            return serde_json::from_slice(&repaired).or(Err(AgentError::Failed));
         }
     }
 }

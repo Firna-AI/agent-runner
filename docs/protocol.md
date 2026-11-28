@@ -264,6 +264,24 @@ turn records keep a resent `turn` or `stop` from acting twice.
 - No event holds a message in the format of an agent program. Reason: the
   backend then needs no knowledge of the agents.
 
+### Warning and failure codes
+
+The runner sends these codes in `runner.warning`.
+
+| Code | Meaning |
+| --- | --- |
+| `command_unavailable` | The runner cannot perform the requested operation on this connection. |
+| `service_failed` | A runner service could not complete a request or a report. |
+| `read_only_thread` | The command targets a read-only subagent thread. |
+| `attachment_transfer_failed` | The runner could not store the attachment part. |
+| `invalid_commit_author` | The supplied Git commit author is invalid. Git uses its own settings. |
+| `reserved_mcp_server` | A turn supplied an MCP server named `agent-runner`. The runner keeps its own server under that name. |
+| `context_unavailable` | The runner could not set up the context folder. |
+| `org_skills_unavailable` | The runner could not copy the organization skill repository. |
+
+If the runner cannot save the start of a turn, it sends `turn.failed` with
+`error.code` set to `state_save_failed`.
+
 ## Limits
 
 - An event envelope holds at most 1 MiB, or 1,048,576 bytes, of compact
@@ -283,8 +301,9 @@ turn records keep a resent `turn` or `stop` from acting twice.
   and so does part 1 of `tool.detail.part`.
 - The runner cuts a detail only after the output filter. Reason: a cut
   before the filter can leave the start of a masked value, which the
-  filter then cannot match. A lone UTF-16 surrogate becomes U+FFFD before
-  the count and the cut.
+  filter then cannot match.
+- The runner replaces each lone UTF-16 surrogate escape in agent output
+  and in requests to the runner server with U+FFFD before JSON decoding.
 - A `tool.updated` that would pass the envelope limit goes as
   `tool.detail.part` events. Part 1 carries the `tool`, with a null
   `detail` and an `id` equal to `toolId`. Each part fits the envelope

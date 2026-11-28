@@ -78,6 +78,10 @@ fn requires_one_object_and_valid_utf8() {
         decode(br#"{"type":"stop","type":"stats.read","commandId":"cmd"}"#),
         Err(Error::InvalidJson { .. })
     ));
+    assert!(matches!(
+        decode(br#"{"type":"stats.read","commandId":"\ud800"}"#),
+        Err(Error::InvalidJson { .. })
+    ));
     let mut input = br#"{"type":"stats.read","commandId":"cmd","extra":""#.to_vec();
     let offset = input.len();
     input.extend_from_slice(b"\xff\"}");

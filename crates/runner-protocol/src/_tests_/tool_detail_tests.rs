@@ -1,23 +1,33 @@
-//! Truncation and splitting of already-filtered tool details.
+//! Unicode repair, truncation, and splitting of tool details.
+
+use std::borrow::Cow;
 
 use crate::codec::{Message, decode, encode};
 use crate::envelope::{EventEnvelope, EventHeader};
 use crate::error::{Error, SizeKind};
 use crate::events::{BuiltinEvent, Event};
 use crate::ids::{StreamId, ThreadId, ToolId, TurnId};
+use crate::json::repair_lone_surrogates;
 use crate::limits::{MAX_EVENT_BYTES, MAX_TOOL_DETAIL_BYTES};
 use crate::tool_details::{
-    AgentTool, ToolKind, ToolState, ToolUpdated, normalize_utf16_detail, prepare_tool_update,
-    truncate_tool_detail,
+    AgentTool, ToolKind, ToolState, ToolUpdated, prepare_tool_update, truncate_tool_detail,
 };
 use crate::turn_events::TurnContext;
 use crate::wire::{Count, MAX_SAFE_INTEGER, PositiveCount, Timestamp};
 
 #[test]
 fn normalizes_lone_surrogates_without_changing_pairs() {
-    let detail = normalize_utf16_detail(&[0x0061, 0xd800, 0xd83d, 0xde00, 0xdc00, 0x0062]);
+    let repaired = repair_lone_surrogates(br#""a\uD800\uD83d\uDe00\udc00b""#);
+    assert_eq!(repaired.as_ref(), br#""a\ufffd\uD83d\uDe00\ufffdb""#);
+    let detail: String = serde_json::from_slice(&repaired).unwrap();
     assert_eq!(detail, "a�😀�b");
     assert_eq!(detail.len(), 12);
+
+    let unchanged = br#"\udc00 ["\\ud800","\uDbFf\uDc00","\ud8zz"]"#;
+    assert!(matches!(
+        repair_lone_surrogates(unchanged),
+        Cow::Borrowed(bytes) if bytes == unchanged
+    ));
 }
 
 #[test]

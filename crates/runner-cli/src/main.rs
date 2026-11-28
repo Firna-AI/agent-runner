@@ -10,6 +10,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use runner_core::protocol::handshake::Release;
 use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
+use runner_stats::SystemStats;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::connection::ConfiguredConnector;
@@ -79,6 +80,7 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         .map(|client| Arc::new(git_credential::Gateway(client)) as _);
     let services = Services {
         git_credentials,
+        stats: Arc::new(SystemStats::default()),
         ..Services::default()
     };
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;

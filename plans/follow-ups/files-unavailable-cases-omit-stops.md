@@ -1,0 +1,45 @@
+# The filesUnavailable case list omits several ends
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, a problem outside the scope that the round 2 check of review findings 129, 130, and 133 found. The list had the same gap at commit `7f67c8d`. The fresh check of this item added the subagent ends and option C.
+- **Location:** `docs/files-and-stats.md:141`, `:145`, and `:151`, under "Changed files of a turn". `crates/runner-core/src/runtime/commands.rs:159`, in `Engine::stop`. `crates/runner-core/src/runtime/turn.rs:68` and `:95`, in `TurnWorker::run`. `crates/runner-core/src/runtime/child.rs:76`. `crates/runner-core/src/runtime/end.rs:156` and `:268`, in `Shared::finish` and `End::event`. `docs/turns-and-agents.md:63`. `crates/runner-core/tests/scenarios/lifecycle.rs:76`.
+- **Reason:** The doc says that a stopped turn lists its files, the code sends the mark, and the user decides which side is right.
+
+- **Terms:**
+  - **`filesUnavailable`:** the optional mark of `turn.completed` that says that the runner cannot tell which files the turn changed.
+  - **Pending turn:** an accepted turn whose agent has not started, so that it has no `turn.started`.
+  - **Subagent turn:** a turn of a read-only child thread that the runner makes for a subagent of a running agent.
+- **Background:**
+  - `docs/files-and-stats.md:141` defines the mark. With the mark, `files` is empty. Without it, an empty list means no change.
+  - `docs/files-and-stats.md:145` lists four cases of the mark:
+    - a failed read
+    - a restart that ends a started turn
+    - a runner with no Git root
+    - a read that takes more than 10 seconds
+  - `docs/files-and-stats.md:151` says that a stopped turn also lists its files, which the runner reads after the agent process exits.
+  - `docs/turns-and-agents.md:63` says that a `stop` of a pending turn sends its end at once. A `stop` of an unknown turn also sends one stopped end.
+  - `End::event` sets the mark whenever it builds `turn.completed` with no file result.
+  - `Engine::stop` ends an unknown turn with no file result. `TurnWorker::run` does the same for a pending turn when Stop or a shutdown comes before the agent starts.
+  - Recovery after a restart ends each open turn with no file result, also a pending turn.
+  - A subagent turn ends with no file result when it exits, in `child.rs:76`, and when its parent ends, in `end.rs:156`.
+- **Problem:** The list leaves out the ends below, and each one carries the mark. The stopped ones also contradict `docs/files-and-stats.md:151`, which says that a stopped turn lists its files.
+  - a Stop or a shutdown before the agent of a turn starts
+  - a restart that ends a pending turn, which `a_restart_stops_unfinished_turns_without_starting_them_and_resumes_the_thread` asserts
+  - a Stop of an unknown turn
+  - each subagent turn
+- **Impact if no action:** A backend that reads the doc cannot tell that these ends give no file list, and it can treat the mark as an error.
+- **Root question:** Which file result does a backend get for a turn end when the runner read no changes for that turn?
+- **Options:**
+  - **A.** Add the four missing ends to the list at `docs/files-and-stats.md:145`, and narrow `:151` to turns whose agent ran. This documents the ends that the runner sends now. Effort: Small.
+  - **B.** Replace the list with the rule behind it, and narrow `:151` in the same way. The mark then comes whenever the runner sends an end with no completed read of the turn checkpoint. This rewords a requirement, so that a later case cannot drift from the doc. Effort: Small.
+  - **C.** Send an empty `files` list with no mark when no agent process of the turn ran, as for a pending or an unknown turn. Add the subagent ends to the list. This changes the ends that backends get, and the runner cannot always tell whether a start that Stop cancelled ran the agent. Effort: Small.
+- **Left out:** Making a pending turn read its checkpoint breaks a requirement that stays, because `docs/turns-and-agents.md:63` sends that end at once. An unknown turn also has no checkpoint to read.
+- **Wider fix:** B. A rule covers each later case, and a list can miss one again.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same code. Both items change which stopped ends carry `filesUnavailable: true`.
+  - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. Options A and D of that item change the restart test that this item uses as evidence.
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Option B of that item changes the stopped ends of `TurnWorker::run`, which this item lists.
+- **Recommendation:** B. One rule states every end with the mark that the runner sends now, and a later case cannot drift from it. C gives a backend a more exact answer for a turn whose agent never ran.
+- **Action:** ask the user, because `docs/files-and-stats.md:151` says that a stopped turn lists its files, the code sends the mark, and the user picks the right side.

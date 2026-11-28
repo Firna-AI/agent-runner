@@ -97,6 +97,9 @@ impl Engine {
                         jobs.send(ReportJob::Initial(negotiated)).or(Err(Error::Task))?;
                     }
                     Some(Inbound::Command(command, negotiated)) => self.command(command, negotiated, jobs).await?,
+                    Some(Inbound::TimedStats(connection, finished)) => {
+                        jobs.send(ReportJob::TimedStats(connection, finished)).or(Err(Error::Task))?;
+                    }
                     None => return Ok(()),
                 },
             }

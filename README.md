@@ -33,8 +33,9 @@ The runner:
 The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-receiver` are built. `runner-core` and `agent-runner run` support
 an in-process fake agent. `runner-sidecar` serves the credential gateway
-for Claude, Codex, and GitHub. The remaining crates hold skeletons. The
-docs below state the requirements of each crate.
+for Claude, Codex, and GitHub. `runner-stats` supplies resource
+measurements on Linux and macOS. The remaining crates hold skeletons.
+The docs below state the requirements of each crate.
 
 ## Crates
 

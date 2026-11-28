@@ -21,5 +21,6 @@
 - **Left out:** A process-tree snapshot can miss reparented processes. Linux-only supervision needs a separate lifetime policy on macOS. Environment markers lose coverage when a process changes its environment.
 - **Wider fix:** C. The isolated environment becomes the unit of secret delivery and cleanup.
 - **Previous examples:** None found.
+- **Related:** [`wait-for-escalated-agent-descendants.md`](wait-for-escalated-agent-descendants.md) covers waiting for agent descendants that stay in the group after escalation.
 - **Recommendation:** B. It can preserve the current run and lifetime contract once containment support is established for both operating systems.
 - **Action:** Ask the user, because narrowing the lifetime guarantee changes `docs/secrets.md` and keeping it needs a decision about platform support and host setup.

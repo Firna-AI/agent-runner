@@ -34,5 +34,6 @@
   - `plans/follow-ups/stalled-save-buffers-commands-without-limit.md`: same code. Its blocked-save test is the setup of this defect, so it can hold the regression case with a failed save.
   - `plans/follow-ups/files-unavailable-cases-omit-stops.md`: same code. Option B changes the stopped ends of `TurnWorker::run`, which decide which ends carry `filesUnavailable`.
   - `plans/follow-ups/turn-token-works-after-its-turn.md`: same code. The finalizer of option B is a place for the revoke call of option B of that item.
+  - [`wait-for-escalated-agent-descendants.md`](wait-for-escalated-agent-descendants.md) covers what the driver must finish before the turn worker saves the end.
 - **Recommendation:** B, with the pending receipt set of A built in. A alone leaves the other detached saves, such as the conversation reference, unchecked.
 - **Action:** fix after merge, apply B, because B changes turn supervision beyond receipt handling.

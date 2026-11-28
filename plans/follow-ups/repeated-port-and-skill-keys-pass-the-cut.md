@@ -29,5 +29,6 @@
   - Refusing a repeated key in the receiver fails the goal, because the backend then loses the whole report and starts a repair.
 - **Wider fix:** D. Every report passes the budget step before it gets a number, so one rule there covers each provider.
 - **Previous examples:** Commit `17cb330` drops repeated paths from the changed files of a turn in the same budget step, in `turn_files`.
+- **Related:** [`register-codex-org-skill-roots.md`](register-codex-org-skill-roots.md) uses the current org-skill precedence rule when preparing a Codex discovery view.
 - **Recommendation:** D. It drops repeats in the one step that every report passes, with no change to the capture API.
 - **Action:** ask the user, because D adds a rule for repeated skill names at the boundary, and `docs/optional-reports.md` has such a rule only for org skills.

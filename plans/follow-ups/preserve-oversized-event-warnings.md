@@ -19,5 +19,6 @@
 - **Left out:** Truncating any lifecycle event generically can remove the fields that identify the turn. A separate warning transaction can lose the warning on a crash.
 - **Wider fix:** B. The outbox owns the warning policy for every caller.
 - **Previous examples:** Approved requests and backend tool calls use `append_or_warn` in `crates/runner-core/src/secrets/service.rs`. Snapshot publication can record a size warning in `crates/runner-core/src/state/snapshots.rs:63`.
+- **Related:** [`reuse-subagent-child-thread.md`](reuse-subagent-child-thread.md) covers thread continuity in the same child announcement code.
 - **Recommendation:** B. It keeps the numbering and warning policy with the outbox.
 - **Action:** Fix after merge, apply B, because it needs changes in the shared parent and subagent lifecycle code.

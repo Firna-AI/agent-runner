@@ -41,5 +41,6 @@
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same code. Both items change which stopped ends carry `filesUnavailable: true`.
   - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. Options A and D of that item change the restart test that this item uses as evidence.
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Option B of that item changes the stopped ends of `TurnWorker::run`, which this item lists.
+  - [`reuse-subagent-child-thread.md`](reuse-subagent-child-thread.md) covers thread and turn identity in the same child lifecycle code.
 - **Recommendation:** B. One rule states every end with the mark that the runner sends now, and a later case cannot drift from it. C gives a backend a more exact answer for a turn whose agent never ran.
 - **Action:** ask the user, because `docs/files-and-stats.md:151` says that a stopped turn lists its files, the code sends the mark, and the user picks the right side.

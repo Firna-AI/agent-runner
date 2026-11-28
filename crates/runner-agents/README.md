@@ -32,6 +32,10 @@ driver registers the private `agent-runner` MCP server from
 commands. Codex enables the reserved server with a launch override that
 takes precedence over the project's enable setting.
 
+When a turn includes a Git credential route, the driver appends the
+runner's HTTPS GitHub helper entries to the agent's Git configuration.
+The helper uses the same private socket and process key.
+
 ## Quick Start
 
 ```bash

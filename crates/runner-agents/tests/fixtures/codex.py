@@ -97,17 +97,22 @@ assert thread["params"]["sandbox"] == "danger-full-access"
 respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["modelProvider"]})
 first = request("turn/start")
 mode = first["params"]["model"]
-assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration")
+assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration", "git-credentials")
 assert first["params"]["effort"] == "ultra"
 assert first["params"]["serviceTierForTurn"] == "priority"
 respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
 turn("turn/started", thread_id, "turn-one", "inProgress")
 read_input(first, thread_id, "turn-one")
-if mode == "mcp-registration":
+if mode in ("mcp-registration", "git-credentials"):
     pathlib.Path("codex-launch-options.json").write_text(json.dumps(sys.argv[1:-1]))
     pathlib.Path("runner-mcp-env.json").write_text(json.dumps({
         key: os.environ[key] for key in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY") if key in os.environ
     }))
+    if mode == "git-credentials":
+        pathlib.Path("git-config-env.json").write_text(json.dumps([
+            [os.environ[f"GIT_CONFIG_KEY_{index}"], os.environ[f"GIT_CONFIG_VALUE_{index}"]]
+            for index in range(int(os.environ["GIT_CONFIG_COUNT"]))
+        ]))
     turn("turn/completed", thread_id, "turn-one", "completed")
 elif token_login:
     turn("turn/completed", thread_id, "turn-one", "completed")

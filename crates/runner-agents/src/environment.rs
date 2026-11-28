@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 
+use runner_core::git_credentials::GitCredentialConfig;
 use runner_core::protocol::sensitive::SensitiveString;
-use runner_core::protocol::turns::{CommitAuthor, McpServer};
-use runner_core::{AgentError, AgentSettings, RunnerMcp};
+use runner_core::protocol::turns::McpServer;
+use runner_core::{AgentError, AgentSettings, AgentStart, RunnerMcp};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::{fs, process::Command};
@@ -41,11 +42,10 @@ fn allowed(name: &OsStr) -> bool {
 
 pub(crate) async fn configure(
     command: &mut Command,
-    settings: &AgentSettings,
-    author: Option<&CommitAuthor>,
+    request: &AgentStart,
 ) -> Result<(), AgentError> {
     inherit(command);
-    if let Some(path) = &settings.env_file {
+    if let Some(path) = &request.settings.env_file {
         let source = fs::read_to_string(path).await.or(Err(AgentError::Failed))?;
         command.envs(
             source
@@ -54,11 +54,41 @@ pub(crate) async fn configure(
                 .filter(|(key, _)| allowed(OsStr::new(key))),
         );
     }
-    if let Some(author) = author.filter(|author| author.is_valid()) {
+    if let Some(author) = request
+        .commit_author
+        .as_ref()
+        .filter(|author| author.is_valid())
+    {
         for (name, email) in AUTHOR {
             command.env(name, &author.name).env(email, &author.email);
         }
     }
+    if let Some(config) = request.git_credential_config() {
+        append_git_config(command, config)?;
+    }
+    Ok(())
+}
+
+fn append_git_config(
+    command: &mut Command,
+    config: GitCredentialConfig<'_>,
+) -> Result<(), AgentError> {
+    let count = command
+        .as_std()
+        .get_envs()
+        .find(|(name, _)| *name == "GIT_CONFIG_COUNT")
+        .and_then(|(_, value)| value)
+        .and_then(OsStr::to_str)
+        .and_then(|value| value.trim_start().parse::<usize>().ok())
+        .unwrap_or_default();
+    let entries = config.entries();
+    let total = count.checked_add(entries.len()).ok_or(AgentError::Failed)?;
+    for (index, (key, value)) in (count..total).zip(entries) {
+        command
+            .env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    command.env("GIT_CONFIG_COUNT", total.to_string());
     Ok(())
 }
 

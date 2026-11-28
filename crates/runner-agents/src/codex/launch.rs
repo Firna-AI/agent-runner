@@ -80,12 +80,7 @@ pub(crate) async fn start(
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
     let mut command = program.command();
-    environment::configure(
-        &mut command,
-        &request.settings,
-        request.commit_author.as_ref(),
-    )
-    .await?;
+    environment::configure(&mut command, &request).await?;
     let servers = environment::servers(
         &request.settings,
         std::mem::take(&mut request.mcp_servers),

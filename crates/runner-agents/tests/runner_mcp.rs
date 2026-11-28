@@ -1,4 +1,4 @@
-//! Launch configuration for the runner's process-local MCP server.
+//! Launch configuration for the runner's MCP server and Git credential helper.
 
 mod support;
 
@@ -10,7 +10,7 @@ use runner_agents::Driver;
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{Agent, McpServer};
-use runner_core::{AgentDriver, AgentError, AgentEvent, RunnerMcp};
+use runner_core::{AgentDriver, AgentError, AgentEvent, RunnerMcp, Settings};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -38,7 +38,7 @@ async fn codex_registers_the_runner_mcp_server() {
     assert_eq!(overrides, ["-c", "mcp_servers.agent-runner.enabled=true"]);
 }
 
-async fn assert_registration(agent: Agent, dir: &TempDir) {
+fn fixture_settings(agent: Agent, dir: &TempDir) -> Settings {
     let root = dir.path();
     let mut settings = settings(dir);
     match agent {
@@ -55,6 +55,12 @@ async fn assert_registration(agent: Agent, dir: &TempDir) {
             ));
         }
     }
+    settings
+}
+
+async fn assert_registration(agent: Agent, dir: &TempDir) {
+    let root = dir.path();
+    let mut settings = fixture_settings(agent, dir);
     let mcp_file = root.join("configured-servers.json");
     fs::write(
         &mcp_file,
@@ -88,15 +94,79 @@ async fn assert_registration(agent: Agent, dir: &TempDir) {
             env: expected_env.clone(),
         })
     );
-    let process_env: BTreeMap<String, SensitiveString> =
-        serde_json::from_slice(&fs::read(root.join("runner-mcp-env.json")).unwrap()).unwrap();
-    assert_eq!(process_env, expected_env);
+    assert_eq!(read_mcp_environment(root), expected_env);
     assert_eq!(
         mcp.set_agent_environment(BTreeMap::new()),
         Err(AgentError::Failed),
         "the driver should have recorded the agent environment"
     );
     bounded(session.close()).await;
+}
+
+#[tokio::test]
+async fn claude_appends_the_turns_git_credential_helper() {
+    assert_git_registration(Agent::Claude).await;
+}
+
+#[tokio::test]
+async fn codex_appends_the_turns_git_credential_helper() {
+    assert_git_registration(Agent::Codex).await;
+}
+
+async fn assert_git_registration(agent: Agent) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut settings = fixture_settings(agent, &dir);
+    let env_file = root.join("git-environment");
+    fs::write(
+        &env_file,
+        concat!(
+            "GIT_CONFIG_COUNT=2\n",
+            "GIT_CONFIG_KEY_0=user.email\n",
+            "GIT_CONFIG_VALUE_0=fixture@example.test\n",
+            "GIT_CONFIG_KEY_1=credential.helper\n",
+            "GIT_CONFIG_VALUE_1=fixture-legacy\n",
+        ),
+    )
+    .unwrap();
+    settings.agents.env_file = Some(env_file);
+    let driver = bounded(Driver::discover(&settings)).await.unwrap();
+    let inherited = [
+        ("user.email".to_owned(), "fixture@example.test".to_owned()),
+        ("credential.helper".to_owned(), "fixture-legacy".to_owned()),
+    ];
+    for (route, installs_helper) in [
+        (Some("https://gateway.example/v1/git/credential"), true),
+        (None, false),
+    ] {
+        let mut request = request(&settings, agent, LoginKind::ApiKey);
+        request.choice.model = "git-credentials".into();
+        request.credential.git_credential_url = route.map(str::to_owned);
+        let mcp = request.runner_mcp.clone();
+        let mut expected = inherited.to_vec();
+        if installs_helper {
+            let key = "credential.https://github.com.helper";
+            expected.extend([
+                (key.to_owned(), String::new()),
+                (
+                    key.to_owned(),
+                    format!("!'{}' git-credential", mcp.command().display()),
+                ),
+            ]);
+        }
+        let session = bounded(driver.start(request)).await.unwrap();
+        while !matches!(event(&*session).await, AgentEvent::Idle) {}
+
+        let entries: Vec<(String, String)> =
+            serde_json::from_slice(&fs::read(root.join("git-config-env.json")).unwrap()).unwrap();
+        assert_eq!(entries, expected, "Git route {route:?}");
+        assert_eq!(read_mcp_environment(root), mcp.env());
+        bounded(session.close()).await;
+    }
+}
+
+fn read_mcp_environment(root: &Path) -> BTreeMap<String, SensitiveString> {
+    serde_json::from_slice(&fs::read(root.join("runner-mcp-env.json")).unwrap()).unwrap()
 }
 
 fn read_config(root: &Path, agent: Agent) -> Configuration {

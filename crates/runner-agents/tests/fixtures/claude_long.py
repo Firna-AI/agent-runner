@@ -47,12 +47,17 @@ if mode == "startup-error":
     sys.exit(0)
 
 send("system", subtype="init")
-if mode == "mcp-registration":
+if mode in ("mcp-registration", "git-credentials"):
     config = sys.argv[sys.argv.index("--mcp-config") + 1]
     pathlib.Path("mcp-config-path").write_text(config)
     pathlib.Path("runner-mcp-env.json").write_text(json.dumps({
         key: os.environ[key] for key in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY") if key in os.environ
     }))
+    if mode == "git-credentials":
+        pathlib.Path("git-config-env.json").write_text(json.dumps([
+            [os.environ[f"GIT_CONFIG_KEY_{index}"], os.environ[f"GIT_CONFIG_VALUE_{index}"]]
+            for index in range(int(os.environ["GIT_CONFIG_COUNT"]))
+        ]))
     send("result", subtype="success", user_message_uuid=first["uuid"])
     sys.stdin.read()
 elif mode == "drop":

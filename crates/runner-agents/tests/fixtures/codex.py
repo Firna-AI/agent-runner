@@ -129,7 +129,7 @@ else:
     notify("item/agentMessage/delta", threadId=thread_id, turnId="turn-one", itemId="main-answer", delta="Hi")
     steer = request("turn/steer")
     assert steer["params"]["threadId"] == thread_id and steer["params"]["expectedTurnId"] == "turn-one"
-    assert steer["params"]["input"][0]["text"] == "One more."
+    assert steer["params"]["input"][0]["text"] == ("One more. /review" if mode == "late-steer" else "One more.")
     if mode in ("late-steer", "error-before-end"):
         rejection = {"id": steer["id"], "error": {"code": -32600, "message": "no active turn to steer"}}
         if mode == "error-before-end":
@@ -139,9 +139,12 @@ else:
         if mode == "late-steer":
             send(rejection)
         later = request("turn/start")
-        assert later["params"]["input"] == steer["params"]["input"]
         if mode == "late-steer":
+            assert steer["params"]["input"][1]["type"] == "skill"
+            assert later["params"]["input"] == steer["params"]["input"][:-1]
             assert later["params"]["clientUserMessageId"] == steer["params"]["clientUserMessageId"]
+        else:
+            assert later["params"]["input"] == steer["params"]["input"]
         respond(later, turn={"id": "next-reply", "status": "inProgress", "items": []})
         read_input(later, thread_id, "next-reply")
         item("item/completed", thread_id, "next-reply", type="agentMessage", id="later-answer", text="Retried input")

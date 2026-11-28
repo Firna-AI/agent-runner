@@ -133,6 +133,10 @@ async fn codex_sends_resolved_attachments_images_and_skills_in_prompt_order() {
                 json!({"type": "skill", "name": "inspect", "path": skill}),
                 text_item(READ_FILES),
                 text_item(&photo_line(&large, "Large photo.png", 25_000_001)),
+                text_item(&format!(
+                    "Read and follow the selected SKILL.md files.\n[{}]",
+                    serde_json::to_string(&skill).unwrap()
+                )),
             ],
         ]
     );

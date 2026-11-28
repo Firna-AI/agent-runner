@@ -38,8 +38,10 @@ The helper uses the same private socket and process key.
 
 Both drivers use the checked attachment paths and metadata provided by
 `runner-core`. Codex also receives eligible images and selected skills
-as structured input. Claude receives the original message text and uses
-the extra skill directory when core supplies one.
+as structured input. Steering gives Codex the selected skill paths in
+text so it can read them during an active reply. Claude receives the
+original message text and uses the extra skill directory when core
+supplies one.
 
 ## Quick Start
 

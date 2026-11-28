@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use runner_agents::Driver;
+use runner_core::file_service::CodexSkillInput;
 use runner_core::protocol::credentials::{AccountClaims, LoginKind};
 use runner_core::protocol::ids::{AccountId, MessageId, NoticeId};
 use runner_core::protocol::turns::{Agent, Notice, UserMessage};
@@ -166,7 +167,14 @@ async fn codex_retries_a_rejected_steer_after_the_previous_reply_ends() {
         event(&*session).await,
         AgentEvent::Output(ReplyOutput::Delta { .. })
     ));
-    let mut steer = input("late-id", "One more.");
+    let mut steer = input("late-id", "One more. /review");
+    let skill = dir.path().join("review/SKILL.md");
+    fs::create_dir(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "Review the changes.").unwrap();
+    steer.codex_skills = Some(vec![CodexSkillInput {
+        name: "review".into(),
+        path: skill,
+    }]);
     steer.notices.push(Notice {
         id: NoticeId::new("late-note").unwrap(),
         text: "Read this too.".into(),

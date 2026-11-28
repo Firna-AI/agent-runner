@@ -79,9 +79,24 @@ impl Codex {
         rpc: &mut Rpc<'_>,
         turn_id: String,
         input: Input,
-        wire: Vec<UserInput>,
+        mut wire: Vec<UserInput>,
         output: &Output,
     ) -> Result<InputDisposition, AgentError> {
+        let initial_len = wire.len();
+        let skill_paths: Vec<_> = wire
+            .iter()
+            .filter_map(|item| match item {
+                UserInput::Skill { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect();
+        if !skill_paths.is_empty() {
+            let paths = serde_json::to_string(&skill_paths).or(Err(AgentError::Failed))?;
+            wire.push(UserInput::Text {
+                text: format!("Read and follow the selected SKILL.md files.\n{paths}"),
+                text_elements: Vec::new(),
+            });
+        }
         let params = TurnSteerParams {
             thread_id: self.events.root.thread.clone(),
             expected_turn_id: turn_id.clone(),
@@ -102,7 +117,9 @@ impl Codex {
                 if self.events.root.active().is_some() {
                     return Ok(InputDisposition::Deferred);
                 }
-                self.start_turn(rpc, input, params.input, output).await?;
+                let mut wire = params.input;
+                wire.truncate(initial_len);
+                self.start_turn(rpc, input, wire, output).await?;
                 Ok(InputDisposition::Accepted)
             }
             _ => Err(AgentError::Failed),

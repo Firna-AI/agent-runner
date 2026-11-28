@@ -128,7 +128,7 @@ respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["mode
 first = request("turn/start")
 mode = first["params"]["model"]
 assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration", "git-credentials", "file-inputs",
-                "input-ownership", "saved-conversation")
+                "input-ownership", "saved-conversation", "child-burst")
 assert first["params"]["threadId"] == thread_id
 assert first["params"]["effort"] == "ultra"
 assert first["params"]["serviceTierForTurn"] == "priority"
@@ -161,6 +161,21 @@ elif token_login:
     turn("turn/completed", thread_id, "turn-one", "completed")
 elif mode == "saved-conversation":
     item("item/completed", thread_id, "turn-one", type="agentMessage", id="saved-answer", text="Continued conversation")
+    turn("turn/completed", thread_id, "turn-one", "completed")
+elif mode == "child-burst":
+    turn("turn/started", "first-child", "first-turn", "inProgress")
+    item("item/completed", "first-child", "first-turn", type="agentMessage", id="first-answer", text="First answer")
+    turn("turn/completed", "first-child", "first-turn", "completed")
+    turn("turn/started", "second-child", "second-turn", "inProgress")
+    for index in range(260):
+        notify("item/agentMessage/delta", threadId="second-child", turnId="second-turn",
+               itemId="second-answer", delta=str(index))
+    item("item/completed", "second-child", "second-turn", type="agentMessage", id="second-answer", text="Second answer")
+    turn("turn/completed", "second-child", "second-turn", "completed")
+    for child, description in (("first-child", "First child"), ("second-child", "Second child")):
+        item("item/completed", thread_id, "turn-one", type="collabAgentToolCall", id=f"spawn-{child}",
+             tool="spawnAgent", senderThreadId=thread_id, receiverThreadIds=[child],
+             status="completed", prompt=description)
     turn("turn/completed", thread_id, "turn-one", "completed")
 elif mode == "input-ownership":
     notify("item/agentMessage/delta", threadId=thread_id, turnId="turn-one", itemId="answer", delta="Working")

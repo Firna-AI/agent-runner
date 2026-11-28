@@ -1,5 +1,7 @@
 //! Codex login, turn steering, child events, and provider-change forks.
 
+#[path = "codex/children.rs"]
+mod children;
 #[path = "codex/inputs.rs"]
 mod inputs;
 #[path = "codex/restore.rs"]

@@ -16,9 +16,9 @@ Self-update runs only on Linux (Decision 8).
 - A release is one version of the runner for one target and one feature
   set. The target is a Rust target triple, such as
   `x86_64-unknown-linux-musl`.
-- The feature set is the sorted list of the Cargo features of the build
-  that the [gates](architecture.md#settings-and-gates) name. Its name
-  joins the features with `+`, or is `base` for an empty list.
+- The feature set is the sorted list of all Cargo features enabled for
+  the `agent-runner` build. Its name joins the features with `+`, or is
+  `base` for an empty list.
 - Each feature set is a separate build. Reason: a Cargo feature changes
   the code.
 - Each builder publishes its own builds on its own feed, signed with its
@@ -113,10 +113,16 @@ The payload is a JSON object with these fields:
   process of the agent user can change a staged file after the first
   check.
 - The active release is in the `current` folder of the install folder.
-  The install folder keeps the previous release.
-- The start of the runner service runs the apply step first. So the next
-  start applies the newest staged release before the runner starts its
-  work.
+  Before copying a release, the install owner removes obsolete installed
+  versions and keeps the active release and its rollback target.
+- The runner removes complete staged releases at or below `current` and
+  those that failed to start. It keeps downloads in progress.
+- The runner service runs `agent-runner update apply --startup` before
+  launching the active release.
+- Startup apply requires the apply lock, a readable `current` pointer,
+  and resolution of any previous trial. After those steps, a failure to
+  prepare or activate a replacement logs a warning and keeps the active
+  release.
 - The deployment lets the runner run the apply step as the owner of the
   install folder. An example is a sudo rule for that one command. The
   idle swap uses it.
@@ -125,7 +131,9 @@ The payload is a JSON object with these fields:
 
 ## Rollback
 
-- A new release confirms itself at its first `welcome`.
+- A new release records confirmation at its first `welcome`, separately
+  from the accepted protocol versions. The install owner saves the
+  confirmation in its own trial record on the next apply.
 - A new release that exits at its start counts as a failed start.
 - A new release that gets no `welcome` within `update.confirm_seconds`
   also counts as a failed start, and exits. The default is 600 seconds.
@@ -137,9 +145,11 @@ The payload is a JSON object with these fields:
 
 ## Idle swap
 
-- While the runner runs, it installs a newer staged release after 2
-  minutes of idle time. Reason: the next message most likely comes just
-  after a turn ends.
+- Over a reconnectable connection, the runner installs a newer staged
+  release after 2 minutes of idle time. The delay gives the next message
+  time to arrive after a turn ends.
+- With inherited stdio, the runner leaves a staged release for the next
+  host start.
 - The runner is idle when no turn runs in any thread, and no command waits
   or runs. A Claude turn that waits for background work is a running turn.
 - The runner swaps only when its own release is confirmed.
@@ -156,8 +166,10 @@ The payload is a JSON object with these fields:
 - `update.enabled = false` turns self-update off. Reason: a host that
   ships the runner, such as a desktop app or an image, owns its updates.
 - With self-update off, the runner checks no feed, downloads nothing, and
-  installs nothing. The `hello` offers no `update` capability. The
-  `agent-runner update` command refuses to run.
+  installs nothing. The `hello` offers no `update` capability.
+- On Linux, `agent-runner update apply --startup` exits successfully with
+  self-update off so the supervisor can start the active release. Other
+  `agent-runner update` commands refuse to run while self-update is off.
 - Self-update is also off on macOS, and in a build with an empty key
   list.
 

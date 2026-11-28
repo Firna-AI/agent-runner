@@ -1,5 +1,7 @@
 //! Integration scenarios using scratch installations and a signed loopback feed.
 
+#[path = "retention_tests.rs"]
+mod retention_tests;
 #[path = "update_fixture.rs"]
 mod update_fixture;
 
@@ -86,12 +88,52 @@ async fn revalidates_staging_and_keeps_the_release_that_receives_welcome() {
     let restarted = fixture.restarted();
     assert_eq!(restarted.pending_confirmation().await, Ok(true));
     restarted.welcome(&[PROTOCOL_VERSION]).await.unwrap();
+    let status = updater.install.status_path();
+    fs::remove_file(status.join("welcome.json")).unwrap();
     assert_eq!(restarted.pending_confirmation().await, Ok(false));
     assert_eq!(
-        updater.apply(ApplyMode::Manual).await,
+        restarted.apply(ApplyMode::Startup).await,
         Ok(ApplyStatus::Unchanged)
     );
     assert_eq!(fixture.active_binary(), NEW);
+    fs::remove_dir_all(status).unwrap();
+    assert_eq!(
+        restarted.apply(ApplyMode::Startup).await,
+        Ok(ApplyStatus::Unchanged)
+    );
+    assert_eq!(restarted.pending_confirmation().await, Ok(false));
+    assert_eq!(fixture.active_binary(), NEW);
+}
+
+#[tokio::test]
+async fn startup_keeps_current_when_the_replacement_store_cannot_be_opened() {
+    let fixture = Fixture::new().await;
+    fixture.serve_release(release(), NEW).await;
+    let updater = &fixture.updater;
+    updater.welcome(&[PROTOCOL_VERSION]).await.unwrap();
+    assert_eq!(updater.check_now().await, Ok(CheckStatus::Staged));
+
+    let releases = updater.install.releases();
+    let existing = updater.install.root.join("existing-releases");
+    fs::rename(&releases, &existing).unwrap();
+    symlink(&existing, &releases).unwrap();
+
+    assert_eq!(updater.apply(ApplyMode::Manual).await, Err(Error::Store));
+    assert_eq!(
+        updater.apply(ApplyMode::Startup).await,
+        Ok(ApplyStatus::KeptCurrent(Error::Store))
+    );
+    assert_eq!(fixture.active_binary(), ORIGINAL);
+}
+
+#[tokio::test]
+async fn startup_refuses_a_corrupt_trial_record() {
+    let fixture = Fixture::new().await;
+    let updater = &fixture.updater;
+    fs::write(updater.install.root.join("trial.json"), b"{").unwrap();
+
+    assert_eq!(updater.apply(ApplyMode::Startup).await, Err(Error::Store));
+    assert_eq!(fixture.active_binary(), ORIGINAL);
 }
 
 #[tokio::test]

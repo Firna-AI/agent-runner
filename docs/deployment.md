@@ -21,6 +21,10 @@ reach it on the same host.
   `/var/lib/agent-runner-sidecar` and give the sidecar write access to
   that directory so it can replace them. Keep both the settings and the
   state directory inaccessible to the runner and its agents.
+- Keep all logins out of the runner's environment and `agents.env_file`.
+  Provision GitHub and provider logins in the credential sidecar. The
+  runner warns once at startup if either environment source defines a
+  GitHub or provider login variable.
 
 See the [runner settings example](../crates/runner-cli/README.md#quick-start)
 and [sidecar provisioning](credential-sidecar.md#first-sign-in).

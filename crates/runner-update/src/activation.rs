@@ -25,6 +25,8 @@ pub enum ApplyMode {
 pub enum ApplyStatus {
     /// Keep the active release.
     Unchanged,
+    /// Keep the active release after a startup update failed beyond the trial gate.
+    KeptCurrent(Error),
     /// A verified release became active and awaits its first welcome.
     Activated,
     /// The previous release was restored after a failed trial.
@@ -50,29 +52,49 @@ impl Install {
     pub(super) fn apply(&self, build: &Build, mode: ApplyMode) -> Result<ApplyStatus, Error> {
         let _locked = self.lock()?;
         let current = self.current()?.ok_or(Error::Store)?;
-        if let Some(mut trial) = self.trial(&current)?
-            && (self.failed(&current)? || !self.confirmed(&trial).unwrap_or(false))
-        {
-            if mode == ApplyMode::Manual {
+        let mut trial = self.trial(&current)?;
+        if let Some(trial) = &mut trial {
+            if self.failed(&current)? || !self.confirmed(trial)? {
+                if mode == ApplyMode::Manual {
+                    return Ok(ApplyStatus::Unchanged);
+                }
+                if trial.attempted {
+                    self.record_failure(&current)?;
+                    self.activate(&trial.previous)?;
+                    return Ok(ApplyStatus::RolledBack);
+                }
+                trial.attempted = true;
+                self.save_trial(trial)?;
                 return Ok(ApplyStatus::Unchanged);
             }
-            if trial.attempted {
-                self.record_failure(&current)?;
-                self.activate(&trial.previous)?;
-                return Ok(ApplyStatus::RolledBack);
+            if !trial.confirmed {
+                trial.confirmed = true;
+                self.save_trial(trial)?;
             }
-            trial.attempted = true;
-            self.save_trial(&trial)?;
-            return Ok(ApplyStatus::Unchanged);
         }
-        if current != build.version {
-            if self.staged_versions(&current)?.is_empty() {
+        let previous = trial.as_ref().map(|trial| &trial.previous);
+        match self.apply_staged(build, &current, previous, mode) {
+            Err(error) if mode == ApplyMode::Startup => Ok(ApplyStatus::KeptCurrent(error)),
+            result => result,
+        }
+    }
+
+    fn apply_staged(
+        &self,
+        build: &Build,
+        current: &Version,
+        previous: Option<&Version>,
+        mode: ApplyMode,
+    ) -> Result<ApplyStatus, Error> {
+        self.collect_installed(current, previous)?;
+        if *current != build.version {
+            if self.staged_versions(current)?.is_empty() {
                 return Ok(ApplyStatus::Unchanged);
             }
-            return Ok(ApplyStatus::UseCurrent(self.runner(&current)));
+            return Ok(ApplyStatus::UseCurrent(self.runner(current)));
         }
-        let installed = self.with_candidate(&current, |version| {
-            self.install_candidate(build, &current, version, mode)
+        let installed = self.with_candidate(current, |version| {
+            self.install_candidate(build, current, version, mode)
         })?;
         Ok(if installed.is_some() {
             ApplyStatus::Activated

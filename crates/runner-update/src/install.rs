@@ -7,6 +7,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 
 use runner_core::protocol::handshake::ProtocolVersion;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::process::geteuid;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use crate::manifest::Name;
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 const TRIAL_FILE: &str = "trial.json";
 const WELCOME_FILE: &str = "welcome.json";
+const CONFIRMATION_FILE: &str = "trial-confirmation.json";
 const CONTROL_LIMIT: usize = 256 * 1024;
 
 #[derive(Clone)]
@@ -33,6 +35,8 @@ pub(super) struct Trial {
     pub(super) id: Uuid,
     #[serde(default)]
     pub(super) attempted: bool,
+    #[serde(default)]
+    pub(super) confirmed: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -112,11 +116,21 @@ impl Install {
     }
 
     pub(super) fn activate(&self, version: &Version) -> Result<(), Error> {
+        let root = Directory::open(&self.root)?;
         let temp = tempfile::tempdir_in(&self.root).or(Err(Error::Store))?;
         let link = temp.path().join("current");
         symlink(Path::new("releases").join(version.to_string()), &link).or(Err(Error::Store))?;
-        fs::rename(link, self.root.join("current")).or(Err(Error::Store))?;
-        Directory::open(&self.root)?.sync()
+        let current = self.root.join("current");
+        let exchange = || {
+            renameat_with(CWD, &link, CWD, &current, RenameFlags::EXCHANGE).or(Err(Error::Store))
+        };
+        exchange()?;
+        if let Err(error) = root.sync() {
+            exchange()?;
+            root.sync()?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(super) fn trial(&self, current: &Version) -> Result<Option<Trial>, Error> {
@@ -135,6 +149,7 @@ impl Install {
             previous,
             id: Uuid::new_v4(),
             attempted,
+            confirmed: false,
         };
         self.save_trial(&trial)?;
         self.activate(&trial.version)
@@ -157,21 +172,34 @@ impl Install {
         if current.as_ref().is_some_and(|current| current != running) {
             return Err(Error::Store);
         }
-        let confirmed = self.trial(running)?.map(|trial| trial.id);
+        let status = self.status_path();
+        let trial = self.trial(running)?;
+        if let Some(trial) = &trial
+            && !trial.confirmed
+        {
+            write_json(&status, CONFIRMATION_FILE, &trial.id)?;
+        }
         write_json(
-            &self.status_path(),
+            &status,
             WELCOME_FILE,
             &Welcome {
                 accepted,
-                confirmed,
+                confirmed: trial.map(|trial| trial.id),
             },
         )
     }
 
     pub(super) fn confirmed(&self, trial: &Trial) -> Result<bool, Error> {
-        Ok(self
-            .last_welcome()?
-            .is_some_and(|welcome| welcome.confirmed == Some(trial.id)))
+        if trial.confirmed {
+            return Ok(true);
+        }
+        let status = Directory::open(&self.status_path())?;
+        Ok(
+            status.json::<Uuid>(CONFIRMATION_FILE, CONTROL_LIMIT)? == Some(trial.id)
+                || status
+                    .json::<Welcome>(WELCOME_FILE, CONTROL_LIMIT)?
+                    .is_some_and(|welcome| welcome.confirmed == Some(trial.id)),
+        )
     }
 
     pub(super) fn failed(&self, version: &Version) -> Result<bool, Error> {

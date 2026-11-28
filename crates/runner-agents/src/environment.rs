@@ -13,10 +13,47 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::{fs, process::Command};
 
+use crate::Driver;
+
 const AUTHOR: [(&str, &str); 2] = [
     ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL"),
     ("GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"),
 ];
+const GITHUB_LOGINS: [&str; 4] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+];
+const PROVIDER_LOGINS: [&str; 8] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    "CODEX_API_KEY",
+    "OPENAI_API_KEY",
+];
+
+impl Driver {
+    /// Check the runner environment and the agent env file for login variables.
+    pub async fn has_login_environment(settings: &AgentSettings) -> bool {
+        if env::vars_os().any(|(name, _)| name.to_str().is_some_and(login_name)) {
+            return true;
+        }
+        let Some(path) = &settings.env_file else {
+            return false;
+        };
+        fs::read_to_string(path)
+            .await
+            .is_ok_and(|source| assignments(&source).any(|(name, _)| login_name(name)))
+    }
+}
+
+fn login_name(name: &str) -> bool {
+    GITHUB_LOGINS.contains(&name) || PROVIDER_LOGINS.contains(&name)
+}
 
 pub(crate) fn inherit(command: &mut Command) {
     command
@@ -36,6 +73,7 @@ fn allowed(name: &OsStr) -> bool {
     .iter()
     .any(|prefix| name.starts_with(prefix))
         && name != "CLAUDECODE"
+        && !GITHUB_LOGINS.contains(&name.as_ref())
         && !AUTHOR
             .iter()
             .any(|(key, email)| name == *key || name == *email)
@@ -48,12 +86,7 @@ pub(crate) async fn configure(
     inherit(command);
     if let Some(path) = &request.settings.env_file {
         let source = fs::read_to_string(path).await.or(Err(AgentError::Failed))?;
-        command.envs(
-            source
-                .lines()
-                .filter_map(assignment)
-                .filter(|(key, _)| allowed(OsStr::new(key))),
-        );
+        command.envs(file_environment(&source));
     }
     if let Some(author) = request
         .commit_author
@@ -68,6 +101,14 @@ pub(crate) async fn configure(
         append_git_config(command, config)?;
     }
     Ok(())
+}
+
+fn file_environment(source: &str) -> impl Iterator<Item = (&str, &str)> {
+    assignments(source).filter(|(key, _)| allowed(OsStr::new(key)))
+}
+
+fn assignments(source: &str) -> impl Iterator<Item = (&str, &str)> {
+    source.lines().filter_map(assignment)
 }
 
 fn append_git_config(
@@ -237,4 +278,23 @@ fn read_mcp(entry: &Value) -> Option<McpServer> {
             .or_insert_with(|| Value::Object(Default::default()));
     }
     serde_json::from_value(Value::Object(entry)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OsStr, allowed, assignments, file_environment};
+
+    #[test]
+    fn excludes_github_logins_from_inherited_and_file_environment() {
+        let source = "export GH_TOKEN=fixture\nGITHUB_TOKEN='fixture'\n\
+                      GH_ENTERPRISE_TOKEN=fixture\nGITHUB_ENTERPRISE_TOKEN=fixture\n\
+                      FIXTURE_FLAG=kept\n";
+        for (name, _) in assignments(source).take(4) {
+            assert!(!allowed(OsStr::new(name)), "{name}");
+        }
+        assert_eq!(
+            file_environment(source).collect::<Vec<_>>(),
+            [("FIXTURE_FLAG", "kept")]
+        );
+    }
 }

@@ -112,6 +112,11 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         .init();
     let settings = load_settings(&path).await?;
     settings.validate()?;
+    if Driver::has_login_environment(&settings.agents).await {
+        eprintln!(
+            "[runner-cli] warning: GitHub or provider login variables are set in the runner environment or agents.env_file"
+        );
+    }
     let shutdown = shutdown()?;
     let git_credentials = runner_sidecar::git::client::Client::new()
         .ok()
@@ -162,17 +167,12 @@ async fn mcp() -> Result<(), Error> {
 }
 
 pub(crate) fn release() -> Release {
-    let features = [
-        ("boat", cfg!(feature = "boat")),
-        ("org-skills", cfg!(feature = "org-skills")),
-    ];
     Release {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         target: env!("RUNNER_BUILD_TARGET").to_owned(),
-        features: features
-            .into_iter()
-            .filter(|(_, enabled)| *enabled)
-            .map(|(name, _)| name.to_owned())
+        features: env!("RUNNER_BUILD_FEATURES")
+            .split_terminator(',')
+            .map(str::to_owned)
             .collect(),
     }
 }

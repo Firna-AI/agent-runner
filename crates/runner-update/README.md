@@ -43,9 +43,11 @@ confirm_seconds = 600
 ```
 
 Use one install root per runner. The runner records accepted protocol
-versions and trial confirmations in `status/welcome.json`. This file
-belongs to the same trust boundary as runner state. The first compatible
-`welcome` supplies the information needed to stage a release.
+versions in `status/welcome.json` and trial confirmation in
+`status/trial-confirmation.json`. Both files belong to the same trust
+boundary as runner state. The first compatible `welcome` supplies the
+information needed to stage a release. The install owner copies the
+confirmation into its own trial record on apply.
 
 ```bash
 agent-runner update check --config /etc/agent-runner/runner.toml
@@ -54,8 +56,9 @@ agent-runner update check --config /etc/agent-runner/runner.toml
 Configure the supervisor to run the following commands in order on Linux.
 Use the install owner for `update apply --startup` and the runner user
 for `run`.
-A staged-release refusal or a disabled verifier leaves `current`
-available for start.
+Once `--startup` resolves the current release and any previous trial, a
+failure to apply a replacement warns and leaves `current` available for
+start. A disabled verifier also leaves `current` available.
 Restart failed runs so the next apply can restore the previous release.
 
 ```bash

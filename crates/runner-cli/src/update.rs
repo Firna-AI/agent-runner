@@ -92,29 +92,17 @@ pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
         return Err(Error::Disabled);
     };
     if let Some(mode) = apply {
-        let status = match updater.apply(mode).await {
-            Err(error) if mode == ApplyMode::Startup && error.refused() => {
-                eprintln!("{error}");
-                return Ok(());
-            }
-            result => result?,
-        };
+        let status = updater.apply(mode).await?;
         match status {
             ApplyStatus::Activated => println!("Activated the staged release."),
             ApplyStatus::Unchanged => println!("Keeping the current release."),
+            ApplyStatus::KeptCurrent(error) => warn_kept_current(error),
             ApplyStatus::RolledBack => println!("Restored the previous release."),
             ApplyStatus::UseCurrent(executable) => {
-                let running = std::env::current_exe().or(Err(Error::Process))?;
-                if executable.canonicalize().or(Err(Error::Process))? == running {
-                    return Err(Error::Build);
+                match apply_with_current(executable, config, mode) {
+                    Err(error) if mode == ApplyMode::Startup => warn_kept_current(error),
+                    result => return result,
                 }
-                let mut command = Command::new(executable);
-                command.args(["update", "apply"]);
-                if mode == ApplyMode::Startup {
-                    command.arg("--startup");
-                }
-                let _error = command.arg("--config").arg(config).exec();
-                return Err(Error::Process);
             }
         }
     } else {
@@ -127,6 +115,26 @@ pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn warn_kept_current(error: Error) {
+    eprintln!("{error}. Keeping the current release.");
+}
+
+#[cfg(target_os = "linux")]
+fn apply_with_current(executable: PathBuf, config: PathBuf, mode: ApplyMode) -> Result<(), Error> {
+    let running = std::env::current_exe().or(Err(Error::Process))?;
+    if executable.canonicalize().or(Err(Error::Process))? == running {
+        return Err(Error::Build);
+    }
+    let mut command = Command::new(executable);
+    command.args(["update", "apply"]);
+    if mode == ApplyMode::Startup {
+        command.arg("--startup");
+    }
+    let _error = command.arg("--config").arg(config).exec();
+    Err(Error::Process)
 }
 
 #[cfg(not(target_os = "linux"))]

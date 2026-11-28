@@ -22,11 +22,16 @@ impl ReleaseUpdater {
         let _checking = self.checking.lock().await;
         let url = self.manifest.clone().ok_or(Error::Disabled)?;
         let loopback = self.loopback;
-        let feed = blocking(move || Feed::new(url, loopback)).await?;
-        let (bytes, url) = feed.manifest().await?;
-        let manifest = self.build.verify(&bytes)?;
         let install = self.install.clone();
         let running = self.build.version.clone();
+        let (feed, install, running) = blocking(move || {
+            let current = install.current()?;
+            install.collect_staged(current.as_ref().unwrap_or(&running))?;
+            Ok((Feed::new(url, loopback)?, install, running))
+        })
+        .await?;
+        let (bytes, url) = feed.manifest().await?;
+        let manifest = self.build.verify(&bytes)?;
         let version = manifest.version.clone();
         let protocol = manifest.protocol_version;
         let candidate = blocking(move || {
@@ -108,6 +113,13 @@ impl ReleaseUpdater {
         }
         let install = self.install.clone();
         blocking(move || {
+            if let Some(current) = install.current()? {
+                match manifest.version.cmp_precedence(&current) {
+                    Ordering::Less => return Err(Error::Downgrade),
+                    Ordering::Equal => return Ok(CheckStatus::Current),
+                    Ordering::Greater => {}
+                }
+            }
             if install.failed(&manifest.version)? {
                 return Err(Error::FailedRelease);
             }

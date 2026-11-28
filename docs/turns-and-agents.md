@@ -134,13 +134,17 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 
 ### The agent environment
 
-- An agent process gets the environment of the runner, without each
-  variable whose name starts with `ANTHROPIC_`, `CLAUDE_`, `OPENAI_`,
-  `CODEX_`, or `AGENT_RUNNER_`.
+- An agent process inherits the runner's filtered environment. The
+  runner drops variables with the prefixes `ANTHROPIC_`, `CLAUDE_`,
+  `OPENAI_`, `CODEX_`, and `AGENT_RUNNER_`. It also drops `CLAUDECODE`,
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
+  `GITHUB_ENTERPRISE_TOKEN`, and inherited Git author and committer
+  names and email addresses.
 - The runner adds the agent homes, the commit author, and the socket of
   [the runner server](secrets.md#the-runner-server).
-- `agents.env_file` names an optional env file, with no default. Each
-  agent process then gets the variables that the file sets.
+- `agents.env_file` names an optional env file, with no default. The
+  runner applies the same filter and passes the remaining assignments to
+  each agent process.
 - No agent environment holds a turn token, a gateway URL, the runner
   token, or a secret value.
 

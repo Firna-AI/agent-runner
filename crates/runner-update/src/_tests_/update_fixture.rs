@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -51,9 +52,11 @@ impl Fixture {
         fs::create_dir(install.status_path()).unwrap();
         fs::write(current.join("agent-runner"), ORIGINAL).unwrap();
         fs::write(current.join("claude"), AGENT).unwrap();
-        install
-            .activate(&Version::parse(ORIGIN_VERSION).unwrap())
-            .unwrap();
+        symlink(
+            current.strip_prefix(&install.root).unwrap(),
+            install.root.join("current"),
+        )
+        .unwrap();
         let key = Ed25519KeyPair::from_seed_unchecked(&[3; 32]).unwrap();
         let responses = Arc::new(Mutex::new(HashMap::new()));
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -74,11 +77,15 @@ impl Fixture {
     }
 
     pub(super) fn restarted(&self) -> ReleaseUpdater {
+        self.running(NEW_VERSION)
+    }
+
+    pub(super) fn running(&self, version: &str) -> ReleaseUpdater {
         updater(
             self.updater.install.clone(),
             &self.key,
             self.base_url.clone(),
-            NEW_VERSION,
+            version,
         )
     }
 

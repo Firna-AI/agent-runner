@@ -17,7 +17,7 @@ fn turn() -> TurnContext {
     }
 }
 
-fn delta(id: &str, text: &str) -> Event {
+pub(super) fn delta(id: &str, text: &str) -> Event {
     Event::Builtin(BuiltinEvent::AssistantDelta(AssistantDelta {
         turn: turn(),
         message_id: MessageId::new(id).unwrap(),
@@ -25,7 +25,7 @@ fn delta(id: &str, text: &str) -> Event {
     }))
 }
 
-fn answer(id: &str, text: &str) -> Event {
+pub(super) fn answer(id: &str, text: &str) -> Event {
     Event::Builtin(BuiltinEvent::AssistantCompleted(AssistantCompleted {
         turn: turn(),
         message_id: MessageId::new(id).unwrap(),
@@ -92,10 +92,9 @@ fn whole_values_mask_at_any_length_and_only_tokens_mask_21_scalar_fragments() {
 #[test]
 fn masks_marker_credentials_and_preserves_a_standalone_marker() {
     let filter = filter(&["[redacted]tail", "a", "["]);
-    assert!(filter.event(delta("a", "[redacted]")).unwrap().is_empty());
     assert_eq!(
-        filter.event(delta("a", "tail production a")).unwrap(),
-        [delta("a", "[redacted] production [redacted]")]
+        joined_deltas("a", &["[redacted]", "tail production a"], &filter),
+        "[redacted] production [redacted]"
     );
     assert_eq!(
         filter
@@ -130,11 +129,22 @@ fn masks_overlapping_registered_values_as_one_span() {
 fn assert_masks(values: &[&str], chunks: [&str; 3], expected: &str) {
     let filter = filter(values);
     assert_eq!(filter.text(&chunks.concat()).unwrap(), expected);
-    let mut streamed = Vec::new();
-    for chunk in chunks {
-        streamed.extend(filter.event(delta("reply", chunk)).unwrap());
-    }
-    assert_eq!(streamed, [delta("reply", expected)]);
+    assert_eq!(joined_deltas("reply", &chunks, &filter), expected);
+}
+
+fn joined_deltas(id: &str, chunks: &[&str], filter: &OutputFilter) -> String {
+    chunks
+        .iter()
+        .flat_map(|chunk| filter.event(delta(id, chunk)).unwrap())
+        .map(|event| {
+            let Event::Builtin(BuiltinEvent::AssistantDelta(delta)) = event else {
+                panic!("expected assistant delta");
+            };
+            assert_eq!(delta.message_id.as_str(), id);
+            assert_eq!(delta.turn, turn());
+            delta.text
+        })
+        .collect()
 }
 
 #[test]
@@ -152,11 +162,11 @@ fn masks_a_fragment_held_in_chunks_at_reply_or_turn_end() {
             [delta("a", "part: ")]
         );
         assert!(filter.event(delta("a", "OPQRSTUVWX")).unwrap().is_empty());
-        assert!(filter.event(delta("a", "Y")).unwrap().is_empty());
         assert_eq!(
-            filter.event(ending).unwrap(),
-            [delta("a", "[redacted]"), expected]
+            filter.event(delta("a", "Y")).unwrap(),
+            [delta("a", "[redacted]")]
         );
+        assert_eq!(filter.event(ending).unwrap(), [expected]);
     }
 }
 
@@ -173,11 +183,7 @@ fn a_late_chunk_cannot_complete_a_fragment_already_released_for_that_reply() {
         fragments.event(delta("b", "YZ?")).unwrap(),
         [delta("b", "YZ?")]
     );
-    assert!(fragments.event(delta("a", "Y")).unwrap().is_empty());
-    assert_eq!(
-        fragments.event(delta("a", "Z?")).unwrap(),
-        [delta("a", "[redacted]?")]
-    );
+    assert_eq!(joined_deltas("a", &["Y", "Z?"], &fragments), "[redacted]?");
     let filter = filter(&["private-value"]);
     assert_eq!(
         filter.event(answer("c", "Final private-")).unwrap(),

@@ -52,12 +52,12 @@ impl OutputFilter {
     /// Mask a complete field or diagnostic before it leaves the runner.
     pub fn text(&self, text: &str) -> Result<String, Error> {
         let filter = self.0.lock().or(Err(Error::Task))?;
-        Ok(text::filter(text, true, &filter.patterns, &[]).shown)
+        Ok(text::field(text, &filter.patterns).shown)
     }
 
     pub(crate) fn identity(&self, value: &str) -> Result<(), Error> {
         let filter = self.0.lock().or(Err(Error::Task))?;
-        if text::filter(value, true, &filter.patterns, &[]).matched {
+        if text::field(value, &filter.patterns).matched {
             return Err(Error::Identity);
         }
         Ok(())
@@ -69,9 +69,7 @@ impl OutputFilter {
 
     pub(crate) fn snapshot(&self, report: &mut SnapshotReport) -> Result<(), Error> {
         let filter = self.0.lock().or(Err(Error::Task))?;
-        fields::snapshot(report, &|raw| {
-            text::filter(raw, true, &filter.patterns, &[]).shown
-        });
+        fields::snapshot(report, &|raw| text::field(raw, &filter.patterns).shown);
         Ok(())
     }
 }

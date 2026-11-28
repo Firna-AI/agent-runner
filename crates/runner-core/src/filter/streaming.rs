@@ -7,7 +7,7 @@ use runner_protocol::turn_events::{AssistantDelta, TurnContext};
 use crate::error::Error;
 
 use super::fields;
-use super::text::{Pattern, filter};
+use super::text::{Pattern, field, filter, released_suffix};
 
 #[derive(Default)]
 pub(super) struct Sanitizer {
@@ -19,6 +19,7 @@ struct Held {
     turn: TurnContext,
     reply: MessageId,
     text: String,
+    masked_prefix: usize,
     released: Vec<String>,
 }
 
@@ -32,7 +33,7 @@ impl Sanitizer {
             Event::Builtin(BuiltinEvent::AssistantCompleted(reply)) => {
                 self.flush(&reply.turn, Some(&reply.message_id), &mut events);
                 let raw = std::mem::take(&mut reply.text);
-                reply.text = filter(&raw, true, &self.patterns, &[]).shown;
+                reply.text = field(&raw, &self.patterns).shown;
                 if let Some(held) = self
                     .held
                     .iter_mut()
@@ -47,6 +48,7 @@ impl Sanitizer {
                             turn: reply.turn.clone(),
                             reply: reply.message_id.clone(),
                             text: String::new(),
+                            masked_prefix: 0,
                             released,
                         });
                     }
@@ -60,9 +62,7 @@ impl Sanitizer {
             }
             _ => {}
         }
-        fields::clean(&mut event, &|text| {
-            filter(text, true, &self.patterns, &[]).shown
-        })?;
+        fields::clean(&mut event, &|text| field(text, &self.patterns).shown)?;
         events.push(event);
         Ok(events)
     }
@@ -77,20 +77,32 @@ impl Sanitizer {
                 turn: delta.turn.clone(),
                 reply: delta.message_id.clone(),
                 text: String::new(),
+                masked_prefix: 0,
                 released: Vec::new(),
             },
             |index| self.held.remove(index),
         );
         prior.text.push_str(&delta.text);
-        let masked = filter(&prior.text, final_text, &self.patterns, &prior.released);
-        let raw = &prior.text[..prior.text.len() - masked.held.len()];
-        let mut released = Vec::new();
-        for prefix in &prior.released {
-            retain_suffix(&self.patterns, &mut released, &(prefix.clone() + raw));
+        let masked = filter(
+            &prior.text,
+            final_text,
+            &self.patterns,
+            &prior.released,
+            prior.masked_prefix,
+        );
+        let processed = &prior.text[..prior.text.len() - masked.held.len()];
+        if final_text {
+            let mut released = Vec::new();
+            for prefix in &prior.released {
+                retain_suffix(&self.patterns, &mut released, &(prefix.clone() + processed));
+            }
+            retain_suffix(&self.patterns, &mut released, processed);
+            prior.released = released;
+        } else if !processed.is_empty() {
+            prior.released.clear();
         }
-        retain_suffix(&self.patterns, &mut released, raw);
         prior.text = masked.held;
-        prior.released = released;
+        prior.masked_prefix = masked.held_mask;
         if !prior.text.is_empty() || !prior.released.is_empty() {
             self.held.insert(index.unwrap_or(self.held.len()), prior);
         }
@@ -123,8 +135,12 @@ impl Sanitizer {
 }
 
 fn retain_suffix(patterns: &[Pattern], retained: &mut Vec<String>, value: &str) {
-    let suffix = filter(value, false, patterns, &[]).held;
-    if !suffix.is_empty() && !retained.contains(&suffix) {
-        retained.push(suffix);
+    let suffix = released_suffix(value, patterns);
+    if !suffix.is_empty() && !retained.iter().any(|existing| existing == suffix) {
+        retained.push(suffix.to_owned());
     }
 }
+
+#[cfg(test)]
+#[path = "../_tests_/streaming_tests.rs"]
+mod tests;

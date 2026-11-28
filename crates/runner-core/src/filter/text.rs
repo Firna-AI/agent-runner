@@ -116,7 +116,27 @@ impl Matches {
 pub(super) struct Masked {
     pub(super) shown: String,
     pub(super) held: String,
+    /// Leading bytes of the held suffix covered by an emitted marker.
+    pub(super) held_mask: usize,
     pub(super) matched: bool,
+}
+
+struct Span {
+    range: Range<usize>,
+    emitted: bool,
+}
+
+impl Span {
+    fn render(&self, text: &str, output: &mut String, written: usize) {
+        output.push_str(&text[written..self.range.start]);
+        if !self.emitted {
+            output.push_str(MARKER);
+        }
+    }
+}
+
+pub(super) fn field(text: &str, patterns: &[Pattern]) -> Masked {
+    filter(text, true, patterns, &[], 0)
 }
 
 pub(super) fn filter(
@@ -124,23 +144,31 @@ pub(super) fn filter(
     final_text: bool,
     patterns: &[Pattern],
     prefixes: &[String],
+    held_mask: usize,
 ) -> Masked {
     if patterns.is_empty() {
         return Masked {
             shown: text.to_owned(),
             held: String::new(),
+            held_mask: 0,
             matched: false,
         };
     }
     let mut shown = String::new();
     let mut written = 0;
-    let mut span: Option<Range<usize>> = None;
+    let mut span = (held_mask != 0).then_some(Span {
+        range: 0..held_mask,
+        emitted: true,
+    });
     let mut matched = false;
     for (start, _) in text.char_indices() {
-        if span.as_ref().is_some_and(|range| start >= range.end)
-            && let Some(range) = span.take()
+        if span
+            .as_ref()
+            .is_some_and(|active| start >= active.range.end)
+            && let Some(active) = span.take()
         {
-            written = replace(text, &mut shown, written, range);
+            active.render(text, &mut shown, written);
+            written = active.range.end;
         }
         let rest = &text[start..];
         let mut matches = Matches::default();
@@ -149,17 +177,6 @@ pub(super) fn filter(
             matches.continued(rest, final_text, patterns, prefixes);
         }
         matched |= matches.longest != 0;
-        if matches.incomplete
-            || (!final_text && rest.len() < MARKER.len() && MARKER.starts_with(rest))
-        {
-            let held_at = span.map_or(start, |range| range.start);
-            shown.push_str(&text[written..held_at]);
-            return Masked {
-                shown,
-                held: text[held_at..].to_owned(),
-                matched,
-            };
-        }
         let marker_bytes = if rest.starts_with(MARKER) {
             MARKER.len()
         } else {
@@ -168,26 +185,61 @@ pub(super) fn filter(
         let length = matches.longest.max(marker_bytes);
         if length != 0 {
             let end = start + length;
-            if let Some(range) = &mut span {
-                range.end = range.end.max(end);
+            if let Some(active) = &mut span {
+                active.range.end = active.range.end.max(end);
             } else {
-                span = Some(start..end);
+                span = Some(Span {
+                    range: start..end,
+                    emitted: false,
+                });
             }
         }
+        if matches.incomplete
+            || (!final_text && rest.len() < MARKER.len() && MARKER.starts_with(rest))
+        {
+            let held_mask = if let Some(active) = span {
+                active.render(text, &mut shown, written);
+                active.range.end - start
+            } else {
+                shown.push_str(&text[written..start]);
+                0
+            };
+            return Masked {
+                shown,
+                held: rest.to_owned(),
+                held_mask,
+                matched,
+            };
+        }
     }
-    if let Some(range) = span {
-        written = replace(text, &mut shown, written, range);
+    if let Some(active) = span {
+        active.render(text, &mut shown, written);
+        written = active.range.end;
     }
     shown.push_str(&text[written..]);
     Masked {
         shown,
         held: String::new(),
+        held_mask: 0,
         matched,
     }
 }
 
-fn replace(text: &str, output: &mut String, written: usize, span: Range<usize>) -> usize {
-    output.push_str(&text[written..span.start]);
-    output.push_str(MARKER);
-    span.end
+/// Find the tail of released text that a late chunk could complete.
+pub(super) fn released_suffix<'a>(text: &'a str, patterns: &[Pattern]) -> &'a str {
+    let longest = patterns
+        .iter()
+        .map(|pattern| pattern.value.len())
+        .max()
+        .unwrap_or(0);
+    let start = text.ceil_char_boundary(text.len().saturating_sub(longest.saturating_sub(1)));
+    for (offset, _) in text[start..].char_indices() {
+        let suffix = &text[start + offset..];
+        let mut matches = Matches::default();
+        matches.known(suffix, false, patterns);
+        if matches.incomplete {
+            return suffix;
+        }
+    }
+    ""
 }

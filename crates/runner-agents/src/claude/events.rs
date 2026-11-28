@@ -38,6 +38,7 @@ impl Claude {
                     }
                     let answers = self.inputs.observe(input.ids(), output);
                     self.replies.partial(event, answers, &output.reply(None));
+                    self.open_steering(output);
                 } else if let Some(child) = self.children.route(&route, &self.choice, None, output)
                 {
                     child
@@ -61,6 +62,7 @@ impl Claude {
                         self.replies
                             .assistant(message, answers, &output.reply(None));
                     }
+                    self.open_steering(output);
                 } else if error.is_none() && !synthetic {
                     let child =
                         self.children
@@ -106,6 +108,12 @@ impl Claude {
         Ok(())
     }
 
+    fn open_steering(&mut self, output: &Output) {
+        if !std::mem::replace(&mut self.steering_ready, true) && !self.interrupted {
+            output.send(AgentEvent::InputReady);
+        }
+    }
+
     fn system(&mut self, event: System, output: &Output) {
         match event {
             System::Init { session_id } => {
@@ -118,7 +126,10 @@ impl Claude {
                     }));
                 }
             }
-            System::ThinkingTokens => output.reply(None).send(ReplyOutput::Thinking),
+            System::ThinkingTokens => {
+                output.reply(None).send(ReplyOutput::Thinking);
+                self.open_steering(output);
+            }
             System::SessionStateChanged { state } => {
                 if state == "running" && self.background.waiting() && !self.inputs.pending() {
                     self.inputs.clear_association();
@@ -184,12 +195,15 @@ impl Claude {
         if wake && !self.background.waiting() && !self.inputs.matches(result.input.ids()) {
             return Ok(());
         }
-        self.replies.finish(&output.reply(None));
         let interrupted = std::mem::take(&mut self.interrupted);
         let failed = result.is_error || result.subtype != "success";
-        let answers =
-            self.inputs
-                .complete(result.input.ids(), wake, !failed && !interrupted, output);
+        let completed = !failed && !interrupted;
+        self.steering_ready = true;
+        let answers = self
+            .inputs
+            .complete(result.input.ids(), wake, completed, output);
+        self.replies
+            .result(if completed { &answers } else { &[] }, &output.reply(None));
         let stream_open = std::mem::take(&mut self.stream_open);
         let assistant_error = self.assistant_error.take();
         if !interrupted && failed {
@@ -200,6 +214,9 @@ impl Claude {
                 return Err(AgentError::AnswerDropped);
             }
             return self.continue_reply(pipe, answers).await;
+        }
+        if completed && !answers.is_empty() {
+            output.send(AgentEvent::InputsAnswered(answers));
         }
         if !self.inputs.pending() {
             self.background.result();

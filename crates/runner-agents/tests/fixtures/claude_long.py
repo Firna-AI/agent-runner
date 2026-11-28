@@ -57,6 +57,17 @@ if mode == "drop":
     send("result", subtype="error_during_execution", is_error=True,
          user_message_uuid=continued["uuid"],
          errors=["The connection dropped mid-response. The response above may be incomplete."])
+elif mode == "prewait-interrupt":
+    interrupt = receive()
+    assert interrupt["request"]["subtype"] == "interrupt"
+    succeed(interrupt, still_queued=[first["uuid"]])
+    send("result", subtype="error_during_execution", is_error=True,
+         errors=["Request interrupted by user"], user_message_uuid=first["uuid"])
+    waiting = receive()
+    assert waiting["message"]["content"] == "After interrupt."
+    reply("after-interrupt", "The waiting input ran.", user_message_uuid=waiting["uuid"])
+    send("result", subtype="success", user_message_uuid=waiting["uuid"])
+    sys.stdin.read()
 elif mode == "queued-interrupt":
     send("system", subtype="thinking_tokens")
     waiting = [receive(), receive()]
@@ -66,9 +77,13 @@ elif mode == "queued-interrupt":
     succeed(interrupt, still_queued=[item["uuid"] for item in waiting] + ["provider-command"])
     send("result", subtype="error_during_execution", is_error=True,
          errors=["Request interrupted by user"], user_message_uuid=first["uuid"])
-    for index, item in enumerate(waiting):
-        reply(f"waiting-reply-{index}", "Answered waiting input", user_message_uuid=item["uuid"])
-        send("result", subtype="success", user_message_uuid=item["uuid"])
+    reply("waiting-reply", "Answered waiting input", user_message_uuid=waiting[0]["uuid"])
+    send("result", subtype="success", user_message_uuid=waiting[0]["uuid"])
+    send("assistant", message={"id": "tool-reply", "content": [{
+        "type": "tool_use", "id": "read-file", "name": "Read", "input": {"file_path": "fixture.txt"},
+    }]}, user_message_uuid=waiting[1]["uuid"])
+    send("user", message={"content": [{"type": "tool_result", "tool_use_id": "read-file"}]})
+    send("result", subtype="success", result="", user_message_uuid=waiting[1]["uuid"])
     sys.stdin.read()
 else:
     hook_id = initialize["request"]["hooks"]["Stop"][0]["hookCallbackIds"][0]
@@ -88,7 +103,7 @@ else:
          task_type="local_agent", description="Inspect files")
     reply("child-reply", "Child reply", parent_tool_use_id="agent-call", agent_id="child")
     send("system", subtype="task_notification", task_id="child", run_id="child-run", status="completed")
-    reply("main-reply", "Combined reply", user_message_uuids=[first["uuid"], second["uuid"]])
+    reply("main-reply", "Combined reply", user_message_uuid=first["uuid"])
     send("system", subtype="background_tasks_changed", tasks=[{"task_id": "job", "description": "Build"}])
     tasks = [{"id": "job", "description": "Build", "status": "running"}]
     crons = [{"id": "wake", "schedule": "in one minute", "prompt": "Review files"}]

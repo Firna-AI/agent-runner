@@ -41,6 +41,10 @@ pub(crate) struct ReplySink<'a> {
 }
 
 impl ReplySink<'_> {
+    pub(crate) fn is_parent(&self) -> bool {
+        self.child.is_none()
+    }
+
     pub(crate) fn send(&self, output: ReplyOutput) {
         self.output.send(match self.child {
             Some(child) => AgentEvent::Child(ChildEvent::Output {

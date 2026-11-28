@@ -10,7 +10,7 @@ use runner_protocol::turn_events::{TurnContext, TurnStarted};
 use runner_protocol::turns::AgentChoice;
 use tokio::sync::{mpsc, watch};
 
-use crate::agent::{AgentEvent, AgentSession, AgentStart, ReplyOutput};
+use crate::agent::{AgentEvent, AgentSession, AgentStart};
 use crate::error::{AgentError, Error};
 use crate::link::Negotiated;
 use crate::services::ExtensionStart;
@@ -190,9 +190,6 @@ impl Running {
     ) -> Result<Option<End>, Error> {
         match event {
             AgentEvent::Output(output) => {
-                if let ReplyOutput::Completed { answers, .. } = &output {
-                    self.inputs.answered(answers);
-                }
                 emit_output(&self.shared, &self.turn, output, &self.inputs.messages).await?
             }
             AgentEvent::Conversation(conversation) => {
@@ -219,6 +216,7 @@ impl Running {
             AgentEvent::NoticesRead(notes) => {
                 self.inputs.receipt(&self.shared, &self.turn, notes).await?
             }
+            AgentEvent::InputsAnswered(answers) => self.inputs.answered(&answers),
             AgentEvent::Idle if self.inputs.is_empty() && self.intake.close_if_idle()? => {
                 return Ok(Some(End::Finished(None)));
             }

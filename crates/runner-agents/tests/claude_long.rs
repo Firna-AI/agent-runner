@@ -130,15 +130,65 @@ async fn claude_interrupt_reports_waiting_user_messages_by_their_runner_ids() {
         );
     }
     assert_eq!(bounded(session.interrupt()).await.unwrap(), queued);
+    let mut text_replies = Vec::new();
     let mut answered = Vec::new();
     loop {
         match event(&*session).await {
-            AgentEvent::Output(ReplyOutput::Completed { answers, .. }) => answered.extend(answers),
+            AgentEvent::Output(ReplyOutput::Completed { answers, .. }) => {
+                text_replies.extend(answers);
+            }
+            AgentEvent::InputsAnswered(ids) => answered.extend(ids),
             AgentEvent::Idle => break,
             _ => {}
         }
     }
+    assert_eq!(text_replies, [queued[0].clone()]);
     assert_eq!(answered, queued);
+    bounded(session.close()).await;
+}
+
+#[tokio::test]
+async fn claude_interrupt_before_first_reply_keeps_steering_in_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path(), &dir, "prewait-interrupt").await;
+    assert!(matches!(
+        event(&*session).await,
+        AgentEvent::Conversation(_)
+    ));
+    let id = MessageId::new("after-interrupt").unwrap();
+    let input = AgentInput {
+        message: Some(UserMessage {
+            id: id.clone(),
+            text: "After interrupt.".into(),
+        }),
+        attachments: Vec::new(),
+        notices: Vec::new(),
+    };
+    assert_eq!(
+        bounded(session.input(&input)).await,
+        Ok(InputDisposition::Deferred)
+    );
+    assert_eq!(bounded(session.interrupt()).await, Ok(Vec::new()));
+    loop {
+        match event(&*session).await {
+            AgentEvent::InputReady => break,
+            AgentEvent::NoticesRead(_) => {}
+            _ => panic!("Claude became idle before allowing the waiting input"),
+        }
+    }
+    assert_eq!(
+        bounded(session.input(&input)).await,
+        Ok(InputDisposition::Accepted)
+    );
+    let mut completed = Vec::new();
+    loop {
+        match event(&*session).await {
+            AgentEvent::InputsAnswered(ids) => completed.extend(ids),
+            AgentEvent::Idle => break,
+            _ => {}
+        }
+    }
+    assert_eq!(completed, [id]);
     bounded(session.close()).await;
 }
 

@@ -428,6 +428,14 @@ depends on `runner-core`.
   on the driver branch. The runner warns and falls back to Git settings
   for a malformed author. It reports a second Claude drop as
   `answer_dropped`.
+- On 28 November 2026 the user approved an interrupt receipt that lists
+  the message IDs still queued in the agent. The core waits for replies
+  to those IDs. Codex reports an empty queue.
+- My call, 28 November 2026: Claude's result supplies the final list of
+  answered inputs. It covers tool-only replies and messages consumed
+  between tool rounds. Keep new messages in the core's queue until the
+  first Claude reply starts, so an early interrupt only aborts the initial
+  input.
 
 ### Credential sidecar
 

@@ -33,6 +33,7 @@ pub trait AgentSession: Send + Sync {
     async fn input(&self, input: &AgentInput) -> Result<InputDisposition, AgentError>;
     /// Interrupt the current reply while retaining the conversation.
     /// Return the runner message IDs still queued in the agent after the interrupt.
+    /// Report the completed replies for those IDs through `AgentEvent::InputsAnswered`.
     async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError>;
     /// Apply the choice now or at the start of the next reply.
     async fn settings(&self, choice: &AgentChoice) -> Result<(), AgentError>;
@@ -130,6 +131,8 @@ pub enum AgentEvent {
     Conversation(Conversation),
     /// The session took these app notes into its input.
     NoticesRead(Vec<NoticeId>),
+    /// The session finished replying to these user inputs, including replies with no text.
+    InputsAnswered(Vec<MessageId>),
     /// Retry any deferred input in order.
     InputReady,
     /// The session is idle and can finish if no input waits.

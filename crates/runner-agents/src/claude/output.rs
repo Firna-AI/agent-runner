@@ -15,6 +15,7 @@ use super::wire::{Assistant, Block, Delta, Partial};
 #[derive(Default)]
 pub(super) struct Replies {
     current: Option<Message>,
+    last: Option<Completion>,
     finished: BTreeSet<MessageId>,
     tools: BTreeMap<String, AgentTool>,
 }
@@ -24,6 +25,12 @@ struct Message {
     blocks: BTreeMap<usize, String>,
     index: Option<usize>,
     full_blocks: usize,
+    answers: Vec<MessageId>,
+}
+
+struct Completion {
+    id: MessageId,
+    text: String,
     answers: Vec<MessageId>,
 }
 
@@ -148,12 +155,35 @@ impl Replies {
             self.finished.insert(message.id.clone());
             let text: String = message.blocks.into_values().collect();
             if !text.is_empty() && !synthetic(&text) {
-                output.send(ReplyOutput::Completed {
+                self.emit_last(&[], output);
+                self.last = Some(Completion {
                     id: message.id,
                     text,
                     answers: message.answers,
                 });
+                if !output.is_parent() {
+                    self.emit_last(&[], output);
+                }
             }
+        }
+    }
+
+    pub(super) fn result(&mut self, answers: &[MessageId], output: &ReplySink<'_>) {
+        self.finish(output);
+        self.emit_last(answers, output);
+    }
+
+    fn emit_last(&mut self, answers: &[MessageId], output: &ReplySink<'_>) {
+        if let Some(last) = self.last.take() {
+            output.send(ReplyOutput::Completed {
+                id: last.id,
+                text: last.text,
+                answers: if answers.is_empty() {
+                    last.answers
+                } else {
+                    answers.to_vec()
+                },
+            });
         }
     }
 

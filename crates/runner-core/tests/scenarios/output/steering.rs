@@ -174,18 +174,20 @@ async fn interrupt_keeps_driver_queued_messages_until_each_reply_completes() {
         matches!(agent.call().await, Call::Settings(_)),
         "the agent closed before the queued replies"
     );
+    agent.event(AgentEvent::Idle);
+    agent.event(AgentEvent::Output(ReplyOutput::Completed {
+        id: MessageId::new("reply-to-waiting-one").unwrap(),
+        text: "Answered waiting input".to_owned(),
+        answers: vec![queued[0].clone()],
+    }));
+    let output = event(&mut backend).await;
+    assert!(
+        matches!(&output, BuiltinEvent::AssistantCompleted(reply) if reply.user_message_ids == [queued[0].clone()]),
+        "{output:?}"
+    );
     for id in &queued {
         agent.event(AgentEvent::Idle);
-        agent.event(AgentEvent::Output(ReplyOutput::Completed {
-            id: MessageId::new(format!("reply-to-{}", id.as_str())).unwrap(),
-            text: "Answered waiting input".to_owned(),
-            answers: vec![id.clone()],
-        }));
-        let output = event(&mut backend).await;
-        assert!(
-            matches!(&output, BuiltinEvent::AssistantCompleted(reply) if reply.user_message_ids == [id.clone()]),
-            "{output:?}"
-        );
+        agent.event(AgentEvent::InputsAnswered(vec![id.clone()]));
     }
 
     agent.event(AgentEvent::Idle);

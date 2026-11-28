@@ -35,6 +35,7 @@ pub(super) struct Claude {
     pub(super) background: Background,
     pub(super) children: Children,
     pub(super) interrupted: bool,
+    pub(super) steering_ready: bool,
     pub(super) stream_open: bool,
     pub(super) assistant_error: Option<String>,
     pub(super) continued: bool,
@@ -63,6 +64,7 @@ impl Claude {
             background: Background::default(),
             children: Children::default(),
             interrupted: false,
+            steering_ready: false,
             stream_open: false,
             assistant_error: None,
             continued: false,
@@ -254,11 +256,27 @@ impl Provider for Claude {
             tokio::select! {
                 frame = pipe.read() => self.frame(pipe, frame.or(Err(self.failure()))?, output).await?,
                 request = requests.recv() => match request {
-                    Some(Request::Input(input, reply)) => { let _ = reply.send(self.input(pipe, input, output).await); }
+                    Some(Request::Input(input, reply)) => {
+                        let result = if self.steering_ready {
+                            self.input(pipe, input, output).await
+                        } else {
+                            Ok(InputDisposition::Deferred)
+                        };
+                        let _ = reply.send(result);
+                    }
                     Some(Request::Interrupt(reply)) => {
+                        // Before the first reply begins, Claude can list the initial
+                        // input even though the interrupt aborts its pending dispatch.
+                        let can_have_waiting_inputs = self.steering_ready;
                         self.interrupted = self.inputs.pending();
                         let receipt = self.control(pipe, json!({"subtype": "interrupt"}), output).await
-                            .map(|receipt| self.inputs.queued_messages(&receipt.still_queued));
+                            .map(|receipt| {
+                                if can_have_waiting_inputs {
+                                    self.inputs.queued_messages(&receipt.still_queued)
+                                } else {
+                                    Vec::new()
+                                }
+                            });
                         let _ = reply.send(receipt);
                     }
                     Some(Request::Settings(choice, reply)) => { let _ = reply.send(self.settings(pipe, choice, output).await); }

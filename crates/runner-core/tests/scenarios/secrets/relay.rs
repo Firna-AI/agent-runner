@@ -13,7 +13,9 @@ use runner_core::{MemoryDisk, Services, async_trait};
 use runner_receiver::{Acceptance, MemoryStore, Receiver, WelcomeOptions};
 use serde_json::{Value, json};
 
-use crate::support::{Host, ScriptedDriver, TOKEN, bounded, control, event, ready, send, turn};
+use crate::support::{
+    Host, ScriptedDriver, TOKEN, bounded, control, event, ready, send, stats, turn,
+};
 
 use super::client::Mcp;
 
@@ -38,13 +40,15 @@ impl Acceptance for Offer {
 async fn backend_tools_use_the_process_catalog_and_correlate_replies_across_reconnect() {
     let (driver, mut starts) = ScriptedDriver::new();
     let store = Arc::new(MemoryStore::default());
-    let host = Host::spawn(
-        Arc::new(MemoryDisk::default()),
-        Services {
-            driver,
-            ..Services::default()
-        },
-    );
+    let services = Services {
+        driver,
+        ..Services::default()
+    };
+    services
+        .filter
+        .register_secret(&SensitiveString::new("918273"))
+        .unwrap();
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), services);
     let mut backend = bounded(Receiver::accept(
         host.pipe(),
         None,
@@ -85,7 +89,7 @@ async fn backend_tools_use_the_process_catalog_and_correlate_replies_across_reco
     assert_eq!(unknown.list(2).await["error"]["code"], -32603);
     unknown.close().await;
 
-    let input = json!({"query": ["first", TOKEN]});
+    let input = json!({"query": ["first", TOKEN, 918273, 42]});
     first_mcp.call(3, "lookup", input).await;
     let BuiltinEvent::ToolCall(first_call) = event(&mut backend).await else {
         panic!("expected the first backend tool call");
@@ -94,7 +98,7 @@ async fn backend_tools_use_the_process_catalog_and_correlate_replies_across_reco
     assert_eq!(first_call.turn_id, first.turn_id);
     assert_eq!(
         first_call.input.fields()["query"],
-        json!(["first", "[redacted]"])
+        json!(["first", "[redacted]", "[redacted]", 42])
     );
     drop(backend);
     host.allow_reconnect();
@@ -186,4 +190,46 @@ fn names(reply: &Value) -> Vec<&str> {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect()
+}
+
+#[tokio::test]
+async fn closing_mcp_input_cancels_an_unanswered_backend_call() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let services = Services {
+        driver,
+        ..Services::default()
+    };
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), services);
+    let mut backend = bounded(Receiver::accept(
+        host.pipe(),
+        None,
+        Arc::new(MemoryStore::default()),
+        &Offer("lookup"),
+    ))
+    .await
+    .unwrap();
+    ready(&mut backend).await;
+    let turn = turn("thread", "closing-proxy");
+    send(&backend, BuiltinCommand::Turn(Box::new(turn))).await;
+    let start = bounded(starts.recv()).await.unwrap();
+    let mut mcp = Mcp::start(&start.request.runner_mcp);
+    let _agent = start.connect();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    mcp.initialize().await;
+    mcp.call(2, "lookup", json!({})).await;
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::ToolCall(_)
+    ));
+
+    mcp.close().await;
+    send(&backend, stats("after-proxy-eof")).await;
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::StatsUpdated(_)
+    ));
+    host.shutdown().await;
 }

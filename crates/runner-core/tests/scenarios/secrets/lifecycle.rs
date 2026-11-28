@@ -223,3 +223,47 @@ fn grant(value: &str) -> BTreeMap<SecretName, SensitiveString> {
         SensitiveString::new(value),
     )])
 }
+
+#[tokio::test]
+async fn an_oversized_approval_emits_a_warning_and_returns_a_tool_error() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let services = Services {
+        driver,
+        ..Services::default()
+    };
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), services);
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    send(
+        &backend,
+        BuiltinCommand::Turn(Box::new(turn("thread", "oversized"))),
+    )
+    .await;
+    let start = bounded(starts.recv()).await.unwrap();
+    let mut mcp = Mcp::start(&start.request.runner_mcp);
+    let _agent = start.connect();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    mcp.initialize().await;
+    let reason = "\u{0000}".repeat(175_000);
+    mcp.call(
+        2,
+        "run_with_secrets",
+        json!({"secrets":["PREVIEW_TOKEN"], "command":"true", "reason":reason}),
+    )
+    .await;
+    assert_eq!(mcp.reply().await["result"]["isError"], true);
+    send(&backend, stats("after-oversized-request")).await;
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::RunnerWarning(warning)
+        if warning.diagnostic.code.as_str() == "event_too_large")
+    );
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::StatsUpdated(_)
+    ));
+    mcp.close().await;
+    host.shutdown().await;
+}

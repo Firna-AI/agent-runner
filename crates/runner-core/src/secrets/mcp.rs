@@ -88,13 +88,12 @@ impl McpServer for StdioMcp {
         let mut calls = JoinSet::new();
         let mut active: HashMap<Id, AbortHandle> = HashMap::new();
         let mut frame = Vec::new();
-        let mut reading = true;
-        while reading || !calls.is_empty() {
+        loop {
             let response = tokio::select! {
-                received = read_frame(input, &mut frame), if reading => {
-                    reading = received?;
-                    if !reading {
-                        continue;
+                received = read_frame(input, &mut frame) => {
+                    if !received? {
+                        calls.shutdown().await;
+                        return Ok(());
                     }
                     let action = phase.request(&frame);
                     frame.clear();
@@ -134,7 +133,6 @@ impl McpServer for StdioMcp {
                 write_frame(output, &response).await?;
             }
         }
-        Ok(())
     }
 }
 

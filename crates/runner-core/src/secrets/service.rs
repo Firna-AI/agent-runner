@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use runner_protocol::backend_tools::{BackendTool, ToolCall};
 use runner_protocol::commands::BuiltinCommand;
-use runner_protocol::error::Error as ProtocolError;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::ids::{BackendToolName, CallId, RequestId};
 use runner_protocol::secrets::SecretRequest;
@@ -268,19 +267,21 @@ impl Shared {
             .journal
             .edit(move |state| {
                 if session.is_ended() {
-                    return Ok(Change::Skip(false));
+                    return Ok(Change::Skip(Ok(false)));
                 }
                 for event in filter.event(Event::Builtin(event))? {
-                    state.try_append(event, now)?;
+                    if !state.append_or_warn(event, now)? {
+                        return Ok(Change::Save(Err(ToolError::TooLarge)));
+                    }
                 }
-                Ok(Change::Save(true))
+                Ok(Change::Save(Ok(true)))
             })
             .await;
         match result {
             Err(Error::Identity) if secret => Err(ToolError::InvalidCommand),
             Err(Error::Identity) => Err(ToolError::UnknownTool),
-            Err(Error::Protocol(ProtocolError::TooLarge { .. })) => Err(ToolError::TooLarge),
-            result => result.or(Err(ToolError::Unavailable)),
+            Ok(published) => published,
+            Err(_) => Err(ToolError::Unavailable),
         }
     }
 }

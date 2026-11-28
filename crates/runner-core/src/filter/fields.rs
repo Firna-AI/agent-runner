@@ -12,7 +12,7 @@ pub(super) fn clean(event: &mut Event, mask: &dyn Fn(&str) -> String) -> Result<
     let Event::Builtin(event) = event else {
         if let Event::Extension(event) = event {
             let source = Value::Object(event.fields().fields().clone());
-            if let Value::Object(fields) = opaque(source, mask) {
+            if let Value::Object(fields) = opaque(source, mask, false) {
                 *event = ExtensionEvent::new(event.message_type.clone(), JsonObject::new(fields))?;
             }
         }
@@ -130,26 +130,35 @@ pub(super) fn object(input: JsonObject, mask: &dyn Fn(&str) -> String) -> JsonOb
             .fields()
             .clone()
             .into_iter()
-            .map(|(name, value)| (mask(&name), opaque(value, mask)))
+            .map(|(name, value)| (mask(&name), opaque(value, mask, true)))
             .collect(),
     )
 }
 
-fn opaque(value: Value, mask: &dyn Fn(&str) -> String) -> Value {
+fn opaque(value: Value, mask: &dyn Fn(&str) -> String, mask_scalars: bool) -> Value {
     match value {
         Value::String(value) => Value::String(mask(&value)),
         Value::Array(values) => Value::Array(
             values
                 .into_iter()
-                .map(|value| opaque(value, mask))
+                .map(|value| opaque(value, mask, mask_scalars))
                 .collect(),
         ),
         Value::Object(fields) => Value::Object(
             fields
                 .into_iter()
-                .map(|(name, value)| (mask(&name), opaque(value, mask)))
+                .map(|(name, value)| (mask(&name), opaque(value, mask, mask_scalars)))
                 .collect(),
         ),
-        _ => value,
+        scalar if mask_scalars => {
+            let text = scalar.to_string();
+            let filtered = mask(&text);
+            if filtered == text {
+                scalar
+            } else {
+                Value::String(filtered)
+            }
+        }
+        scalar => scalar,
     }
 }

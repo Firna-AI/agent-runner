@@ -36,7 +36,7 @@ pub struct RunnerWarning {
 
 tagged_enum! {
     /// Events defined by the runner protocol.
-    BuiltinEvent {
+    BuiltinEvent with BuiltinEventKind {
         /// An agent process started.
         TurnStarted(TurnStarted) = "turn.started",
         /// The agent is thinking.

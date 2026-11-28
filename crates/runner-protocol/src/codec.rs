@@ -9,7 +9,7 @@ use crate::backend_tools::BackendToolOffer;
 use crate::commands::{BuiltinCommand, Command};
 use crate::envelope::{Confirm, EventEnvelope};
 use crate::error::{Error, SizeKind};
-use crate::events::BuiltinEvent;
+use crate::events::BuiltinEventKind;
 use crate::extensions::ExtensionType;
 use crate::handshake::{Hello, Welcome};
 use crate::limits::{check_event_payload, check_size};
@@ -105,7 +105,7 @@ fn decode_event(bytes: &[u8]) -> Result<Message, Error> {
     let EventBody { event } = decode_json(bytes)?;
     let event = event.ok_or(Error::MissingEvent)?;
     let Tag { type_name } = decode_tag(event.get().as_bytes())?;
-    if !BuiltinEvent::recognizes(&type_name) && !ExtensionType::recognizes(&type_name) {
+    if BuiltinEventKind::from_tag(&type_name).is_none() && !ExtensionType::recognizes(&type_name) {
         return Err(Error::UnknownType { type_name });
     }
     let envelope: EventEnvelope = decode_json(bytes)?;

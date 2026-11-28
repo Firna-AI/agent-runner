@@ -22,8 +22,8 @@ These rules apply to a refusal:
 
 - The receiver stores one refusal marker before it confirms the event. The
   marker holds `streamId`, `eventNumber`, `eventType`, `reason`, and
-  `repairFailed`. An unreadable type shows as `unknown`. The marker never
-  copies the payload.
+  `repairFailed`. A type that the receiver cannot identify as a built-in
+  event shows as `unknown`. The marker carries no payload.
 - A confirmed marker advances the cursor, so one bad event never blocks
   the stream. A duplicate gives no second marker.
 - A refused `turn.completed` or `turn.failed` still ends its turn.

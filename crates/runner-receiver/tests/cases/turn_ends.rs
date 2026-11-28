@@ -22,11 +22,12 @@ async fn decoded_completion_with_inconsistent_files_is_refused_and_ends_the_turn
     let mut completion = running.completion();
     completion.files_unavailable = Some(WireBool::<true>);
     completion.omitted_file_count = Count::new(1).unwrap();
+    let tag = completion_tag(&completion);
 
     let delivery = running.deliver_completion(completion).await;
 
     running.assert_ended(&delivery);
-    refused(delivery, "turn.completed", RefusalReason::Invalid);
+    refused(delivery, &tag, RefusalReason::Invalid);
     running.peer.confirm(&running.hello, 2).await;
 }
 
@@ -63,7 +64,6 @@ async fn refused_completion_with_duplicate_report_keys_ends_the_turn() {
     completion.files = (0..201)
         .map(|index| changed_file(format!("file-{index}.txt")))
         .collect();
-
     running
         .peer
         .send_event_with_duplicate_report_keys(
@@ -80,6 +80,25 @@ async fn refused_completion_with_duplicate_report_keys_ends_the_turn() {
 }
 
 #[tokio::test]
+async fn malformed_completion_keeps_its_type_and_ends_the_turn() {
+    let mut running = RunningTurn::start().await;
+    let mut event =
+        serde_json::to_value(BuiltinEvent::TurnCompleted(running.completion())).unwrap();
+    event["durationMs"] = serde_json::Value::Bool(false);
+    let tag = event["type"].as_str().unwrap();
+
+    running
+        .peer
+        .send_event_json(&running.hello, 2, &event.to_string())
+        .await;
+    let delivery = delivery(&mut running.receiver).await;
+
+    refused(delivery.clone(), tag, RefusalReason::Invalid);
+    running.assert_ended(&delivery);
+    running.peer.confirm(&running.hello, 2).await;
+}
+
+#[tokio::test]
 async fn refuses_a_completion_with_more_than_256_kib_of_changed_files() {
     let mut running = RunningTurn::start().await;
     let mut completion = running.completion();
@@ -89,6 +108,13 @@ async fn refuses_a_completion_with_more_than_256_kib_of_changed_files() {
         .collect();
 
     running.assert_refused(completion).await;
+}
+
+fn completion_tag(completion: &TurnCompleted) -> String {
+    serde_json::to_value(BuiltinEvent::TurnCompleted(completion.clone())).unwrap()["type"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 fn changed_file(path: String) -> TurnChangedFile {

@@ -1,6 +1,6 @@
 //! The bounded set of fields used to refuse an event without retaining its payload.
 
-use runner_protocol::events::{BuiltinEvent, Event};
+use runner_protocol::events::{BuiltinEvent, BuiltinEventKind, Event};
 use runner_protocol::files::reports::{RefreshReport, SnapshotReport};
 use runner_protocol::ids::CommandId;
 use runner_protocol::turn_events::TurnContext;
@@ -57,7 +57,7 @@ impl EventHints {
             return Self::unknown();
         };
         let mut hints = Self {
-            event_type: event_name(event),
+            event_type: marker_type(event.kind()),
             ..Self::unknown()
         };
         match event {
@@ -107,15 +107,17 @@ impl EventHints {
             return Self::unknown();
         };
         let name: Option<String> = read_field(wire.event_type);
-        let event_type = known_type(name.as_deref().unwrap_or_default());
-        let ended_turn = match event_type {
-            "turn.completed" | "turn.failed" => wire.turn(),
+        let Some(kind) = name.as_deref().and_then(BuiltinEventKind::from_tag) else {
+            return Self::unknown();
+        };
+        let ended_turn = match kind {
+            BuiltinEventKind::TurnCompleted | BuiltinEventKind::TurnFailed => wire.turn(),
             _ => None,
         };
         Self {
-            event_type,
+            event_type: marker_type(kind),
             ended_turn,
-            report: wire.report(event_type),
+            report: wire.report(kind),
         }
     }
 
@@ -136,10 +138,10 @@ impl WireHints<'_> {
         })
     }
 
-    fn report(&self, event_type: &str) -> Option<ReportHint> {
+    fn report(&self, kind: BuiltinEventKind) -> Option<ReportHint> {
         let refresh_command_id = read_field(self.refresh_command_id);
-        let (target, source) = match event_type {
-            "files.snapshot" => {
+        let (target, source) = match kind {
+            BuiltinEventKind::FileSnapshot => {
                 let root_id = read_field(self.root_id)?;
                 let target = match read_field(self.report)? {
                     FileKind::Tree => RefreshReport::Tree { root_id },
@@ -147,7 +149,7 @@ impl WireHints<'_> {
                 };
                 (target, ReportSource::Snapshot(read_field(self.revision)))
             }
-            "files.changed" => {
+            BuiltinEventKind::FilesChanged => {
                 return Some(ReportHint::optional(
                     RefreshReport::Tree {
                         root_id: read_field(self.root_id)?,
@@ -155,13 +157,13 @@ impl WireHints<'_> {
                     None,
                 ));
             }
-            "ports.updated" => {
+            BuiltinEventKind::PortsUpdated => {
                 return Some(ReportHint::optional(
                     RefreshReport::Ports,
                     refresh_command_id,
                 ));
             }
-            "skills.updated" => {
+            BuiltinEventKind::SkillsUpdated => {
                 return Some(ReportHint::optional(
                     RefreshReport::Skills,
                     refresh_command_id,
@@ -204,49 +206,9 @@ fn read_field<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Option<T> {
     serde_json::from_str(raw?.get()).ok()
 }
 
-macro_rules! event_names {
-    ($( $variant:ident $(($binding:pat))? => $wire:literal, )+) => {
-        fn event_name(event: &BuiltinEvent) -> &'static str {
-            match event {
-                $(BuiltinEvent::$variant $(($binding))? => marker_type($wire),)+
-            }
-        }
-
-        fn known_type(event_type: &str) -> &'static str {
-            match event_type {
-                $($wire => marker_type($wire),)+
-                _ => "unknown",
-            }
-        }
-    };
-}
-
-fn marker_type(wire: &'static str) -> &'static str {
-    match wire {
-        "tool.detail.part" => "tool.updated",
-        _ => wire,
+fn marker_type(kind: BuiltinEventKind) -> &'static str {
+    match kind {
+        BuiltinEventKind::ToolDetailPart => BuiltinEventKind::ToolUpdated.as_str(),
+        _ => kind.as_str(),
     }
-}
-
-event_names! {
-    TurnStarted(_) => "turn.started",
-    TurnThinking(_) => "turn.thinking",
-    AssistantDelta(_) => "assistant.delta",
-    AssistantCompleted(_) => "assistant.completed",
-    ToolUpdated(_) => "tool.updated",
-    ToolDetailPart(_) => "tool.detail.part",
-    TurnCompleted(_) => "turn.completed",
-    TurnFailed(_) => "turn.failed",
-    ThreadStarted(_) => "thread.started",
-    NoticeRead(_) => "notice.read",
-    FileSnapshot(_) => "files.snapshot",
-    FilesChanged(_) => "files.changed",
-    FilesUnavailable(_) => "files.unavailable",
-    StatsUpdated(_) => "stats.updated",
-    SecretRequest(_) => "secret.request",
-    ToolCall(_) => "tool.call",
-    PortsUpdated(_) => "ports.updated",
-    SkillsUpdated(_) => "skills.updated",
-    RunnerReady => "runner.ready",
-    RunnerWarning(_) => "runner.warning",
 }

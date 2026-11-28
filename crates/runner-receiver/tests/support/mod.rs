@@ -147,6 +147,21 @@ impl Peer {
         self.send_bytes(envelope.as_bytes()).await;
     }
 
+    pub(crate) async fn send_event_with_duplicate_report_keys(
+        &mut self,
+        hello: &Hello,
+        number: u64,
+        event: BuiltinEvent,
+    ) {
+        let message = envelope(hello, number, event);
+        let json = String::from_utf8(codec::encode(&message).unwrap()).unwrap();
+        let event_start = r#""event":{"#;
+        let (header, event) = json.split_once(event_start).unwrap();
+        let json = format!(r#"{header}{event_start}"report":"tree","report":"changes",{event}"#);
+        assert_eq!(codec::decode(json.as_bytes()).unwrap(), message);
+        self.send_bytes(json.as_bytes()).await;
+    }
+
     pub(crate) async fn read(&self) -> Option<Message> {
         bounded(self.input.receive())
             .await

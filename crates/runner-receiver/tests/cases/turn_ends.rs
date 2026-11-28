@@ -57,6 +57,29 @@ async fn refuses_a_completion_with_201_changed_paths() {
 }
 
 #[tokio::test]
+async fn refused_completion_with_duplicate_report_keys_ends_the_turn() {
+    let mut running = RunningTurn::start().await;
+    let mut completion = running.completion();
+    completion.files = (0..201)
+        .map(|index| changed_file(format!("file-{index}.txt")))
+        .collect();
+
+    running
+        .peer
+        .send_event_with_duplicate_report_keys(
+            &running.hello,
+            2,
+            BuiltinEvent::TurnCompleted(completion),
+        )
+        .await;
+    let delivery = delivery(&mut running.receiver).await;
+
+    running.assert_ended(&delivery);
+    refused(delivery, "turn.completed", RefusalReason::Invalid);
+    running.peer.confirm(&running.hello, 2).await;
+}
+
+#[tokio::test]
 async fn refuses_a_completion_with_more_than_256_kib_of_changed_files() {
     let mut running = RunningTurn::start().await;
     let mut completion = running.completion();

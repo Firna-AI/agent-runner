@@ -91,16 +91,18 @@ struct TurnFiles<'a> {
 impl Incoming {
     pub(crate) fn decode(frame: &Frame, welcome: &Welcome) -> Result<Self, Error> {
         let mut event = match frame.decode() {
-            Ok(Message::Event(envelope))
-                if valid_event(&envelope.event, welcome, frame.as_bytes()) =>
-            {
-                IncomingEvent {
-                    stream_id: envelope.header.stream_id.clone(),
-                    event_number: envelope.header.event_number,
-                    payload: Payload::Event(Box::new(envelope)),
-                }
-            }
-            Ok(Message::Event(_)) => IncomingEvent::refused(frame, RefusalReason::Invalid)?,
+            Ok(Message::Event(envelope)) => IncomingEvent {
+                stream_id: envelope.header.stream_id.clone(),
+                event_number: envelope.header.event_number,
+                payload: if valid_event(&envelope.event, welcome, frame.as_bytes()) {
+                    Payload::Event(Box::new(envelope))
+                } else {
+                    Payload::Refused(
+                        EventHints::from_event(&envelope.event),
+                        RefusalReason::Invalid,
+                    )
+                },
+            },
             Ok(Message::Reply(reply)) => return Ok(Self::Reply(reply)),
             Ok(_) => return Err(Error::UnexpectedMessage),
             Err(runner_transport::error::Error::Protocol { source }) => {

@@ -113,6 +113,7 @@ impl Host {
             files: Default::default(),
             ports: Default::default(),
             skills: Default::default(),
+            org_skills: Default::default(),
             update: Default::default(),
         };
         configure(&mut settings);

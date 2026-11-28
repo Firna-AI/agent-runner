@@ -4,7 +4,10 @@ mod child;
 mod commands;
 mod end;
 mod engine;
+mod file_commands;
+mod file_input;
 mod file_reports;
+mod file_updates;
 mod intake;
 mod output;
 mod prepare;
@@ -154,7 +157,11 @@ impl Shared {
                 KnownCapability::Ports => cfg!(target_os = "linux") && self.settings.ports.enabled,
                 KnownCapability::Skills => self.settings.skills.enabled,
                 KnownCapability::ContextFolder => self.settings.files.context_folder,
-                KnownCapability::Attachments | KnownCapability::Update => false,
+                KnownCapability::Attachments => {
+                    self.settings.files.context_folder
+                        || self.settings.files.attachments_dir.is_some()
+                }
+                KnownCapability::Update => false,
             };
             if enabled && !capabilities.contains(&Capability::Known(capability)) {
                 capabilities.push(Capability::Known(capability));

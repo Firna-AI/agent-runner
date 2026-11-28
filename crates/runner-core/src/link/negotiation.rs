@@ -8,6 +8,8 @@ use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::ExtensionName;
 use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
 use runner_protocol::ids::StreamId;
+use runner_protocol::replies::Reply;
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::error::Error;
 
@@ -17,11 +19,18 @@ pub(crate) struct Negotiated {
     pub(crate) extensions: Vec<ExtensionName>,
     pub(crate) tools: Arc<[BackendTool]>,
     pub(crate) dropped_tools: bool,
+    pub(crate) replies: mpsc::Sender<Reply>,
+    pub(crate) reply_slots: Semaphore,
     open: AtomicBool,
 }
 
 impl Negotiated {
-    pub(crate) fn new(hello: &Hello, welcome: Welcome, dropped_tools: bool) -> Result<Self, Error> {
+    pub(crate) fn new(
+        hello: &Hello,
+        welcome: Welcome,
+        dropped_tools: bool,
+        replies: mpsc::Sender<Reply>,
+    ) -> Result<Self, Error> {
         if welcome.stream_id != hello.stream_id
             || welcome.protocol_version != hello.protocol_version
             || !welcome
@@ -51,6 +60,8 @@ impl Negotiated {
             extensions: welcome.extensions,
             tools: welcome.tools.into(),
             dropped_tools,
+            replies,
+            reply_slots: Semaphore::new(4),
             open: AtomicBool::new(true),
         })
     }
@@ -84,5 +95,6 @@ pub(super) struct Scope(pub(super) Arc<Negotiated>);
 impl Drop for Scope {
     fn drop(&mut self) {
         self.0.open.store(false, Ordering::Release);
+        self.0.reply_slots.close();
     }
 }

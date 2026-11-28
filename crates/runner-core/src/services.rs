@@ -21,6 +21,7 @@ use runner_transport::Transport;
 use crate::agent::AgentDriver;
 use crate::error::{Error, ServiceError};
 use crate::fake::FakeDriver;
+use crate::file_service::{FileOperations, NoFileOperations};
 use crate::filter::OutputFilter;
 use crate::settings::RootSettings;
 
@@ -111,6 +112,11 @@ pub enum FileReport {
 /// File inspection and optional report capture used by the runner.
 #[async_trait]
 pub trait FileReporter: Send + Sync {
+    /// Access file commands and background updates implemented by this service.
+    fn operations(&self) -> &dyn FileOperations {
+        &NoFileOperations
+    }
+
     /// List the optional reports the service can produce.
     fn capabilities(&self) -> Vec<KnownCapability> {
         Vec::new()

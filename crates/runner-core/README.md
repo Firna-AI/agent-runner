@@ -27,6 +27,17 @@ waits for the session to close before committing a terminal event.
 `FileReporter` returns complete captured reports. The runner filters
 their display fields, divides file snapshots into parts, and assigns
 revisions and refresh command IDs.
+`FileOperations` supplies file commands and new capture notifications.
+The runner sends read replies on the connection that requested them.
+
+The driver receives checked attachment paths and metadata through
+`AgentInput::resolved_attachments`. `AttachmentKind::CodexImage` identifies
+attachments eligible for additional Codex image input.
+`AgentInput::codex_skills` gives the names and paths to send as structured
+Codex skill items. When `AgentStart::skill_directory` supplies an extra
+Claude discovery root, pass it to the Claude process as an additional
+directory. The runner retains the directory through the turn.
+
 `Reporter` handles negotiated extension commands, initial reports, and
 the agent-start hook. `OutputFilter` retains registered tokens and secret
 values in memory for the life of the run.
@@ -50,6 +61,7 @@ cargo test --locked -p runner-core
 - [Agent driver and session](src/agent.rs) define provider input and output.
 - [Journal](src/state/journal.rs) commits state and outbox changes together.
 - [Service traits](src/services.rs) define clocks, connectors, reports, and extension hooks.
+- [File operations](src/file_service.rs) defines file commands, capture notifications, and typed provider inputs.
 
 ### Related Docs
 

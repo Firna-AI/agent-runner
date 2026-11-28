@@ -21,7 +21,7 @@ pub(super) struct Engine {
     pub(super) shared: Arc<Shared>,
     pub(super) active: BTreeMap<ThreadId, Active>,
     turns: JoinSet<(TurnContext, Result<(), Error>)>,
-    jobs: JoinSet<Result<(), Error>>,
+    pub(super) jobs: JoinSet<Result<(), Error>>,
 }
 
 pub(super) struct Active {

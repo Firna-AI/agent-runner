@@ -7,6 +7,7 @@ use runner_protocol::ids::{RootId, RunnerId};
 use serde::Deserialize;
 
 use crate::error::Error;
+use crate::file_service::OrgSkillsSettings;
 
 /// Settings accepted by an embedded runner or deserialized from TOML.
 #[derive(Clone, Deserialize)]
@@ -30,6 +31,9 @@ pub struct Settings {
     /// Skill reporting gate.
     #[serde(default)]
     pub skills: Gate,
+    /// Organization skill repository configuration for builds that include it.
+    #[serde(default)]
+    pub org_skills: OrgSkillsSettings,
     /// Self-update configuration.
     #[serde(default)]
     pub update: UpdateSettings,

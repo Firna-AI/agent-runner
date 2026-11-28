@@ -9,6 +9,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use runner_core::protocol::handshake::Release;
 use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
+use runner_files::Files;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::connection::ConfiguredConnector;
@@ -61,7 +62,10 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     let settings: Settings = toml::from_str(&source).or(Err(Error::Settings("TOML")))?;
     settings.validate()?;
     let shutdown = shutdown()?;
-    let services = Services::default();
+    let services = Services {
+        files: Arc::new(Files::new(&settings)),
+        ..Services::default()
+    };
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
     let runner: Box<dyn Runner> = Box::new(Runtime::new(

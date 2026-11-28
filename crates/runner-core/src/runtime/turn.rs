@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::agent::{AgentEvent, AgentSession, AgentStart};
 use crate::error::{AgentError, Error};
+use crate::file_service::TurnSkills;
 use crate::link::Negotiated;
 use crate::services::ExtensionStart;
 use crate::state::Change;
@@ -19,9 +20,10 @@ use crate::state::Change;
 use super::Shared;
 use super::child::Children;
 use super::end::{End, Failure};
+use super::file_input::add_skills;
 use super::intake::Intake;
 use super::output::emit_output;
-use super::steering::{Inputs, Steered};
+use super::steering::{Inputs, Steered, Steering};
 
 pub(super) struct TurnWorker {
     pub(super) shared: Arc<Shared>,
@@ -47,17 +49,14 @@ impl TurnWorker {
             turn: turn.clone(),
             choice: choice.clone(),
         };
-        let checkpoint = match until_stopped(&self.stop, async {
-            let checkpoint = self
+        let (checkpoint, skills) = match until_stopped(&self.stop, async {
+            let checkpoint = self.shared.turn_checkpoint(&turn).await;
+            let skills = self
                 .shared
-                .services
-                .files
-                .checkpoint(&self.shared.settings.roots, &turn)
-                .await
-                .ok()
-                .flatten();
+                .turn_file_skills(&mut self.request, &self.negotiated)
+                .await;
             self.shared.agent_start(&self.negotiated, &start).await?;
-            Ok::<_, Error>(checkpoint)
+            Ok::<_, Error>((checkpoint, skills))
         })
         .await
         {
@@ -103,6 +102,7 @@ impl TurnWorker {
             children: Children::default(),
             commands: self.commands,
             intake: self.intake,
+            skills,
         };
         let result = until_stopped(&self.stop, async {
             running.started(choice).await?;
@@ -134,6 +134,7 @@ struct Running {
     children: Children,
     commands: mpsc::UnboundedReceiver<Steered>,
     intake: Arc<Intake>,
+    skills: Option<Box<dyn TurnSkills>>,
 }
 
 impl Running {
@@ -167,7 +168,12 @@ impl Running {
             let end = tokio::select! {
                 biased;
                 command = self.commands.recv() => match command {
-                    Some(command) => self.inputs.steer(&self.shared, &self.turn, session, command).await?,
+                    Some(mut command) => {
+                        if let (Some(skills), Steering::Input(input)) = (&self.skills, &mut command.work) {
+                            add_skills(input, &**skills);
+                        }
+                        self.inputs.steer(&self.shared, &self.turn, session, command).await?
+                    }
                     None => Some(End::Stopped),
                 },
                 event = session.next() => match event {

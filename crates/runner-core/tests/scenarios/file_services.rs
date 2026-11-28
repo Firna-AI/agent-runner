@@ -1,0 +1,131 @@
+//! File commands on the negotiated runner connection.
+
+use std::sync::{Arc, Mutex};
+
+use runner_core::file_service::{FileOperations, FileUpdate, FileUpdates};
+use runner_core::protocol::codec::Message;
+use runner_core::protocol::commands::BuiltinCommand;
+use runner_core::protocol::events::{BuiltinEvent, Event};
+use runner_core::protocol::files::reads::{FileError, FileRead, FileReadOutcome};
+use runner_core::protocol::files::reports::{EntryKind, TreeChange, TreeEntry, TreeReport};
+use runner_core::protocol::ids::{CommandId, RootId};
+use runner_core::protocol::replies::Reply;
+use runner_core::protocol::wire::Count;
+use runner_core::{
+    FileReport, FileReporter, MemoryDisk, ReportRequest, ServiceError, Services, async_trait,
+};
+use tokio::sync::mpsc;
+
+use crate::support::{Host, begin_stdio, read, send_raw};
+
+#[tokio::test]
+async fn file_commands_reply_on_the_connection_without_numbering() {
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), Services::default());
+    let (reader, mut writer) = begin_stdio(&host).await;
+    let command_id = CommandId::new("read-1").unwrap();
+    send_raw(
+        &mut writer,
+        BuiltinCommand::FileRead(FileRead {
+            command_id: command_id.clone(),
+            root_id: RootId::new("repo").unwrap(),
+            path: "notes.txt".into(),
+            max_bytes: Count::new(10).unwrap(),
+        }),
+    )
+    .await;
+    let response = read(&*reader).await;
+    assert!(
+        matches!(
+            response,
+            Some(Message::Reply(Reply::FileRead(ref reply)))
+                if reply.command_id == command_id
+                    && matches!(reply.result, FileReadOutcome::Failure { error: FileError::Unavailable { .. }, .. })
+        ),
+        "expected connection-local file_unavailable reply, got {response:?}"
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn root_updates_publish_content_invalidations_at_the_next_revision() {
+    let root_id = RootId::new("repo").unwrap();
+    let (updates, source) = mpsc::unbounded_channel();
+    let files = TestWatch(Mutex::new(Some(source)));
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            files: Arc::new(files),
+            ..Services::default()
+        },
+    );
+    let (reader, _writer) = begin_stdio(&host).await;
+    updates
+        .send(FileUpdate::Root {
+            root_id: root_id.clone(),
+            paths: Some(vec!["notes.txt".into(), "ignored.txt".into()]),
+        })
+        .unwrap_or_else(|_| panic!("runner dropped its file update source"));
+    let next = read(&*reader).await;
+    assert!(
+        matches!(next, Some(Message::Event(ref envelope)) if matches!(
+            &envelope.event,
+            Event::Builtin(BuiltinEvent::FilesChanged(delta)) if delta.root_id == root_id
+                && delta.revision.get() == 2
+                && delta.changes == vec![
+                    TreeChange::Remove { path: "ignored.txt".into(), display_path: None },
+                    TreeChange::Upsert { entry: test_entry() },
+                ]
+        )),
+        "expected a tree delta with both invalidations, got {next:?}"
+    );
+    host.shutdown().await;
+}
+
+struct TestWatch(Mutex<Option<mpsc::UnboundedReceiver<FileUpdate>>>);
+
+struct WatchUpdates(mpsc::UnboundedReceiver<FileUpdate>);
+
+#[async_trait]
+impl FileUpdates for WatchUpdates {
+    async fn next(&mut self) -> Option<FileUpdate> {
+        self.0.recv().await
+    }
+}
+
+#[async_trait]
+impl FileOperations for TestWatch {
+    fn updates(&self) -> Option<Box<dyn FileUpdates>> {
+        self.0
+            .lock()
+            .unwrap()
+            .take()
+            .map(|updates| Box::new(WatchUpdates(updates)) as Box<dyn FileUpdates>)
+    }
+}
+
+#[async_trait]
+impl FileReporter for TestWatch {
+    fn operations(&self) -> &dyn FileOperations {
+        self
+    }
+
+    async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
+        Ok(vec![FileReport::Tree {
+            root_id: request.roots[0].id.clone(),
+            report: TreeReport {
+                entries: vec![test_entry()],
+                omitted_entry_count: Count::ZERO,
+            },
+        }])
+    }
+}
+
+fn test_entry() -> TreeEntry {
+    TreeEntry {
+        path: "notes.txt".into(),
+        name: "notes.txt".into(),
+        display_path: None,
+        kind: EntryKind::File,
+        change: None,
+    }
+}

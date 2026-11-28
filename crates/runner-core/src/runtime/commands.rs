@@ -17,6 +17,7 @@ use crate::state::TurnRecord;
 use super::Shared;
 use super::end::End;
 use super::engine::Engine;
+use super::file_commands::FileReadJob;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
 
@@ -61,23 +62,7 @@ impl Engine {
                 return self.steer(context(&command), Steering::Interrupt, id).await;
             }
             BuiltinCommand::Message(command) => {
-                if filter.identity(command.message.id.as_str()).is_err() {
-                    return self.shared.invalid(None).await;
-                }
-                return self
-                    .steer(
-                        TurnContext {
-                            thread_id: command.thread_id,
-                            turn_id: command.turn_id,
-                        },
-                        Steering::Input(AgentInput {
-                            message: Some(command.message),
-                            attachments: command.attachments.unwrap_or_default(),
-                            notices: Vec::new(),
-                        }),
-                        id,
-                    )
-                    .await;
+                return self.file_message(command, &negotiated, id).await;
             }
             BuiltinCommand::Notice(mut command) => {
                 command
@@ -90,9 +75,8 @@ impl Engine {
                             turn_id: command.turn_id,
                         },
                         Steering::Input(AgentInput {
-                            message: None,
-                            attachments: Vec::new(),
                             notices: command.notices,
+                            ..Default::default()
                         }),
                         id,
                     )
@@ -100,6 +84,26 @@ impl Engine {
             }
             BuiltinCommand::Settings(command) => {
                 return self.settings(command.thread_id, command.choice, id).await;
+            }
+            BuiltinCommand::FileRead(command) => {
+                return self
+                    .file_reply(FileReadJob::Read(command), negotiated)
+                    .await;
+            }
+            BuiltinCommand::FileDiff(command) => {
+                return self
+                    .file_reply(FileReadJob::Diff(command), negotiated)
+                    .await;
+            }
+            BuiltinCommand::SkillRead(command)
+                if negotiated.capabilities.contains(&KnownCapability::Skills) =>
+            {
+                return self
+                    .file_reply(FileReadJob::Skill(command), negotiated)
+                    .await;
+            }
+            BuiltinCommand::AttachmentPut(command) => {
+                return self.shared.put_attachment(command, &negotiated).await;
             }
             BuiltinCommand::ReportRefresh(command) => {
                 if filter.identity(id.as_str()).is_err() {
@@ -161,7 +165,12 @@ impl Engine {
         self.shared.commands.resolved(&turn)
     }
 
-    async fn steer(&self, turn: TurnContext, work: Steering, id: CommandId) -> Result<(), Error> {
+    pub(super) async fn steer(
+        &self,
+        turn: TurnContext,
+        work: Steering,
+        id: CommandId,
+    ) -> Result<(), Error> {
         if self.shared.read_only(&turn.thread_id).await? {
             return self.shared.read_only_warning(Some(id)).await;
         }

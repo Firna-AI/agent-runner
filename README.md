@@ -32,8 +32,8 @@ The runner:
 
 The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-receiver` are built. `runner-core` and `agent-runner run` support
-an in-process fake agent. The remaining crates hold skeletons. The docs
-below state the requirements of each crate.
+an in-process fake agent. `runner-files` supplies file and optional reports
+to the runner. The docs below state the requirements of each crate.
 
 ## Crates
 

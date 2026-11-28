@@ -56,6 +56,21 @@ impl Shared {
                 .await?;
             return Ok(None);
         }
+        let mut initial = AgentInput {
+            message: Some(command.message),
+            attachments: command.attachments.unwrap_or_default(),
+            notices: command.notices.unwrap_or_default(),
+            ..Default::default()
+        };
+        if self
+            .resolve_attachments(&mut initial, &turn.thread_id, negotiated)
+            .await
+            .is_err()
+        {
+            self.reject(turn, Some(message), Failure::AttachmentMissing)
+                .await?;
+            return Ok(None);
+        }
         let instructions = match command.instructions.take() {
             Some(text) => Some(self.services.filter.text(&text)?),
             None => None,
@@ -97,16 +112,13 @@ impl Shared {
             choice: command.choice,
             instructions: saved.instructions,
             conversation: saved.conversation,
-            initial: AgentInput {
-                message: Some(command.message),
-                attachments: command.attachments.unwrap_or_default(),
-                notices: command.notices.unwrap_or_default(),
-            },
+            initial,
             commit_author: command.commit_author,
             mcp_servers,
             tools: negotiated.tools.clone(),
             credential: command.credential,
             settings: Arc::new(self.settings.agents.clone()),
+            skill_directory: None,
         };
         Ok(Some((request, saved.read)))
     }

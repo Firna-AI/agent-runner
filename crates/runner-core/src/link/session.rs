@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use runner_protocol::codec::{self, Message};
 use runner_protocol::handshake::{Hello, Welcome};
+use runner_protocol::replies::Reply;
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
@@ -105,7 +106,13 @@ impl Link {
             result = self.handshake(&*transport) => result?,
         };
         let through = welcome.confirmed_through;
-        let negotiated = Arc::new(Negotiated::new(&self.hello, welcome, dropped_tools)?);
+        let (replies, reply_rx) = mpsc::channel(4);
+        let negotiated = Arc::new(Negotiated::new(
+            &self.hello,
+            welcome,
+            dropped_tools,
+            replies,
+        )?);
         backoff.reset();
         if self
             .shared
@@ -137,7 +144,7 @@ impl Link {
             let _ = self.engine.send(Inbound::Welcome(negotiated.clone()));
             tokio::select! {
                 biased;
-                result = self.write(&*transport, &scope.0, through, sent, &mut drain) => result,
+                result = self.write(&*transport, &scope.0, through, sent, &mut drain, reply_rx) => result,
                 result = &mut applied => return result.and(Err(Error::Task)),
                 result = self.read(&*transport, &scope.0, progress, shutdown_on_eof) => result,
             }
@@ -226,10 +233,14 @@ impl Link {
         mut sent: Count,
         progress: watch::Sender<ConfirmProgress>,
         drain: &mut watch::Receiver<bool>,
+        mut replies: mpsc::Receiver<Reply>,
     ) -> Result<Exit, Error> {
         let mut changed = self.shared.journal.watch();
         loop {
             changed.borrow_and_update();
+            if let Ok(reply) = replies.try_recv() {
+                transport.send(&Message::Reply(reply)).await?;
+            }
             while let Some(event) = self.shared.journal.next(&negotiated.stream, sent).await? {
                 if !negotiated.allows(&event.event) {
                     return Err(Error::Replay);
@@ -238,12 +249,16 @@ impl Link {
                 transport.send(&Message::Event(event)).await?;
                 sent = Count::new(number)?;
                 progress.send_modify(|current| current.sent = sent);
+                if let Ok(reply) = replies.try_recv() {
+                    transport.send(&Message::Reply(reply)).await?;
+                }
             }
             if *drain.borrow() {
                 return Ok(Exit::Drained);
             }
             tokio::select! {
                 result = changed.changed() => result.or(Err(Error::Task))?,
+                Some(reply) = replies.recv() => transport.send(&Message::Reply(reply)).await?,
                 _ = drained(drain) => {},
             }
         }

@@ -11,6 +11,7 @@ mod memory;
 mod receiver;
 mod report_parts;
 mod reports;
+mod secrets;
 mod store;
 mod tool_parts;
 mod turns;

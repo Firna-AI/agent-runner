@@ -1481,6 +1481,7 @@ dependencies = [
  "runner-protocol",
  "runner-receiver",
  "runner-transport",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

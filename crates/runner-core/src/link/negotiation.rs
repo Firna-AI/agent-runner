@@ -14,6 +14,7 @@ use runner_transport::Transport;
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::error::Error;
+use crate::secrets::SECRET_TOOL;
 
 pub(crate) struct Negotiated {
     pub(crate) stream: StreamId,
@@ -29,7 +30,7 @@ pub(crate) struct Negotiated {
 impl Negotiated {
     pub(crate) fn new(
         hello: &Hello,
-        welcome: Welcome,
+        mut welcome: Welcome,
         dropped_tools: bool,
         replies: mpsc::Sender<PendingReply>,
     ) -> Result<Self, Error> {
@@ -49,6 +50,11 @@ impl Negotiated {
         {
             return Err(Error::Welcome);
         }
+        let tool_count = welcome.tools.len();
+        welcome
+            .tools
+            .retain(|tool| tool.name.as_str() != SECRET_TOOL);
+        let dropped_tools = dropped_tools || welcome.tools.len() != tool_count;
         Ok(Self {
             stream: welcome.stream_id,
             capabilities: welcome

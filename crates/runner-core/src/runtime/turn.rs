@@ -81,6 +81,13 @@ impl TurnWorker {
             }
         };
 
+        let mcp = self.shared.tools.activate(
+            &self.request.runner_mcp,
+            turn.clone(),
+            self.request.tools.clone(),
+            self.stop.clone(),
+            filter,
+        )?;
         let session = match until_stopped(
             &self.stop,
             self.shared.services.driver.start(self.request),
@@ -89,6 +96,7 @@ impl TurnWorker {
         {
             Some(Ok(session)) => session,
             Some(Err(error)) => {
+                mcp.close().await;
                 return self
                     .intake
                     .finish(
@@ -101,6 +109,7 @@ impl TurnWorker {
                     .await;
             }
             None => {
+                mcp.close().await;
                 return self
                     .intake
                     .finish(&self.shared, turn, End::Stopped, None, self.stop)
@@ -118,11 +127,13 @@ impl TurnWorker {
         };
         let result = until_stopped(&self.stop, async {
             running.started(choice).await?;
+            mcp.ready();
             running.run(&*session).await
         })
         .await
         .unwrap_or(Ok(End::Stopped));
         running.intake.close()?;
+        mcp.close().await;
         let notes = session.close().await;
         let end = match result {
             Err(Error::Identity) => End::Failed(Failure::Agent(AgentError::Failed)),

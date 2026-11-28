@@ -422,6 +422,23 @@ depends on `runner-core`.
   Reason: the sidecar then needs no call to the backend for each request.
 - A Milestone 10 TODO checks which token prefixes `claude` and `codex` need,
   as Conductive passes a token with the prefix of the real login kind.
+- My call, 28 November 2026: the operator provisions private TOML settings
+  and one locked JSON file per OAuth login. Each rotation saves both
+  credentials before new requests can use the grant. The refresh job
+  finishes even if the request that started it disconnects.
+- My call, 28 November 2026: validate each bounded upload before forwarding
+  it. Pass the original bytes and stream the provider's answer. An omitted Codex
+  `background` field uses the provider's foreground default.
+- My call, 28 November 2026: use signed claims backed by protocol types
+  and the same codec for issuance and verification. Model and Git
+  requests meet at the authorization point for a future revoke check.
+- My call, 28 November 2026: set ChatGPT routing from the configured
+  account's authenticated metadata. Provider destinations use HTTPS.
+  Custom endpoints hold their own origin, and numeric loopback supports
+  local test upstreams. The HTTP client follows no redirects.
+- My call, 28 November 2026: use `POST /v1/git/credential` with the turn
+  bearer and respond with a JSON token. Use HTTP 204 for a token without a
+  GitHub login claim. The helper uses the runner server's process key.
 
 ### Secrets
 
@@ -462,6 +479,23 @@ depends on `runner-core`.
 - My call: stats read cgroup v2 limits first, then `/proc` and `statvfs`.
   The runner sends `stats.updated` on a configurable interval and on
   `stats.read`. Reason: in a sandbox the cgroup limit is the real limit.
+- Milestone 13 call, 28 November 2026: use cgroup leaf counters and the
+  tightest visible ancestor limits. Fall back per measure and report
+  `cgroup` if any measure comes from the hierarchy. Reason: a process can
+  inherit limits and have only some controllers enabled.
+- Milestone 13 call, 28 November 2026: compute CPU use from matching
+  counters. Use monotonic time with cgroup counters. Include steal time
+  only in elapsed host CPU time. Use user and system counters at a
+  cgroup root where available. Return null if a delta has no valid
+  baseline.
+- Milestone 13 call, 28 November 2026: use Mach host counters for macOS
+  CPU use and estimate available memory from free and inactive pages.
+  Use `sysctl` for hardware capacity. Reason: the usage counters come
+  from a different Darwin interface than the hardware capacity.
+- Milestone 13 call, 28 November 2026: the welcomed connection owns the
+  timer, and the report queue handles one timed sample at a time.
+  Disconnect also releases any active timed read from the queue.
+  Reason: timed work must finish with its connection.
 
 ### Provider features
 
@@ -610,15 +644,20 @@ Depends on: 6
 
 Depends on: 6
 
-- [ ] Check the token prefixes that `claude` and `codex` need.
-- [ ] Check the signature, the expiry, the agent, and the login of each
-      turn token.
-- [ ] Proxy Anthropic and OpenAI requests with the real login.
-- [ ] Refresh the Claude and ChatGPT OAuth tokens.
-- [ ] Document how logins and their first sign-in reach the sidecar, in
-      `docs/credential-sidecar.md`.
+- [x] Check the token prefixes that `claude` and `codex` need. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Check the signature, the expiry, the agent, and the login of each
+      turn token. Branch: `calummoore/sidecar-credential-gateway-knml`.
+- [x] Proxy Anthropic and OpenAI requests with the real login. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Refresh the Claude and ChatGPT OAuth tokens. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
+- [x] Document how logins and their first sign-in reach the sidecar, in
+      `docs/credential-sidecar.md`. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
 - [ ] Add the token revoke that Decision 9 chooses.
-- [ ] Add the GitHub credential helper, in the sidecar (F19 Side).
+- [ ] Add the GitHub credential helper, in the sidecar (F19 Side). Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
 
 ## Milestone 11: Secrets
 
@@ -651,9 +690,9 @@ Depends on: 6
 
 Depends on: 6
 
-- [ ] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
-      platform trait. Add macOS (Decision 8).
-- [ ] Send `stats.updated` on an interval and on `stats.read`.
+- [x] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
+      platform trait. Add macOS (Decision 8). Branch: `calummoore/stats-cpu-memory-and-disk-xz6n`.
+- [x] Send `stats.updated` on an interval and on `stats.read`. Branch: `calummoore/stats-cpu-memory-and-disk-xz6n`.
 
 ## Milestone 14: Optional reports
 

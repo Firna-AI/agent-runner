@@ -1,0 +1,35 @@
+# Stdio cannot rotate the stream
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 109. The round 1 check added option C.
+- **Location:** `crates/runner-core/src/link/session.rs:65` and `:121`, in `Link::run` and `Link::session`. `crates/runner-core/src/state/outbox.rs:30`, the rotation in `Journal::welcome`. `crates/runner-cli/src/connection.rs:70`, the `Endpoint::Stdio` arm of `ConfiguredConnector::connect`. `crates/runner-transport/src/stdio.rs:40`, `process`. `crates/runner-receiver/src/incoming.rs:107`, in `Incoming::decode`. `crates/runner-cli/src/main.rs:53`. `crates/runner-core/src/services.rs:69`, `Connected::shutdown_on_eof`. `crates/runner-cli/tests/stdio_confirm.rs`. `docs/protocol.md:34` and `:178`.
+- **Reason:** The protocol does not say whether a stdio host must relaunch the runner or support a reset on its pipes, and the user decides it.
+
+- **Terms:**
+  - **Stdio:** the transport that carries commands on standard input and events on standard output, for a host program that owns the pipes.
+  - **Stream rotation:** the start of a new stream with a new ID, after a `welcome` whose `confirmedThrough` is above the last event number.
+  - **Connector:** the `Connector` service in `crates/runner-core/src/services.rs`, which opens a new transport on each reconnect.
+- **Background:**
+  - After a rotation, the runner closes the connection and connects again with a fresh `hello` that names the new stream, as `docs/protocol.md:178` says. A design call of 28 November 2026 chose this, because the receiver already needs a fresh `hello` for a new stream.
+  - `Journal::welcome` saves the new stream before `Link::session` returns `Exit::Rotate`. `Link::run` then connects again through the connector.
+  - The CLI can dial a Unix socket or a WebSocket again. Its stdio connector attaches a new transport to the same inherited pipes.
+  - After its `welcome`, the receiver reads only events and replies. Another message ends the connection with `UnexpectedMessage`.
+  - A connection with `Connected::shutdown_on_eof` is local to a host. For such a connection, `Link::run` ends the runner on a connection error and does not connect again.
+  - The CLI exits only with success or with failure.
+  - `crates/runner-cli/tests/stdio_confirm.rs` drives the CLI binary over stdio, so it can hold a regression case for this path.
+- **Problem:** After a rotation, the CLI writes the second `hello` on the same pipe. The receiver on that pipe already reads events, so it ends the session. The rotation test `stale_welcome_closes_the_old_pipe_and_offers_a_fresh_stream` supplies a new pipe, so it misses this CLI path.
+- **Impact if no action:** A stdio host can lose the session after it restores stale state, and it must relaunch the runner to resume.
+- **Root question:** How does a stdio host recover after the runner creates a fresh stream?
+- **Options:**
+  - **A.** Save the new stream, exit with a defined restart result, and have the host launch the runner on fresh pipes. Key the exit on the local property that `Link::run` already uses, `shutdown_on_eof`, not on the stdio transport by name. Each stdio host must then handle the restart result. Effort: Medium.
+  - **B.** Define an in-pipe handshake reset that both the runner and the receiver understand. This keeps the process alive and changes the stdio protocol. Effort: Large.
+  - **C.** Move the rotation inside the handshake, so that one connection carries the stale `welcome` and the `hello` of the new stream. This changes the handshake. Effort: Large.
+- **Left out:** Opening the inherited descriptors again leaves the receiver in the old session. The other choices need fresh pipes or an agreed reset on the same pipes.
+- **Wider fix:** B. An explicit reset defines how each transport with fixed pipes handles a fresh handshake.
+- **Previous examples:** The rotation design call of 28 November 2026, recorded in commit `8d0f669`, and the test `stale_welcome_closes_the_old_pipe_and_offers_a_fresh_stream` in `crates/runner-core/tests/scenarios/link.rs` both assume a fresh connection.
+- **Related:**
+  - `plans/follow-ups/lower-backend-cursor-traps-reconnects.md`: work that waits for the answer. Its option B starts a fresh stream, which needs the answer of this item on stdio.
+  - `plans/follow-ups/withheld-optional-event-blocks-later-events.md`: work that waits for the answer. Its option F starts a new stream, which needs the answer of this item on stdio.
+- **Recommendation:** A. It keeps the fresh-connection rule and uses the existing receiver. B best supports a host that must keep the same process alive.
+- **Action:** ask the user, because the protocol promises a fresh handshake but does not say whether a stdio host relaunches or supports an in-pipe reset.

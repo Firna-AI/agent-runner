@@ -1,12 +1,12 @@
 //! In-process pipe connections and a host for tagged runner scenarios.
 
+mod clock;
 mod driver;
 mod raw;
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use runner_core::protocol::commands::{BuiltinCommand, Command};
@@ -21,14 +21,16 @@ use runner_core::protocol::turns::{
 use runner_core::protocol::wire::Timestamp;
 use runner_core::transport::{Transport, stdio};
 use runner_core::{
-    Clock, Connected, Connector, Disk, Error, RootSettings, Runner, RunnerSettings, Runtime,
-    Services, Settings, async_trait,
+    Connected, Connector, Disk, Error, RootSettings, Runner, RunnerSettings, Runtime, Services,
+    Settings, StatsSettings, async_trait,
 };
 use runner_receiver::{Acceptance, MemoryStore, Received, Receiver, StoredEvent, WelcomeOptions};
 use tokio::io::{DuplexStream, WriteHalf, duplex, sink, split};
-use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+
+use self::clock::TestClock;
 
 pub(crate) use self::driver::{Call, ScriptedDriver};
 pub(crate) use self::raw::{
@@ -48,23 +50,6 @@ impl Connector for Pipes {
             .recv()
             .await
             .ok_or(Error::Disconnected)?
-    }
-}
-
-struct TestClock {
-    millis: AtomicI64,
-    sleeps: Semaphore,
-}
-
-#[async_trait]
-impl Clock for TestClock {
-    fn now(&self) -> Result<Timestamp, Error> {
-        Ok(Timestamp::from_millis(self.millis.load(Ordering::Relaxed))?)
-    }
-    async fn sleep(&self, _: Duration) {
-        if let Ok(permit) = self.sleeps.acquire().await {
-            permit.forget();
-        }
     }
 }
 
@@ -95,13 +80,18 @@ impl Host {
 
     pub(crate) fn configured(
         disk: Arc<dyn Disk>,
-        mut services: Services,
+        services: Services,
         configure: impl FnOnce(&mut Settings),
     ) -> Self {
-        let clock = Arc::new(TestClock {
-            millis: AtomicI64::new(123),
-            sleeps: Semaphore::new(0),
-        });
+        Self::configure_services(disk, services, |settings, _| configure(settings))
+    }
+
+    pub(crate) fn configure_services(
+        disk: Arc<dyn Disk>,
+        mut services: Services,
+        configure: impl FnOnce(&mut Settings, &mut Services),
+    ) -> Self {
+        let clock = Arc::new(TestClock::new());
         services.clock = clock.clone();
         let (pipes, input) = mpsc::unbounded_channel();
         let connector = Arc::new(Pipes(Mutex::new(input)));
@@ -120,9 +110,12 @@ impl Host {
             files: Default::default(),
             ports: Default::default(),
             skills: Default::default(),
+            stats: StatsSettings {
+                interval_seconds: 0,
+            },
             update: Default::default(),
         };
-        configure(&mut settings);
+        configure(&mut settings, &mut services);
         let release = Release {
             version: "0.1.0".to_owned(),
             target: "test-target".to_owned(),
@@ -186,12 +179,11 @@ impl Host {
     }
 
     pub(crate) fn allow_reconnect(&self) {
-        self.clock.sleeps.add_permits(1);
+        self.clock.resume();
     }
 
     pub(crate) fn advance_clock_to(&self, time: Timestamp) {
-        self.clock.millis.store(time.as_millis(), Ordering::Relaxed);
-        self.clock.sleeps.add_permits(1);
+        self.clock.advance_to(time);
     }
 
     pub(crate) async fn crash(self) {

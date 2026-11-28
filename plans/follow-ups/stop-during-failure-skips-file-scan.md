@@ -1,0 +1,32 @@
+# Stop during failure cleanup skips the file scan
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 133.
+- **Location:** `crates/runner-core/src/runtime/end.rs:140`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:159`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:113` to `:122`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. `docs/files-and-stats.md:151`.
+- **Reason:** Only a Stop that arrives during failure cleanup meets the defect, and the fix changes no public API.
+
+- **Terms:**
+  - **File checkpoint:** the file state that the runner records at the start of a turn, which `FileCheckpoint` in `crates/runner-core/src/services.rs` reads later.
+  - **Failure cleanup:** the steps of `TurnWorker::run` between a failed agent and the end save: the intake close, the agent close, and the receipt save.
+- **Background:**
+  - A stopped turn must list its changed files when the checkpoint can supply them, as `docs/files-and-stats.md:151` says.
+  - A failed turn has no file list, so `Shared::finish` skips the scan for a failed end.
+  - Inside the end save, `Shared::finish` changes the end to stopped when the Stop signal is set.
+  - The turn worker, `Engine::stop`, and the exits of subagent turns all call `Shared::finish`.
+  - The test `stop_received_during_the_file_scan_selects_stopped_in_the_end_save` covers a Stop during the scan. The test `a_failed_turn_ends_without_asking_for_a_file_scan` covers the fast failure path.
+- **Problem:** The runner decides whether to scan before it decides whether Stop changed the final outcome. A probe sent Stop during failure cleanup and got a stopped end with `filesUnavailable: true`. The available checkpoint ran zero scans.
+- **Impact if no action:** A stopped turn can omit the files that it changed, also when the runner could read them.
+- **Root question:** How can every stopped turn report its available changes while a failed turn ends promptly?
+- **Options:**
+  - **A.** When Stop wins during the final save, request the scan outside the journal and retry the terminal save. Add the failure-cleanup case to the existing Stop tests. This adds a second end save and a retry path. Effort: Medium.
+  - **B.** Use one finalization path that settles the end state and requires a file result for stopped and finished turns. Keep the checkpoint work outside the journal lock. This reworks `Shared::finish` for each of its callers. Effort: Medium.
+- **Left out:** Scanning on every failure would undo the fast failure path. Ignoring Stop during failure cleanup would change which outcome the runner reports. So only two approaches keep both behaviours.
+- **Wider fix:** B. It keeps the decision to scan and the final outcome in the same path.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
+  - `plans/follow-ups/files-unavailable-cases-omit-stops.md`: same code. Both items change which stopped ends carry `filesUnavailable: true`.
+  - `plans/follow-ups/turn-token-works-after-its-turn.md`: same code. Option B reworks `Shared::finish`, a place for the revoke call of option B of that item.
+- **Recommendation:** B. It prevents the runner from publishing one outcome with the file handling of another.
+- **Action:** fix after merge, apply B, because it requires Stop to arrive during failure cleanup and the fix does not change the public API.

@@ -19,6 +19,12 @@ durable turn state from a local host or test backend.
 `agent-runner mcp` uses `AGENT_RUNNER_SOCKET` and `AGENT_RUNNER_KEY` to
 relay requests for approved secret runs and backend tools to the runner.
 
+`agent-runner git-credential get` reads Git's credential fields and
+asks the private runner socket for the active turn's HTTPS GitHub
+credential. `agent-runner git-credential token` prints the token for the
+GitHub CLI. Both operations use `AGENT_RUNNER_SOCKET` and
+`AGENT_RUNNER_KEY` from the agent process environment.
+
 The binary prints its name and package version with `--version`.
 
 ## Quick Start
@@ -58,6 +64,8 @@ cargo test --locked -p runner-cli
 
 - [Run command](src/main.rs) loads settings and composes the runner.
 - [Connector](src/connection.rs) selects and opens the configured transport.
+- [Git credential command](src/git_credential.rs) connects the helper to
+  the private runner socket and the runner to the sidecar.
 
 ### Related Docs
 

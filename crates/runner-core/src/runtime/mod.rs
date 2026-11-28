@@ -10,6 +10,7 @@ mod output;
 mod prepare;
 mod priority;
 mod reports;
+pub(crate) mod stats;
 mod steering;
 mod turn;
 

@@ -41,6 +41,12 @@ for approved commands. Use `socket_path()` when a driver needs to mount
 or forward the private socket. Embedders can set the MCP executable with
 `Runtime::with_mcp_program`.
 
+An embedding host can set `Services::git_credentials` to relay the
+turn's GitHub credential request to the sidecar. A private runner server
+can call `Services::git_credential` for an authenticated live turn.
+Drivers can apply the ordered Git entries from
+`AgentStart::git_credential_config` to that agent process.
+
 ## Quick Start
 
 ```bash
@@ -62,6 +68,8 @@ cargo test --locked -p runner-core
 - [Secret and tool service](src/secrets/service.rs) correlates socket calls with backend answers.
 - [Journal](src/state/journal.rs) commits state and outbox changes together.
 - [Service traits](src/services.rs) define clocks, connectors, reports, and extension hooks.
+- [Git credentials](src/git_credentials/mod.rs) relay the authenticated
+  turn's request and register the result with the output filter.
 
 ### Related Docs
 

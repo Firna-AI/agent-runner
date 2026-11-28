@@ -7,6 +7,7 @@ use runner_protocol::ids::{RootId, RunnerId};
 use serde::Deserialize;
 
 use crate::error::Error;
+use crate::runtime::stats::StatsSettings;
 
 /// Settings accepted by an embedded runner or deserialized from TOML.
 #[derive(Clone, Deserialize)]
@@ -24,6 +25,9 @@ pub struct Settings {
     /// File settings passed to the file service.
     #[serde(default)]
     pub files: FileSettings,
+    /// Resource reporting interval.
+    #[serde(default)]
+    pub stats: StatsSettings,
     /// Listening-port reporting gate.
     #[serde(default)]
     pub ports: Gate,

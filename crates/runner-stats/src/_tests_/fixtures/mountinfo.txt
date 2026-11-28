@@ -1,0 +1,2 @@
+29 17 0:25 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+42 29 0:38 /tenant /control/cgroup\040mount ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw

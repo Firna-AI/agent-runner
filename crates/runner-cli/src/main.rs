@@ -1,6 +1,7 @@
 //! Command-line entry point for the agent runner.
 
 mod connection;
+mod git_credential;
 
 use std::env;
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use runner_core::protocol::handshake::Release;
 use runner_core::{
     Error, FileDisk, McpServer, Runner, Runtime, Services, Settings, Shutdown, StdioMcp,
 };
+use runner_stats::SystemStats;
 use tokio::io::{BufReader, stdin, stdout};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -38,6 +40,11 @@ enum Command {
     },
     /// Serve approved secret runs and backend tools over standard input and output.
     Mcp,
+    /// Supply the current turn's GitHub credential.
+    GitCredential {
+        /// Git helper operation or `token` for the GitHub CLI.
+        operation: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -49,13 +56,18 @@ fn main() -> ExitCode {
         eprintln!("[runner-cli] could not start the async runtime");
         return ExitCode::FAILURE;
     };
-    let result = runtime.block_on(async {
-        match cli.command {
-            Command::Run { settings } => run(settings).await,
-            Command::Mcp => mcp().await,
+    let exit = match cli.command {
+        Command::Run { settings } => exit(runtime.block_on(run(settings))),
+        Command::Mcp => exit(runtime.block_on(mcp())),
+        Command::GitCredential { operation } => {
+            exit(runtime.block_on(git_credential::run(&operation)))
         }
-    });
+    };
     runtime.shutdown_background();
+    exit
+}
+
+fn exit(result: Result<(), impl std::fmt::Display>) -> ExitCode {
     if let Err(error) = result {
         eprintln!("{error}");
         return ExitCode::FAILURE;
@@ -70,7 +82,14 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     let settings: Settings = toml::from_str(&source).or(Err(Error::Settings("TOML")))?;
     settings.validate()?;
     let shutdown = shutdown()?;
-    let services = Services::default();
+    let git_credentials = runner_sidecar::git::client::Client::new()
+        .ok()
+        .map(|client| Arc::new(git_credential::Gateway(client)) as _);
+    let services = Services {
+        git_credentials,
+        stats: Arc::new(SystemStats::default()),
+        ..Services::default()
+    };
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
     let program = env::current_exe().or(Err(Error::Settings("MCP executable")))?;

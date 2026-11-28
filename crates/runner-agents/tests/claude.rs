@@ -3,6 +3,7 @@
 mod support;
 
 use std::fs;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 
 use runner_agents::Driver;
@@ -141,4 +142,21 @@ mod live;
 #[ignore = "requires the pinned Claude binary and a loopback gateway"]
 async fn live_claude_streams_a_reply_through_its_profile() {
     live::run(Agent::Claude, "AGENT_RUNNER_LIVE_CLAUDE").await;
+}
+
+#[tokio::test]
+async fn discovery_cleans_old_profiles_even_with_no_programs_configured() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = settings(&dir);
+    let stale = dir.path().join("state.json.agents/turns/process-stale");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&stale)
+        .unwrap();
+    fs::write(stale.join("auth.json"), "stale fixture token").unwrap();
+
+    let driver = bounded(Driver::discover(&settings)).await.unwrap();
+    assert!(driver.offers().is_empty());
+    assert!(!stale.exists(), "the stale login survived runner startup");
 }

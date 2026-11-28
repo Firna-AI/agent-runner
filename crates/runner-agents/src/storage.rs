@@ -15,14 +15,24 @@ pub(crate) struct Storage {
 }
 
 impl Storage {
-    pub(crate) async fn open(state_file: &Path) -> Result<Self, AgentError> {
+    pub(crate) async fn open(state_file: &Path, enabled: bool) -> Result<Option<Self>, AgentError> {
         let mut name = path::absolute(state_file)
             .or(Err(AgentError::Failed))?
             .into_os_string();
         name.push(".agents");
-        tokio::task::spawn_blocking(move || Self::prepare(PathBuf::from(name)))
-            .await
-            .or(Err(AgentError::Failed))?
+        tokio::task::spawn_blocking(move || {
+            let base = PathBuf::from(name);
+            if !enabled {
+                match fs::symlink_metadata(&base) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                    Err(_) => return Err(AgentError::Failed),
+                }
+            }
+            Self::prepare(base).map(Some)
+        })
+        .await
+        .or(Err(AgentError::Failed))?
     }
 
     fn prepare(base: PathBuf) -> Result<Self, AgentError> {

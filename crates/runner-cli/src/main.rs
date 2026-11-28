@@ -11,6 +11,7 @@ use runner_agents::Driver;
 use runner_core::protocol::handshake::Release;
 use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
 use tokio::signal::unix::{SignalKind, signal};
+use tracing_subscriber::filter::LevelFilter;
 
 use crate::connection::ConfiguredConnector;
 
@@ -56,6 +57,11 @@ fn main() -> ExitCode {
 }
 
 async fn run(path: PathBuf) -> Result<(), Error> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(LevelFilter::WARN)
+        .without_time()
+        .init();
     let source = tokio::fs::read_to_string(path)
         .await
         .or(Err(Error::Settings("file")))?;

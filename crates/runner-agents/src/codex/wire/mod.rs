@@ -50,6 +50,8 @@ pub(super) enum Frame {
 
 #[derive(Deserialize)]
 pub(super) struct PeerError {
+    code: i64,
+    message: String,
     data: Option<Value>,
 }
 
@@ -62,6 +64,15 @@ impl PeerError {
                 .and_then(Value::as_str),
             Some("modelProviderMismatch" | "modelProviderNotConfigured")
         )
+    }
+
+    /// The pinned protocol has no separate error data for an inactive turn.
+    pub(super) fn inactive_turn(&self) -> bool {
+        self.code == -32600
+            && matches!(
+                self.message.as_str(),
+                "no active turn to steer" | "no active turn to interrupt"
+            )
     }
 }
 

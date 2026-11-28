@@ -6,8 +6,8 @@ use std::path::Path;
 
 use runner_agents::Driver;
 use runner_core::protocol::credentials::LoginKind;
-use runner_core::protocol::ids::MessageId;
-use runner_core::protocol::turns::{Agent, Effort, UserMessage};
+use runner_core::protocol::ids::{MessageId, NoticeId};
+use runner_core::protocol::turns::{Agent, Effort, Notice, UserMessage};
 use runner_core::{
     AgentDriver, AgentError, AgentEvent, AgentInput, AgentSession, ChildEvent, InputDisposition,
     ReplyOutput,
@@ -24,6 +24,10 @@ async fn start(dir: &Path, temp: &tempfile::TempDir, model: &str) -> Box<dyn Age
     let driver = Driver::discover(&settings).await.unwrap();
     let mut request = request(&settings, Agent::Claude, LoginKind::ApiKey);
     request.choice.model = model.into();
+    request.initial.notices.push(Notice {
+        id: NoticeId::new("queued-note").unwrap(),
+        text: "An unread note.".into(),
+    });
     bounded(driver.start(request)).await.unwrap()
 }
 
@@ -110,4 +114,16 @@ async fn claude_retries_one_dropped_reply_with_a_hidden_message() {
     assert_eq!(outcome, AgentError::AnswerDropped);
     assert!(dir.path().join("continuation-seen").is_file());
     bounded(session.close()).await;
+}
+
+#[tokio::test]
+async fn claude_leaves_a_note_unread_after_an_untagged_startup_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path(), &dir, "startup-error").await;
+    let event = bounded(session.next()).await;
+    assert!(
+        matches!(event, Err(AgentError::Failed)),
+        "expected the failure before any note receipt"
+    );
+    assert!(bounded(session.close()).await.is_empty());
 }

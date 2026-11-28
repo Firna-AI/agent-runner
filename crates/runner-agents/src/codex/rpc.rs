@@ -18,6 +18,7 @@ pub(super) enum Fault {
     Transport,
     Peer,
     ProviderMismatch,
+    InactiveTurn,
 }
 
 pub(super) struct Rpc<'a> {
@@ -62,7 +63,9 @@ impl<'a> Rpc<'a> {
                         id: received,
                         error,
                     } if received == id => {
-                        return Err(if error.provider_mismatch() {
+                        return Err(if error.inactive_turn() {
+                            Fault::InactiveTurn
+                        } else if error.provider_mismatch() {
                             Fault::ProviderMismatch
                         } else {
                             Fault::Peer

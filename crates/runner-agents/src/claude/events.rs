@@ -185,11 +185,14 @@ impl Claude {
             return Ok(());
         }
         self.replies.finish(&output.reply(None));
-        let answers = self.inputs.complete(result.input.ids(), wake, output);
         let interrupted = std::mem::take(&mut self.interrupted);
+        let failed = result.is_error || result.subtype != "success";
+        let answers =
+            self.inputs
+                .complete(result.input.ids(), wake, !failed && !interrupted, output);
         let stream_open = std::mem::take(&mut self.stream_open);
         let assistant_error = self.assistant_error.take();
-        if !interrupted && (result.is_error || result.subtype != "success") {
+        if !interrupted && failed {
             if !dropped(&result, stream_open, assistant_error.as_deref()) {
                 return Err(self.failure());
             }

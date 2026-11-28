@@ -73,8 +73,10 @@ impl Inputs {
         &mut self,
         ids: &[String],
         wake: bool,
+        completed_normally: bool,
         output: &Output,
     ) -> Vec<MessageId> {
+        let observed = !ids.is_empty() || !self.associated.is_empty();
         let inferred = if ids.is_empty() && !wake {
             if self.associated.is_empty() {
                 self.sent
@@ -93,7 +95,11 @@ impl Inputs {
         if !matched && (wake || !ids.is_empty()) {
             return Vec::new();
         }
-        self.observe(ids, output);
+        if observed || completed_normally {
+            self.observe(ids, output);
+        } else if let Some(first) = self.sent.front() {
+            self.current.clone_from(&first.answers);
+        }
         self.sent.retain(|sent| !ids.contains(&sent.uuid));
         self.associated.clear();
         std::mem::take(&mut self.current)

@@ -39,9 +39,14 @@ def stop_hook(request, tasks, crons):
 initialize = receive()
 succeed(initialize)
 first = receive()
-send("system", subtype="init")
+mode = sys.argv[sys.argv.index("--model") + 1]
+if mode == "startup-error":
+    send("result", subtype="error_during_execution", is_error=True, errors=["The program cannot start."])
+    sys.stdin.read()
+    sys.exit(0)
 
-if sys.argv[sys.argv.index("--model") + 1] == "drop":
+send("system", subtype="init")
+if mode == "drop":
     send("result", subtype="error_during_execution", is_error=True,
          errors=["The connection dropped mid-response. The response above may be incomplete."],
          user_message_uuid=first["uuid"])

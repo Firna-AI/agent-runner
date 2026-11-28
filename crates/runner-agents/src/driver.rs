@@ -48,11 +48,10 @@ impl Driver {
                 codex::VERSION
             ),
         );
-        let storage = if claude.is_some() || codex.is_some() {
-            Some(Arc::new(Storage::open(&settings.runner.state_file).await?))
-        } else {
-            None
-        };
+        let enabled = claude.is_some() || codex.is_some();
+        let storage = Storage::open(&settings.runner.state_file, enabled)
+            .await?
+            .map(Arc::new);
         Ok(Self {
             claude,
             codex,

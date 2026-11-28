@@ -87,9 +87,18 @@ pub struct CommitAuthor {
 impl CommitAuthor {
     /// Whether both fields can be used as a Git identity.
     pub fn is_valid(&self) -> bool {
-        [&self.name, &self.email]
-            .into_iter()
-            .all(|field| !field.trim().is_empty() && !field.chars().any(char::is_control))
+        [&self.name, &self.email].into_iter().all(|field| {
+            !field.chars().any(char::is_control)
+                && !field
+                    .trim_matches(|character: char| {
+                        character.is_whitespace()
+                            || matches!(
+                                character,
+                                '.' | ',' | ':' | ';' | '<' | '>' | '"' | '\\' | '\''
+                            )
+                    })
+                    .is_empty()
+        })
     }
 }
 

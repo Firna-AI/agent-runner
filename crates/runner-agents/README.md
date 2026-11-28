@@ -42,6 +42,8 @@ Assign `Arc::new(Driver::discover(&settings).await?)` to
 
 ## Development
 
+The process fixtures and the schema generator use Python 3.
+
 ### Checking a new agent program version
 
 1. Download the candidate Claude Agent SDK or Codex npm package to a

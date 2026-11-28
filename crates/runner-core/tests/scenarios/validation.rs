@@ -95,35 +95,43 @@ async fn a_malformed_author_warns_once_and_the_turn_runs_without_it() {
         },
     );
     let (reader, mut writer) = begin_stdio(&host).await;
-    let command = turn("thread", "author");
-    let wire = Message::Command(Command::Builtin(BuiltinCommand::Turn(Box::new(
-        command.clone(),
-    ))));
-    let mut value: serde_json::Value =
-        serde_json::from_slice(&codec::encode(&wire).unwrap()).unwrap();
-    value["commitAuthor"] = serde_json::json!({"email": 42});
-    let line = serde_json::to_vec(&value).unwrap();
-    send_line(&mut writer, &line).await;
-    send_line(&mut writer, &line).await;
-    let warning = builtin(&*reader).await;
-    assert!(
-        matches!(&warning, BuiltinEvent::RunnerWarning(warning)
-        if warning.diagnostic.code.as_str() == "invalid_commit_author"
-        && warning.command_id.as_ref() == Some(&command.command_id)),
-        "{warning:?}"
-    );
-    let start = bounded(starts.recv()).await.unwrap();
-    assert_eq!(start.request.commit_author, None);
-    let agent = start.connect();
-    assert!(matches!(
-        builtin(&*reader).await,
-        BuiltinEvent::TurnStarted(_)
-    ));
-    agent.event(AgentEvent::Idle);
-    assert!(matches!(
-        builtin(&*reader).await,
-        BuiltinEvent::TurnCompleted(_)
-    ));
+    for (key, author) in [
+        ("author-shape", serde_json::json!({"email": 42})),
+        (
+            "author-identity",
+            serde_json::json!({"name":"<<<>>>","email":"valid@example.test"}),
+        ),
+    ] {
+        let command = turn("thread", key);
+        let wire = Message::Command(Command::Builtin(BuiltinCommand::Turn(Box::new(
+            command.clone(),
+        ))));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&codec::encode(&wire).unwrap()).unwrap();
+        value["commitAuthor"] = author;
+        let line = serde_json::to_vec(&value).unwrap();
+        send_line(&mut writer, &line).await;
+        send_line(&mut writer, &line).await;
+        let warning = builtin(&*reader).await;
+        assert!(
+            matches!(&warning, BuiltinEvent::RunnerWarning(warning)
+            if warning.diagnostic.code.as_str() == "invalid_commit_author"
+            && warning.command_id.as_ref() == Some(&command.command_id)),
+            "{warning:?}"
+        );
+        let start = bounded(starts.recv()).await.unwrap();
+        assert_eq!(start.request.commit_author, None);
+        let agent = start.connect();
+        assert!(matches!(
+            builtin(&*reader).await,
+            BuiltinEvent::TurnStarted(_)
+        ));
+        agent.event(AgentEvent::Idle);
+        assert!(matches!(
+            builtin(&*reader).await,
+            BuiltinEvent::TurnCompleted(_)
+        ));
+    }
     writer.shutdown().await.unwrap();
     host.wait().await;
 }

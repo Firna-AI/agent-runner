@@ -188,6 +188,43 @@ async fn codex_retries_a_rejected_steer_after_the_previous_reply_ends() {
     assert!(bounded(session.close()).await.is_empty());
 }
 
+#[tokio::test]
+async fn codex_defers_a_rejected_steer_until_the_prior_reply_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (driver, settings) = configured(&dir).await;
+    let mut request = request(&settings, Agent::Codex, LoginKind::ApiKey);
+    request.choice.model = "error-before-end".into();
+    let session = bounded(driver.start(request)).await.unwrap();
+    assert!(matches!(
+        event(&*session).await,
+        AgentEvent::Conversation(_)
+    ));
+    assert!(matches!(
+        event(&*session).await,
+        AgentEvent::Output(ReplyOutput::Delta { .. })
+    ));
+    let steer = input("late-id", "One more.");
+    assert_eq!(
+        bounded(session.input(&steer)).await,
+        Ok(InputDisposition::Deferred)
+    );
+    assert!(
+        matches!(event(&*session).await, AgentEvent::Output(ReplyOutput::Completed { text, .. })
+        if text == "First answer")
+    );
+    assert!(matches!(event(&*session).await, AgentEvent::Idle));
+    assert_eq!(
+        bounded(session.input(&steer)).await,
+        Ok(InputDisposition::Accepted)
+    );
+    assert!(
+        matches!(event(&*session).await, AgentEvent::Output(ReplyOutput::Completed { text, answers, .. })
+        if text == "Retried input" && answers[0].as_str() == "late-id")
+    );
+    assert!(matches!(event(&*session).await, AgentEvent::Idle));
+    assert!(bounded(session.close()).await.is_empty());
+}
+
 #[cfg(feature = "live")]
 #[path = "support/live.rs"]
 mod live;

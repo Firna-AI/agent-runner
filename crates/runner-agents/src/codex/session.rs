@@ -67,10 +67,9 @@ impl Codex {
         let id = Uuid::new_v4().to_string();
         let (input, wire) = prepare(prompt, id);
         if let Some(turn_id) = self.events.root.active().map(str::to_owned) {
-            self.steer(rpc, turn_id, input, wire, output).await?;
-        } else {
-            self.start_turn(rpc, input, wire, output).await?;
+            return self.steer(rpc, turn_id, input, wire, output).await;
         }
+        self.start_turn(rpc, input, wire, output).await?;
         Ok(InputDisposition::Accepted)
     }
 
@@ -81,7 +80,7 @@ impl Codex {
         input: Input,
         wire: Vec<UserInput>,
         output: &Output,
-    ) -> Result<(), AgentError> {
+    ) -> Result<InputDisposition, AgentError> {
         let params = TurnSteerParams {
             thread_id: self.events.root.thread.clone(),
             expected_turn_id: turn_id.clone(),
@@ -92,14 +91,18 @@ impl Codex {
         let result: Result<TurnSteerResponse, Fault> =
             rpc.call(&mut self.events, "turn/steer", &params).await;
         match result {
-            Ok(response) if response.turn_id == turn_id => Ok(()),
-            Err(Fault::Peer) if self.events.root.active().is_none() => {
+            Ok(response) if response.turn_id == turn_id => Ok(InputDisposition::Accepted),
+            Err(Fault::InactiveTurn) => {
                 let input = self
                     .events
                     .root
                     .rejected(&params.client_user_message_id)
                     .ok_or(AgentError::Failed)?;
-                self.start_turn(rpc, input, params.input, output).await
+                if self.events.root.active().is_some() {
+                    return Ok(InputDisposition::Deferred);
+                }
+                self.start_turn(rpc, input, params.input, output).await?;
+                Ok(InputDisposition::Accepted)
             }
             _ => Err(AgentError::Failed),
         }
@@ -150,8 +153,7 @@ impl Codex {
             .control(&mut self.events, "turn/interrupt", &params)
             .await
         {
-            Ok(()) => Ok(()),
-            Err(Fault::Peer) if self.events.root.active().is_none() => Ok(()),
+            Ok(()) | Err(Fault::InactiveTurn) => Ok(()),
             Err(_) => Err(AgentError::Failed),
         }
     }

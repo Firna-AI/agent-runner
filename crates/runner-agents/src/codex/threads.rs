@@ -107,7 +107,7 @@ impl Setup {
         };
         let saved: Option<ThreadResponse> = match rpc.call(events, "thread/read", &params).await {
             Ok(thread) => Some(thread),
-            Err(Fault::Peer | Fault::ProviderMismatch) => None,
+            Err(Fault::Peer | Fault::ProviderMismatch | Fault::InactiveTurn) => None,
             Err(Fault::Transport) => return Err(AgentError::ResumeFailed),
         };
         let provider_changed = saved

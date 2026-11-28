@@ -96,7 +96,7 @@ assert thread["params"]["approvalPolicy"] == "never"
 assert thread["params"]["sandbox"] == "danger-full-access"
 respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["modelProvider"]})
 first = request("turn/start")
-assert first["params"]["model"] in ("model-test", "late-steer")
+assert first["params"]["model"] in ("model-test", "late-steer", "error-before-end")
 assert first["params"]["effort"] == "ultra"
 assert first["params"]["serviceTierForTurn"] == "priority"
 respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
@@ -109,11 +109,19 @@ else:
     steer = request("turn/steer")
     assert steer["params"]["threadId"] == thread_id and steer["params"]["expectedTurnId"] == "turn-one"
     assert steer["params"]["input"][0]["text"] == "One more."
-    if first["params"]["model"] == "late-steer":
+    mode = first["params"]["model"]
+    if mode in ("late-steer", "error-before-end"):
+        rejection = {"id": steer["id"], "error": {"code": -32600, "message": "no active turn to steer"}}
+        if mode == "error-before-end":
+            send(rejection)
+            item("item/completed", thread_id, "turn-one", type="agentMessage", id="final-first", text="First answer")
         turn("turn/completed", thread_id, "turn-one", "completed")
-        send({"id": steer["id"], "error": {"code": -32600, "message": "no active turn"}})
+        if mode == "late-steer":
+            send(rejection)
         later = request("turn/start")
-        assert later["params"]["clientUserMessageId"] == steer["params"]["clientUserMessageId"]
+        assert later["params"]["input"] == steer["params"]["input"]
+        if mode == "late-steer":
+            assert later["params"]["clientUserMessageId"] == steer["params"]["clientUserMessageId"]
         respond(later, turn={"id": "next-reply", "status": "inProgress", "items": []})
         read_input(later, thread_id, "next-reply")
         item("item/completed", thread_id, "next-reply", type="agentMessage", id="later-answer", text="Retried input")

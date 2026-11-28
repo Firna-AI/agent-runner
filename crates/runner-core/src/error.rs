@@ -2,6 +2,8 @@
 
 use thiserror::Error;
 
+use crate::secrets::McpError;
+
 /// A failure opening, reading, or atomically replacing runner state.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum DiskError {
@@ -41,6 +43,9 @@ pub struct ServiceError;
 /// A runner setup, state, or connection failure.
 #[derive(Debug, Error)]
 pub enum Error {
+    /// The private runner server could not start or exchange a local message.
+    #[error("{0}")]
+    Mcp(#[source] McpError),
     /// The typed settings are inconsistent.
     #[error("[runner-core] invalid runner setting {0}")]
     Settings(&'static str),
@@ -77,4 +82,10 @@ pub enum Error {
     /// A value could not be safely used as persistent identity.
     #[error("[runner-core] unsafe persistent identity")]
     Identity,
+}
+
+impl From<McpError> for Error {
+    fn from(error: McpError) -> Self {
+        Self::Mcp(error)
+    }
 }

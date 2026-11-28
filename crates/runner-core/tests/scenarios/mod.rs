@@ -7,5 +7,6 @@ mod lifecycle;
 mod link;
 mod output;
 mod reconnect_logs;
+mod secrets;
 mod services;
 mod validation;

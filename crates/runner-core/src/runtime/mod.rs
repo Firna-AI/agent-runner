@@ -15,6 +15,7 @@ mod turn;
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +33,7 @@ use uuid::Uuid;
 use crate::disk::Disk;
 use crate::error::Error;
 use crate::link::Link;
+use crate::secrets::{RunnerMcp, ToolSocket, Tools};
 use crate::services::{Connector, Services};
 use crate::settings::Settings;
 use crate::state::{Change, Journal};
@@ -56,6 +58,7 @@ pub struct Runtime {
     disk: Arc<dyn Disk>,
     connector: Arc<dyn Connector>,
     services: Services,
+    mcp_program: PathBuf,
 }
 
 impl Runtime {
@@ -82,7 +85,14 @@ impl Runtime {
             disk,
             connector,
             services,
+            mcp_program: PathBuf::from(RunnerMcp::NAME),
         })
+    }
+
+    /// Set the executable used to launch `agent-runner mcp` for each turn.
+    pub fn with_mcp_program(mut self, program: PathBuf) -> Self {
+        self.mcp_program = program;
+        self
     }
 }
 
@@ -91,6 +101,7 @@ pub(crate) struct Shared {
     pub(crate) services: Services,
     pub(crate) journal: Journal,
     pub(crate) commands: Commands,
+    pub(crate) tools: Tools,
     offers: Vec<AgentOffer>,
 }
 
@@ -103,14 +114,17 @@ impl Runner for Runtime {
             disk,
             connector,
             services,
+            mcp_program,
         } = *self;
         let journal = Journal::open(disk, StreamId::new(Uuid::new_v4().to_string())?).await?;
+        let socket = ToolSocket::bind()?;
         let offers = services.driver.offers();
         let shared = Arc::new(Shared {
             settings,
             services,
             journal,
             commands: Commands::default(),
+            tools: Tools::new(mcp_program, socket.path().to_owned()),
             offers,
         });
         let hello = shared.hello(release).await?;
@@ -126,21 +140,25 @@ impl Runner for Runtime {
         }
         .run(drain);
         let engine = Engine::new(shared.clone()).run(commands, shutdown, stopped);
-        tokio::pin!(link, engine);
-        tokio::select! {
-            result = &mut link => {
-                stop_engine.send_replace(true);
-                let engine_result = engine.await;
-                result.and(engine_result)
-            }
-            result = &mut engine => {
-                drain_link.send_replace(true);
+        socket
+            .while_running(shared.clone(), stop_engine.clone(), async {
+                tokio::pin!(link, engine);
                 tokio::select! {
-                    link_result = &mut link => result.and(link_result),
-                    _ = shared.services.clock.sleep(Duration::from_secs(1)) => result,
+                    result = &mut link => {
+                        stop_engine.send_replace(true);
+                        let engine_result = engine.await;
+                        result.and(engine_result)
+                    }
+                    result = &mut engine => {
+                        drain_link.send_replace(true);
+                        tokio::select! {
+                            link_result = &mut link => result.and(link_result),
+                            _ = shared.services.clock.sleep(Duration::from_secs(1)) => result,
+                        }
+                    }
                 }
-            }
-        }
+            })
+            .await
     }
 }
 
@@ -205,7 +223,7 @@ impl Shared {
             .await
     }
 
-    pub(super) async fn warn(
+    pub(crate) async fn warn(
         &self,
         code: &'static str,
         text: &'static str,

@@ -35,16 +35,7 @@ impl Shared {
                         self.register_turn_secrets(turn)?;
                         None
                     }
-                    Command::Builtin(BuiltinCommand::SecretGrant(grant)) => {
-                        for secret in grant.values.values() {
-                            filter.register_secret(secret)?;
-                        }
-                        None
-                    }
-                    Command::Builtin(BuiltinCommand::Stop(stop))
-                        if filter.identity(stop.thread_id.as_str()).is_ok()
-                            && filter.identity(stop.turn_id.as_str()).is_ok() =>
-                    {
+                    Command::Builtin(BuiltinCommand::Stop(stop)) => {
                         Some((stop.thread_id.clone(), stop.turn_id.clone()))
                     }
                     _ => None,
@@ -59,15 +50,27 @@ impl Shared {
             }
             IncomingCommand::Invalid => (None, None),
         };
-        let mut tracked = self.commands.0.lock().or(Err(Error::Task))?;
-        if id.is_some_and(|id| !tracked.seen.insert(id.clone())) {
-            return Ok(false);
-        }
-        if let Some(turn) = stop {
-            if let Some(active) = tracked.active.get(&turn) {
-                active.send_replace(true);
+        {
+            let mut tracked = self.commands.0.lock().or(Err(Error::Task))?;
+            if id.is_some_and(|id| !tracked.seen.insert(id.clone())) {
+                return Ok(false);
             }
-            tracked.stopped.insert(turn);
+            if let Some(turn) = stop {
+                if let Some(active) = tracked.active.get(&turn) {
+                    active.send_replace(true);
+                    return Ok(false);
+                }
+                if filter.identity(turn.0.as_str()).is_ok()
+                    && filter.identity(turn.1.as_str()).is_ok()
+                {
+                    tracked.stopped.insert(turn);
+                }
+            }
+        }
+        if let IncomingCommand::Valid(command) = input
+            && let Command::Builtin(command) = &**command
+        {
+            return Ok(!self.answer_tool(command)?);
         }
         Ok(true)
     }

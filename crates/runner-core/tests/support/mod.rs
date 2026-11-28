@@ -6,6 +6,7 @@ mod raw;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use runner_core::protocol::commands::{BuiltinCommand, Command};
@@ -50,15 +51,18 @@ impl Connector for Pipes {
     }
 }
 
-struct TestClock(Semaphore);
+struct TestClock {
+    millis: AtomicI64,
+    sleeps: Semaphore,
+}
 
 #[async_trait]
 impl Clock for TestClock {
     fn now(&self) -> Result<Timestamp, Error> {
-        Ok(Timestamp::from_millis(123)?)
+        Ok(Timestamp::from_millis(self.millis.load(Ordering::Relaxed))?)
     }
     async fn sleep(&self, _: Duration) {
-        if let Ok(permit) = self.0.acquire().await {
+        if let Ok(permit) = self.sleeps.acquire().await {
             permit.forget();
         }
     }
@@ -94,7 +98,10 @@ impl Host {
         mut services: Services,
         configure: impl FnOnce(&mut Settings),
     ) -> Self {
-        let clock = Arc::new(TestClock(Semaphore::new(0)));
+        let clock = Arc::new(TestClock {
+            millis: AtomicI64::new(123),
+            sleeps: Semaphore::new(0),
+        });
         services.clock = clock.clone();
         let (pipes, input) = mpsc::unbounded_channel();
         let connector = Arc::new(Pipes(Mutex::new(input)));
@@ -179,7 +186,12 @@ impl Host {
     }
 
     pub(crate) fn allow_reconnect(&self) {
-        self.clock.0.add_permits(1);
+        self.clock.sleeps.add_permits(1);
+    }
+
+    pub(crate) fn advance_clock_to(&self, time: Timestamp) {
+        self.clock.millis.store(time.as_millis(), Ordering::Relaxed);
+        self.clock.sleeps.add_permits(1);
     }
 
     pub(crate) async fn crash(self) {

@@ -1,5 +1,6 @@
 //! Process-local credentials and event filtering before persistence.
 
+mod chunks;
 mod fields;
 mod streaming;
 mod text;
@@ -8,12 +9,14 @@ use std::sync::Mutex;
 
 use runner_protocol::events::Event;
 use runner_protocol::files::reports::SnapshotReport;
-use runner_protocol::sensitive::SensitiveString;
+use runner_protocol::sensitive::{JsonObject, SensitiveString};
 
 use crate::error::Error;
 
 use self::streaming::Sanitizer;
 use self::text::Pattern;
+
+pub(crate) use self::chunks::Chunks;
 
 /// Masks registered values without exposing them through a diagnostic or state file.
 #[derive(Default)]
@@ -61,6 +64,13 @@ impl OutputFilter {
             return Err(Error::Identity);
         }
         Ok(())
+    }
+
+    pub(crate) fn object(&self, object: JsonObject) -> Result<JsonObject, Error> {
+        let filter = self.0.lock().or(Err(Error::Task))?;
+        Ok(fields::object(object, &|raw| {
+            text::field(raw, &filter.patterns).shown
+        }))
     }
 
     pub(crate) fn event(&self, event: Event) -> Result<Vec<Event>, Error> {

@@ -19,6 +19,23 @@ pub(super) fn clean(event: &mut Event, mask: &dyn Fn(&str) -> String) -> Result<
         return Ok(());
     };
     match event {
+        BuiltinEvent::SecretRequest(event) => {
+            if mask(&event.command) != event.command
+                || event
+                    .names
+                    .iter()
+                    .any(|name| mask(name.as_str()) != name.as_str())
+            {
+                return Err(Error::Identity);
+            }
+            event.reason = event.reason.as_deref().map(mask);
+        }
+        BuiltinEvent::ToolCall(event) => {
+            if mask(event.name.as_str()) != event.name.as_str() {
+                return Err(Error::Identity);
+            }
+            event.input = object(std::mem::take(&mut event.input), mask);
+        }
         BuiltinEvent::ToolUpdated(event) => {
             event.tool.name = mask(&event.tool.name);
             event.tool.target = mask(&event.tool.target);
@@ -105,6 +122,17 @@ fn changed(file: &mut ChangedFile, mask: &dyn Fn(&str) -> String) {
     if let Some(previous) = &file.previous_path {
         label(previous, &mut file.previous_display_path, mask);
     }
+}
+
+pub(super) fn object(input: JsonObject, mask: &dyn Fn(&str) -> String) -> JsonObject {
+    JsonObject::new(
+        input
+            .fields()
+            .clone()
+            .into_iter()
+            .map(|(name, value)| (mask(&name), opaque(value, mask)))
+            .collect(),
+    )
 }
 
 fn opaque(value: Value, mask: &dyn Fn(&str) -> String) -> Value {

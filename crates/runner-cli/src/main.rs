@@ -2,13 +2,17 @@
 
 mod connection;
 
+use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use runner_core::protocol::handshake::Release;
-use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
+use runner_core::{
+    Error, FileDisk, McpServer, Runner, Runtime, Services, Settings, Shutdown, StdioMcp,
+};
+use tokio::io::{BufReader, stdin, stdout};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::connection::ConfiguredConnector;
@@ -32,12 +36,12 @@ enum Command {
         #[arg(long = "config")]
         settings: PathBuf,
     },
+    /// Serve approved secret runs and backend tools over standard input and output.
+    Mcp,
 }
 
 fn main() -> ExitCode {
-    let Cli {
-        command: Command::Run { settings },
-    } = Cli::parse();
+    let cli = Cli::parse();
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -45,7 +49,12 @@ fn main() -> ExitCode {
         eprintln!("[runner-cli] could not start the async runtime");
         return ExitCode::FAILURE;
     };
-    let result = runtime.block_on(run(settings));
+    let result = runtime.block_on(async {
+        match cli.command {
+            Command::Run { settings } => run(settings).await,
+            Command::Mcp => mcp().await,
+        }
+    });
     runtime.shutdown_background();
     if let Err(error) = result {
         eprintln!("{error}");
@@ -64,14 +73,25 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     let services = Services::default();
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
-    let runner: Box<dyn Runner> = Box::new(Runtime::new(
+    let program = env::current_exe().or(Err(Error::Settings("MCP executable")))?;
+    let runner = Runtime::new(
         settings,
         release(),
         Arc::new(disk),
         Arc::new(connector),
         services,
-    )?);
+    )?
+    .with_mcp_program(program);
+    let runner: Box<dyn Runner> = Box::new(runner);
     runner.run(shutdown).await
+}
+
+async fn mcp() -> Result<(), Error> {
+    let server = StdioMcp::from_env()?;
+    let server: &dyn McpServer = &server;
+    Ok(server
+        .serve(&mut BufReader::new(stdin()), &mut stdout())
+        .await?)
 }
 
 fn release() -> Release {

@@ -7,6 +7,7 @@ mod fake;
 mod filter;
 mod link;
 mod runtime;
+mod secrets;
 mod services;
 mod settings;
 mod state;
@@ -27,6 +28,7 @@ pub use error::{AgentError, DiskError, Error, ServiceError};
 pub use fake::FakeDriver;
 pub use filter::OutputFilter;
 pub use runtime::{Runner, Runtime, Shutdown};
+pub use secrets::{McpError, McpServer, RunnerMcp, StdioMcp};
 pub use services::{
     Clock, Connected, Connector, ExtensionStart, FileCheckpoint, FileReport, FileReporter,
     ReportRequest, Reporter, Services, StatsReader, SystemClock, TurnFiles, Updater,

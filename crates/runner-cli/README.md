@@ -7,6 +7,7 @@ shell or service.
 
 - Compose the runner, its transport, agent drivers, file and stats reports,
   and updater.
+- Start the stdio MCP proxy for an agent process.
 
 ## What This Crate Does
 
@@ -14,6 +15,9 @@ shell or service.
 connects to the backend with the configured transport. This build uses an
 in-process agent that echoes input. It can exercise the protocol and
 durable turn state from a local host or test backend.
+
+`agent-runner mcp` uses `AGENT_RUNNER_SOCKET` and `AGENT_RUNNER_KEY` to
+relay requests for approved secret runs and backend tools to the runner.
 
 The binary prints its name and package version with `--version`.
 
@@ -59,3 +63,4 @@ cargo test --locked -p runner-cli
 
 - [Architecture](../../docs/architecture.md#crates)
 - [Workspace command reference](../../README.md#commands)
+- [Secrets](../../docs/secrets.md)

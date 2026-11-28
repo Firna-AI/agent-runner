@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::ids::MessageId;
 use runner_core::protocol::turns::{AgentChoice, Effort};
 use runner_core::{
     AgentError, AgentEvent, AgentInput, AgentStart, Conversation, InputDisposition, async_trait,
@@ -139,10 +140,10 @@ impl Codex {
         Ok(())
     }
 
-    async fn interrupt(&mut self, rpc: &mut Rpc<'_>) -> Result<(), AgentError> {
+    async fn interrupt(&mut self, rpc: &mut Rpc<'_>) -> Result<Vec<MessageId>, AgentError> {
         let root = &mut self.events.root;
         let Some(turn_id) = root.active().map(str::to_owned) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let params = TurnInterruptParams {
             thread_id: root.thread.clone(),
@@ -153,7 +154,7 @@ impl Codex {
             .control(&mut self.events, "turn/interrupt", &params)
             .await
         {
-            Ok(()) | Err(Fault::InactiveTurn) => Ok(()),
+            Ok(()) | Err(Fault::InactiveTurn) => Ok(Vec::new()),
             Err(_) => Err(AgentError::Failed),
         }
     }

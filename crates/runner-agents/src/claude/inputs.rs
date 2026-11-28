@@ -32,6 +32,14 @@ impl Inputs {
         self.sent.iter().any(|sent| ids.contains(&sent.uuid))
     }
 
+    pub(super) fn queued_messages(&self, uuids: &[String]) -> Vec<MessageId> {
+        self.sent
+            .iter()
+            .filter(|sent| uuids.contains(&sent.uuid))
+            .flat_map(|sent| sent.answers.iter().cloned())
+            .collect()
+    }
+
     pub(super) fn can_send(&self) -> bool {
         self.sent.len() < MAX_OUTSTANDING
     }

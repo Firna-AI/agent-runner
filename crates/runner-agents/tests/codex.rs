@@ -77,7 +77,7 @@ async fn codex_steers_the_running_turn_with_api_key_login() {
         bounded(session.input(&deferred)).await,
         Ok(InputDisposition::Deferred)
     );
-    assert_eq!(bounded(session.interrupt()).await, Ok(()));
+    assert_eq!(bounded(session.interrupt()).await, Ok(Vec::new()));
     let mut seen = Vec::new();
     loop {
         match event(&*session).await {

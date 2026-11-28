@@ -37,6 +37,7 @@ pub(crate) fn settings(dir: &TempDir) -> Settings {
         }],
         agents: Default::default(),
         files: Default::default(),
+        stats: Default::default(),
         ports: Default::default(),
         skills: Default::default(),
         update: Default::default(),

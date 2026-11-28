@@ -21,7 +21,7 @@ use super::children::Children;
 use super::inputs::Inputs;
 use super::launch::effort;
 use super::output::Replies;
-use super::wire::Frame;
+use super::wire::{ControlPayload, Frame};
 
 pub(super) const STOP_HOOK: &str = "turn-stop";
 
@@ -89,23 +89,22 @@ impl Claude {
         pipe: &mut Pipe,
         request: Value,
         output: &Output,
-    ) -> Result<(), AgentError> {
+    ) -> Result<ControlPayload, AgentError> {
         let id = Uuid::new_v4().to_string();
         timeout(Duration::from_secs(30), async {
             pipe.send(&json!({"type": "control_request", "request_id": id, "request": request}))
                 .await?;
             loop {
-                let frame = pipe.read().await?;
-                if let Frame::ControlResponse { ref response } = frame
-                    && response.request_id == id
-                {
-                    return if response.subtype == "success" {
-                        Ok(())
-                    } else {
-                        Err(self.failure())
-                    };
+                match pipe.read().await? {
+                    Frame::ControlResponse { response } if response.request_id == id => {
+                        return if response.subtype == "success" {
+                            Ok(response.response.unwrap_or_default())
+                        } else {
+                            Err(self.failure())
+                        };
+                    }
+                    frame => self.frame(pipe, frame, output).await?,
                 }
-                self.frame(pipe, frame, output).await?;
             }
         })
         .await
@@ -203,7 +202,8 @@ impl Claude {
             }),
             output,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub(super) fn ready(&mut self, output: &Output) {
@@ -257,7 +257,9 @@ impl Provider for Claude {
                     Some(Request::Input(input, reply)) => { let _ = reply.send(self.input(pipe, input, output).await); }
                     Some(Request::Interrupt(reply)) => {
                         self.interrupted = self.inputs.pending();
-                        let _ = reply.send(self.control(pipe, json!({"subtype": "interrupt"}), output).await);
+                        let receipt = self.control(pipe, json!({"subtype": "interrupt"}), output).await
+                            .map(|receipt| self.inputs.queued_messages(&receipt.still_queued));
+                        let _ = reply.send(receipt);
                     }
                     Some(Request::Settings(choice, reply)) => { let _ = reply.send(self.settings(pipe, choice, output).await); }
                     None => return Ok(()),

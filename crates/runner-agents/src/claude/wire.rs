@@ -81,6 +81,13 @@ pub(super) struct Cron {
 pub(super) struct ControlResponse {
     pub(super) request_id: String,
     pub(super) subtype: String,
+    pub(super) response: Option<ControlPayload>,
+}
+
+#[derive(Default, Deserialize)]
+pub(super) struct ControlPayload {
+    #[serde(default)]
+    pub(super) still_queued: Vec<String>,
 }
 
 #[derive(Deserialize)]

@@ -615,7 +615,7 @@ Depends on: 7
 
 - [x] Map a repeated Claude drop to the core's `answer_dropped` failure.
       Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
-- [ ] Add messages into a running turn, interrupt, and settings changes
+- [x] Add messages into a running turn, interrupt, and settings changes
       (F3).
       Branch: `calummoore/agents-claude-and-codex-drivers-6fnj`.
 - [x] Add the background-work wait and its note (F10).

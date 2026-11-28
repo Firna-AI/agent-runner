@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_core::protocol::handshake::AgentOffer;
-use runner_core::protocol::ids::NoticeId;
+use runner_core::protocol::ids::{MessageId, NoticeId};
 use runner_core::protocol::turns::AgentChoice;
 use runner_core::{
     AgentDriver, AgentError, AgentEvent, AgentInput, AgentSession, AgentStart, FakeDriver,
@@ -33,6 +33,7 @@ pub(crate) struct AgentPeer {
     calls: mpsc::UnboundedReceiver<Call>,
     deferred: Arc<AtomicBool>,
     final_notes: Arc<Mutex<Vec<NoticeId>>>,
+    queued_on_interrupt: Arc<Mutex<Vec<MessageId>>>,
 }
 
 struct Session {
@@ -40,6 +41,7 @@ struct Session {
     calls: mpsc::UnboundedSender<Call>,
     deferred: Arc<AtomicBool>,
     final_notes: Arc<Mutex<Vec<NoticeId>>>,
+    queued_on_interrupt: Arc<Mutex<Vec<MessageId>>>,
 }
 
 impl ScriptedDriver {
@@ -67,11 +69,13 @@ impl Start {
         let (observations, calls) = mpsc::unbounded_channel();
         let deferred = Arc::new(AtomicBool::new(false));
         let final_notes = Arc::new(Mutex::new(Vec::new()));
+        let queued_on_interrupt = Arc::new(Mutex::new(Vec::new()));
         let session = Session {
             output: Mutex::new(events),
             calls: observations,
             deferred: deferred.clone(),
             final_notes: final_notes.clone(),
+            queued_on_interrupt: queued_on_interrupt.clone(),
         };
         assert!(self.resolve.send(Ok(session)).is_ok());
         AgentPeer {
@@ -79,6 +83,7 @@ impl Start {
             calls,
             deferred,
             final_notes,
+            queued_on_interrupt,
         }
     }
 }
@@ -102,6 +107,10 @@ impl AgentPeer {
 
     pub(crate) async fn note_on_close(&self, id: NoticeId) {
         self.final_notes.lock().await.push(id);
+    }
+
+    pub(crate) async fn report_queued_on_interrupt(&self, ids: Vec<MessageId>) {
+        *self.queued_on_interrupt.lock().await = ids;
     }
 }
 
@@ -134,8 +143,12 @@ impl AgentSession for Session {
         Ok(disposition)
     }
 
-    async fn interrupt(&self) -> Result<(), AgentError> {
-        self.calls.send(Call::Interrupt).or(Err(AgentError::Failed))
+    async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError> {
+        let queued = std::mem::take(&mut *self.queued_on_interrupt.lock().await);
+        self.calls
+            .send(Call::Interrupt)
+            .or(Err(AgentError::Failed))?;
+        Ok(queued)
     }
 
     async fn settings(&self, choice: &AgentChoice) -> Result<(), AgentError> {

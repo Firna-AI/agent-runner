@@ -42,6 +42,7 @@ pub(super) struct Inputs {
     seen_notices: BTreeSet<NoticeId>,
     taken_notices: BTreeSet<NoticeId>,
     queue: VecDeque<(CommandId, AgentInput)>,
+    awaiting_agent_replies: BTreeSet<MessageId>,
     pub(super) messages: Vec<MessageId>,
 }
 
@@ -56,6 +57,7 @@ impl Inputs {
             seen_notices: read,
             taken_notices: BTreeSet::new(),
             queue: VecDeque::new(),
+            awaiting_agent_replies: BTreeSet::new(),
             messages: Vec::new(),
         };
         initial
@@ -71,7 +73,17 @@ impl Inputs {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.queue.is_empty()
+        self.queue.is_empty() && !self.waiting_for_agent_replies()
+    }
+
+    pub(super) fn waiting_for_agent_replies(&self) -> bool {
+        !self.awaiting_agent_replies.is_empty()
+    }
+
+    pub(super) fn answered(&mut self, answers: &[MessageId]) {
+        for id in answers {
+            self.awaiting_agent_replies.remove(id);
+        }
     }
 
     pub(super) async fn steer(
@@ -92,10 +104,15 @@ impl Inputs {
                 }
             }
             Steering::Interrupt => {
-                if let Some(end) = provider_result(session.interrupt().await) {
-                    return Ok(Some(end));
-                }
-                if self.intake.close_if_idle()? {
+                let queued = match session.interrupt().await {
+                    Ok(queued) => queued,
+                    Err(error) => return Ok(Some(End::Failed(Failure::Agent(error)))),
+                };
+                self.awaiting_agent_replies = queued
+                    .into_iter()
+                    .filter(|id| self.messages.contains(id))
+                    .collect();
+                if !self.waiting_for_agent_replies() && self.intake.close_if_idle()? {
                     return Ok(Some(End::Stopped));
                 }
                 return self.feed(shared, turn, session).await;

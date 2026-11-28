@@ -32,7 +32,8 @@ pub trait AgentSession: Send + Sync {
     /// The session must leave deferred input untouched.
     async fn input(&self, input: &AgentInput) -> Result<InputDisposition, AgentError>;
     /// Interrupt the current reply while retaining the conversation.
-    async fn interrupt(&self) -> Result<(), AgentError>;
+    /// Return the runner message IDs still queued in the agent after the interrupt.
+    async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError>;
     /// Apply the choice now or at the start of the next reply.
     async fn settings(&self, choice: &AgentChoice) -> Result<(), AgentError>;
     /// Return the next output. A cancelled call leaves pending output readable.

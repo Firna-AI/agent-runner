@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use runner_core::protocol::ids::NoticeId;
+use runner_core::protocol::ids::{MessageId, NoticeId};
 use runner_core::protocol::turns::AgentChoice;
 use runner_core::{
     AgentError, AgentEvent, AgentInput, AgentSession, ChildEvent, ChildId, InputDisposition,
@@ -19,7 +19,7 @@ pub(crate) enum Request {
         AgentInput,
         oneshot::Sender<Result<InputDisposition, AgentError>>,
     ),
-    Interrupt(oneshot::Sender<Result<(), AgentError>>),
+    Interrupt(oneshot::Sender<Result<Vec<MessageId>, AgentError>>),
     Settings(AgentChoice, oneshot::Sender<Result<(), AgentError>>),
 }
 
@@ -146,7 +146,7 @@ impl AgentSession for Session {
             .await
     }
 
-    async fn interrupt(&self) -> Result<(), AgentError> {
+    async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError> {
         self.request(Request::Interrupt).await
     }
 

@@ -100,6 +100,49 @@ async fn claude_steers_a_reply_and_waits_for_fresh_idle_after_background_work() 
 }
 
 #[tokio::test]
+async fn claude_interrupt_reports_waiting_user_messages_by_their_runner_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path(), &dir, "queued-interrupt").await;
+    assert!(matches!(
+        event(&*session).await,
+        AgentEvent::Conversation(_)
+    ));
+    assert!(matches!(
+        event(&*session).await,
+        AgentEvent::Output(ReplyOutput::Thinking)
+    ));
+    let queued = [
+        MessageId::new("waiting-one").unwrap(),
+        MessageId::new("waiting-two").unwrap(),
+    ];
+    for id in &queued {
+        let input = AgentInput {
+            message: Some(UserMessage {
+                id: id.clone(),
+                text: id.as_str().to_owned(),
+            }),
+            attachments: Vec::new(),
+            notices: Vec::new(),
+        };
+        assert_eq!(
+            bounded(session.input(&input)).await,
+            Ok(InputDisposition::Accepted)
+        );
+    }
+    assert_eq!(bounded(session.interrupt()).await.unwrap(), queued);
+    let mut answered = Vec::new();
+    loop {
+        match event(&*session).await {
+            AgentEvent::Output(ReplyOutput::Completed { answers, .. }) => answered.extend(answers),
+            AgentEvent::Idle => break,
+            _ => {}
+        }
+    }
+    assert_eq!(answered, queued);
+    bounded(session.close()).await;
+}
+
+#[tokio::test]
 async fn claude_retries_one_dropped_reply_with_a_hidden_message() {
     let dir = tempfile::tempdir().unwrap();
     let session = start(dir.path(), &dir, "drop").await;

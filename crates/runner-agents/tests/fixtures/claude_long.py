@@ -15,9 +15,9 @@ def receive():
 def send(kind, **fields):
     print(json.dumps({"type": kind, "session_id": "long-session", **fields}), flush=True)
 
-def succeed(frame):
+def succeed(frame, **response):
     send("control_response", response={
-        "request_id": frame["request_id"], "subtype": "success", "response": {},
+        "request_id": frame["request_id"], "subtype": "success", "response": response,
     })
 
 def reply(message_id, text, **fields):
@@ -57,6 +57,19 @@ if mode == "drop":
     send("result", subtype="error_during_execution", is_error=True,
          user_message_uuid=continued["uuid"],
          errors=["The connection dropped mid-response. The response above may be incomplete."])
+elif mode == "queued-interrupt":
+    send("system", subtype="thinking_tokens")
+    waiting = [receive(), receive()]
+    assert [item["message"]["content"] for item in waiting] == ["waiting-one", "waiting-two"]
+    interrupt = receive()
+    assert interrupt["request"]["subtype"] == "interrupt"
+    succeed(interrupt, still_queued=[item["uuid"] for item in waiting] + ["provider-command"])
+    send("result", subtype="error_during_execution", is_error=True,
+         errors=["Request interrupted by user"], user_message_uuid=first["uuid"])
+    for index, item in enumerate(waiting):
+        reply(f"waiting-reply-{index}", "Answered waiting input", user_message_uuid=item["uuid"])
+        send("result", subtype="success", user_message_uuid=item["uuid"])
+    sys.stdin.read()
 else:
     hook_id = initialize["request"]["hooks"]["Stop"][0]["hookCallbackIds"][0]
     assert initialize["request"]["forwardSubagentText"]

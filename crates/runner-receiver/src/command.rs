@@ -51,28 +51,29 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
         }
     };
     let message = Message::Command(command);
-    let _order = connection.command_order.lock().await;
-    if let Some(target) = target {
-        if target.register_turn.is_some()
-            && let Err(source) = codec::encode(&message)
-        {
-            return Err(Error::CommandEncoding(source));
-        }
-        match connection
-            .store
-            .prepare_command(
-                &connection.hello.runner_id,
-                &connection.hello.stream_id,
-                &target,
-            )
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => return Err(Error::ReadOnlyThread),
-            Err(source) => {
-                connection.close();
-                return Err(Error::Store(source));
-            }
+    let Some(target) = target else {
+        return connection.send(&message).await;
+    };
+    let _order = connection.lock_thread_commands(&target.thread_id).await;
+    if target.register_turn.is_some()
+        && let Err(source) = codec::encode(&message)
+    {
+        return Err(Error::CommandEncoding(source));
+    }
+    match connection
+        .store
+        .prepare_command(
+            &connection.hello.runner_id,
+            &connection.hello.stream_id,
+            &target,
+        )
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return Err(Error::ReadOnlyThread),
+        Err(source) => {
+            connection.close();
+            return Err(Error::Store(source));
         }
     }
     connection.send(&message).await

@@ -1,12 +1,14 @@
 //! Shared transport lifetime and cancellation for an accepted connection.
 
+use std::collections::BTreeMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use runner_protocol::codec::Message;
 use runner_protocol::handshake::{Hello, Welcome};
+use runner_protocol::ids::ThreadId;
 use runner_transport::{Frame, Transport, error};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 use crate::error::Error;
 use crate::store::RunnerStore;
@@ -14,10 +16,10 @@ use crate::store::RunnerStore;
 pub(crate) struct Connection {
     transport: Box<dyn Transport>,
     closed: watch::Sender<bool>,
+    command_order: Mutex<BTreeMap<ThreadId, Weak<Mutex<()>>>>,
     pub(crate) store: Arc<dyn RunnerStore>,
     pub(crate) hello: Arc<Hello>,
     pub(crate) welcome: Arc<Welcome>,
-    pub(crate) command_order: Mutex<()>,
 }
 
 impl Connection {
@@ -30,15 +32,30 @@ impl Connection {
         Self {
             transport,
             closed: watch::Sender::new(false),
+            command_order: Mutex::default(),
             store,
             hello,
             welcome,
-            command_order: Mutex::new(()),
         }
     }
 
     pub(crate) fn close(&self) {
         self.closed.send_replace(true);
+    }
+
+    pub(crate) async fn lock_thread_commands(&self, thread: &ThreadId) -> OwnedMutexGuard<()> {
+        let order = {
+            let mut orders = self.command_order.lock().await;
+            if let Some(order) = orders.get(thread).and_then(Weak::upgrade) {
+                order
+            } else {
+                orders.retain(|_, order| order.strong_count() > 0);
+                let order = Arc::new(Mutex::new(()));
+                orders.insert(thread.clone(), Arc::downgrade(&order));
+                order
+            }
+        };
+        order.lock_owned().await
     }
 
     pub(crate) async fn while_open<T>(

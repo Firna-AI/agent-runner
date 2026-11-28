@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use git2::{Index, IndexEntry, IndexTime, Oid, Repository};
+use git2::{Index, IndexEntry, Oid, Repository};
 use runner_core::protocol::files::reports::{ChangeKind, TurnChangedFile};
 use runner_core::protocol::ids::RootId;
 use runner_core::protocol::wire::Count;
@@ -17,7 +17,7 @@ use crate::paths::RootPath;
 use crate::tree::is_context;
 
 use super::changes::{WorkingPaths, changed_file};
-use super::{Git, detect_renames, require_git};
+use super::{Git, detect_renames, index_entry, require_git};
 
 const GITLINK: u32 = 0o160000;
 
@@ -163,20 +163,7 @@ fn working_entry(
     } else {
         return Err(Error::Unavailable);
     };
-    Ok(Some(IndexEntry {
-        ctime: IndexTime::new(0, 0),
-        mtime: IndexTime::new(0, 0),
-        dev: 0,
-        ino: 0,
-        mode,
-        uid: 0,
-        gid: 0,
-        file_size: 0,
-        id,
-        flags: 0,
-        flags_extended: 0,
-        path: relative.as_bytes().to_vec(),
-    }))
+    Ok(Some(index_entry(relative, mode, id)))
 }
 
 fn submodule_id(git: &Git, private: &Repository, relative: &str, path: &Path) -> Result<Oid> {

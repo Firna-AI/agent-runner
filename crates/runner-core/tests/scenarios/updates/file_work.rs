@@ -4,21 +4,26 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 use runner_core::file_service::{CapturedFile, FileOperations};
+use runner_core::protocol::codec::Message;
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::files::AttachmentPut;
 use runner_core::protocol::files::reads::{FileError, FileRead};
 use runner_core::protocol::files::reports::FilesUnavailable;
 use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::ids::{AttachmentId, CommandId, RootId, ThreadId};
+use runner_core::protocol::replies::Reply;
 use runner_core::protocol::wire::{Count, PositiveCount};
+use runner_core::transport::error::Error as TransportError;
+use runner_core::transport::{Frame, Transport, stdio};
 use runner_core::{
     FileReport, FileReporter, MemoryDisk, ReportRequest, RootSettings, ServiceError, Services,
     async_trait,
 };
-use runner_receiver::MemoryStore;
+use runner_receiver::{MemoryStore, Received, Receiver};
+use tokio::io::{duplex, split};
 use tokio::sync::{Notify, Semaphore, mpsc};
 
-use crate::support::{bounded, ready, send};
+use crate::support::{Policy, bounded, ready, send};
 
 use super::{ObservedUpdater, timer, with_clock};
 
@@ -40,13 +45,98 @@ async fn pending_attachment_upload_prevents_idle_swap() {
 
 #[tokio::test]
 async fn pending_file_read_prevents_idle_swap() {
-    idle_waits_for(BuiltinCommand::FileRead(FileRead {
+    idle_waits_for(read_command()).await;
+}
+
+#[tokio::test]
+async fn pending_reply_send_prevents_idle_swap() {
+    let (clock, mut timers) = mpsc::unbounded_channel();
+    let (calls, _observed) = mpsc::unbounded_channel();
+    let host = with_clock(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            updater: Arc::new(ObservedUpdater {
+                trial: false,
+                calls,
+                finished_check: Semaphore::new(0),
+                checks: AtomicUsize::new(0),
+            }),
+            ..Services::default()
+        },
+        clock,
+        |_| {},
+    );
+    let (runner, backend) = duplex(65_536);
+    let (input, output) = split(runner);
+    let held = Arc::new(HeldReply::default());
+    host.attach(
+        Box::new(ReplyTransport {
+            transport: stdio::attach(input, output),
+            held: held.clone(),
+        }),
+        false,
+    );
+    let (input, output) = split(backend);
+    let mut backend = bounded(Receiver::accept(
+        stdio::attach(input, output),
+        None,
+        Arc::new(MemoryStore::default()),
+        &Policy,
+    ))
+    .await
+    .unwrap();
+    ready(&mut backend).await;
+    let mut idle = timer(&mut timers, 120).await;
+    send(&backend, read_command()).await;
+    bounded(held.entered.notified()).await;
+    bounded(idle.closed()).await;
+    assert!(
+        std::iter::from_fn(|| timers.try_recv().ok()).all(|timer| timer.seconds != 120),
+        "recorded idle time before sending the file reply"
+    );
+
+    held.release.notify_one();
+    assert!(matches!(
+        bounded(backend.next()).await,
+        Some(Ok(Received::Reply(Reply::FileRead(_))))
+    ));
+    let _idle = timer(&mut timers, 120).await;
+    host.shutdown().await;
+}
+
+fn read_command() -> BuiltinCommand {
+    BuiltinCommand::FileRead(FileRead {
         command_id: CommandId::new("read").unwrap(),
         root_id: RootId::new("repo").unwrap(),
         path: "file.txt".into(),
         max_bytes: Count::new(16).unwrap(),
-    }))
-    .await;
+    })
+}
+
+#[derive(Default)]
+struct HeldReply {
+    entered: Notify,
+    release: Notify,
+}
+
+struct ReplyTransport {
+    transport: Box<dyn Transport>,
+    held: Arc<HeldReply>,
+}
+
+#[async_trait]
+impl Transport for ReplyTransport {
+    async fn send(&self, message: &Message) -> Result<(), TransportError> {
+        if matches!(message, Message::Reply(_)) {
+            self.held.entered.notify_one();
+            self.held.release.notified().await;
+        }
+        self.transport.send(message).await
+    }
+
+    async fn receive(&self) -> Result<Option<Frame>, TransportError> {
+        self.transport.receive().await
+    }
 }
 
 async fn idle_waits_for(command: BuiltinCommand) {

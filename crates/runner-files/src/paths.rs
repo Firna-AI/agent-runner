@@ -7,7 +7,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, readlinkat, statat};
 
 use crate::error::{Error, Result, check_size};
 
@@ -59,10 +59,7 @@ impl RootPath {
     }
 
     pub(crate) fn regular_file(&self, path: &Path) -> Result<File> {
-        let relative = self.checked_relative(path)?;
-        let parent = relative.parent().ok_or(Error::Unavailable)?;
-        let name = relative.file_name().ok_or(Error::Unavailable)?;
-        let directory = open_absolute_directory(&self.0.join(parent))?;
+        let (directory, name) = self.open_entry(path)?;
         let file = File::from(openat(
             directory,
             name,
@@ -73,6 +70,31 @@ impl RootPath {
             return Err(Error::Unavailable);
         }
         Ok(file)
+    }
+
+    pub(crate) fn entry_type(&self, path: &Path) -> Result<FileType> {
+        let (directory, name) = self.open_entry(path)?;
+        let mode = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode;
+        Ok(FileType::from_raw_mode(mode))
+    }
+
+    pub(crate) fn read_link(&self, path: &Path) -> Result<OsString> {
+        let (directory, name) = self.open_entry(path)?;
+        let target = OsString::from_vec(readlinkat(directory, name, Vec::new())?.into_bytes());
+        let parent = path.parent().ok_or(Error::Unavailable)?;
+        let resolved = parent
+            .join(&target)
+            .canonicalize()
+            .or(Err(Error::Unavailable))?;
+        self.checked_relative(&resolved)?;
+        Ok(target)
+    }
+
+    fn open_entry<'a>(&self, path: &'a Path) -> Result<(OwnedFd, &'a OsStr)> {
+        let relative = self.checked_relative(path)?;
+        let parent = relative.parent().ok_or(Error::Unavailable)?;
+        let name = relative.file_name().ok_or(Error::Unavailable)?;
+        Ok((open_absolute_directory(&self.0.join(parent))?, name))
     }
 
     fn checked_relative<'a>(&self, path: &'a Path) -> Result<&'a Path> {

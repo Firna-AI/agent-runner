@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use runner_protocol::codec::{self, Message};
 use runner_protocol::handshake::{Hello, Welcome};
-use runner_protocol::replies::Reply;
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
@@ -16,7 +15,7 @@ use crate::runtime::Shared;
 use crate::services::{Connected, Connector};
 
 use super::command::IncomingCommand;
-use super::negotiation::{Negotiated, Scope};
+use super::negotiation::{Negotiated, PendingReply, Scope};
 
 pub(crate) enum Inbound {
     Welcome(Arc<Negotiated>),
@@ -241,7 +240,7 @@ impl Link {
         mut sent: Count,
         progress: watch::Sender<ConfirmProgress>,
         drain: &mut watch::Receiver<bool>,
-        mut replies: mpsc::Receiver<Reply>,
+        mut replies: mpsc::Receiver<PendingReply>,
     ) -> Result<Exit, Error> {
         let mut changed = self.shared.journal.watch();
         loop {
@@ -249,7 +248,7 @@ impl Link {
             let event = tokio::select! {
                 event = self.shared.journal.next(&negotiated.stream, sent) => event?,
                 Some(reply) = replies.recv() => {
-                    transport.send(&Message::Reply(reply)).await?;
+                    reply.send(transport).await?;
                     continue;
                 }
             };
@@ -265,13 +264,13 @@ impl Link {
             }
             if *drain.borrow() {
                 while let Ok(reply) = replies.try_recv() {
-                    transport.send(&Message::Reply(reply)).await?;
+                    reply.send(transport).await?;
                 }
                 return Ok(Exit::Drained);
             }
             tokio::select! {
                 result = changed.changed() => result.or(Err(Error::Task))?,
-                Some(reply) = replies.recv() => transport.send(&Message::Reply(reply)).await?,
+                Some(reply) = replies.recv() => reply.send(transport).await?,
                 _ = drained(drain) => {},
             }
         }

@@ -11,13 +11,12 @@ use runner_protocol::turns::{AgentChoice, TurnControl};
 use crate::agent::AgentInput;
 use crate::error::Error;
 use crate::link::{IncomingCommand, Negotiated, command_id};
-use crate::state::TurnRecord;
 
 use super::Shared;
 use super::end::End;
 use super::engine::Engine;
 use super::file_commands::FileReadJob;
-use super::file_queue::ResolvedAttachments;
+use super::file_queue::FileInputs;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
 use super::update_jobs::ServiceJobs;
@@ -28,7 +27,7 @@ impl Engine {
         incoming: IncomingCommand,
         negotiated: Arc<Negotiated>,
         jobs: &ServiceJobs,
-        attachments: ResolvedAttachments,
+        files: FileInputs,
     ) -> Result<(), Error> {
         let command = match incoming {
             IncomingCommand::Valid(command) => *command,
@@ -55,7 +54,7 @@ impl Engine {
             BuiltinCommand::Turn(command) => {
                 if let Some((request, read)) = self
                     .shared
-                    .prepare(*command, &negotiated, attachments)
+                    .prepare(*command, &negotiated, files.attachments)
                     .await?
                 {
                     self.start(request, read, negotiated)?;
@@ -66,7 +65,7 @@ impl Engine {
                 return self.steer(context(&command), Steering::Interrupt, id).await;
             }
             BuiltinCommand::Message(command) => {
-                return self.file_message(command, attachments, id).await;
+                return self.file_message(command, files, id).await;
             }
             BuiltinCommand::Notice(mut command) => {
                 command
@@ -178,13 +177,7 @@ impl Engine {
             work,
         };
         let warning = work.warning_id().cloned();
-        let running = self
-            .shared
-            .journal
-            .inspect(|state| {
-                matches!(state.turn(&turn), Some(TurnRecord::Open(open)) if open.started_at.is_some())
-            })
-            .await;
+        let running = self.shared.turn_started(&turn).await;
         if let Some(active) = self
             .active
             .get(&turn.thread_id)

@@ -19,7 +19,7 @@ use runner_protocol::wire::Count;
 use crate::error::Error;
 use crate::file_service::{CapturedFile, unavailable_file};
 use crate::filter::OutputFilter;
-use crate::link::Negotiated;
+use crate::link::{Negotiated, ReplyActivity};
 use crate::settings::RootSettings;
 
 use super::Shared;
@@ -49,24 +49,21 @@ impl Engine {
             return self.shared.invalid(None).await;
         }
         let shared = self.shared.clone();
-        let pending = jobs.pending.clone();
-        pending.send_modify(|count| *count += 1);
+        let activity = ReplyActivity::begin(&jobs.pending);
         self.jobs.spawn(async move {
             let reply = async {
                 let Ok(_slot) = negotiated.reply_slots.acquire().await else {
                     return Ok(());
                 };
                 let reply = shared.read_reply(job).await?;
-                let _ = negotiated.replies.send(reply).await;
+                let _ = negotiated.replies.send(activity.with_reply(reply)).await;
                 Ok(())
             };
-            let result = tokio::select! {
+            tokio::select! {
                 biased;
                 _ = negotiated.replies.closed() => Ok(()),
                 result = reply => result,
-            };
-            pending.send_modify(|count| *count -= 1);
-            result
+            }
         });
         Ok(())
     }

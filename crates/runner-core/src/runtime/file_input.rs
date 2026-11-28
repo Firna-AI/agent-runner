@@ -1,6 +1,7 @@
 //! Resolve attachments in protocol command order before handing input to the agent.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use runner_protocol::files::AttachmentPut;
@@ -8,24 +9,67 @@ use runner_protocol::handshake::KnownCapability;
 use runner_protocol::ids::{CommandId, MessageId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{Agent, MessageCommand};
+use tokio::sync::watch;
 
 use crate::agent::{AgentInput, AgentStart};
 use crate::error::Error;
 use crate::file_service::TurnSkills;
 use crate::link::Negotiated;
 use crate::services::FileCheckpoint;
-use crate::state::Change;
+use crate::state::{Change, TurnRecord};
 
 use super::Shared;
 use super::engine::Engine;
-use super::file_queue::ResolvedAttachments;
-use super::steering::Steering;
+use super::file_queue::FileInputs;
+use super::intake::Intake;
+use super::steering::{Steered, Steering};
+
+pub(super) struct ReservedMessage {
+    intake: Arc<Intake>,
+    pub(super) stop: watch::Receiver<bool>,
+}
 
 impl Engine {
+    pub(super) async fn reserve_file_message(
+        &self,
+        command: &MessageCommand,
+    ) -> Result<Option<ReservedMessage>, Error> {
+        let Some(active) = self
+            .active
+            .get(&command.thread_id)
+            .filter(|active| active.id == command.turn_id)
+        else {
+            return Ok(None);
+        };
+        if self
+            .shared
+            .services
+            .filter
+            .identity(command.message.id.as_str())
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let turn = TurnContext {
+            thread_id: command.thread_id.clone(),
+            turn_id: command.turn_id.clone(),
+        };
+        let started = self.shared.turn_started(&turn).await;
+        let stop = active.stop.subscribe();
+        let reserved =
+            active
+                .intake
+                .reserve_message(&command.command_id, started, *stop.borrow())?;
+        Ok(reserved.then(|| ReservedMessage {
+            intake: active.intake.clone(),
+            stop,
+        }))
+    }
+
     pub(super) async fn file_message(
         &self,
         command: MessageCommand,
-        resolved_attachments: ResolvedAttachments,
+        files: FileInputs,
         id: CommandId,
     ) -> Result<(), Error> {
         if self
@@ -35,13 +79,16 @@ impl Engine {
             .identity(command.message.id.as_str())
             .is_err()
         {
+            if let Some(reserved) = files.reservation {
+                reserved.intake.delivered(&id)?;
+            }
             return self.shared.invalid(None).await;
         }
         let message = command.message.id.clone();
         let input = AgentInput {
             message: Some(command.message),
             attachments: command.attachments.unwrap_or_default(),
-            resolved_attachments,
+            resolved_attachments: files.attachments,
             ..Default::default()
         };
         let work = if missing_attachments(&input) {
@@ -49,6 +96,15 @@ impl Engine {
         } else {
             Steering::Input(input)
         };
+        if let Some(reserved) = files.reservation {
+            return reserved.intake.complete_reserved_message(
+                Steered {
+                    command_id: id,
+                    work,
+                },
+                *reserved.stop.borrow(),
+            );
+        }
         self.steer(
             TurnContext {
                 thread_id: command.thread_id,
@@ -62,6 +118,14 @@ impl Engine {
 }
 
 impl Shared {
+    pub(super) async fn turn_started(&self, turn: &TurnContext) -> bool {
+        self.journal
+            .inspect(|state| {
+                matches!(state.turn(turn), Some(TurnRecord::Open(open)) if open.started_at.is_some())
+            })
+            .await
+    }
+
     pub(super) async fn turn_checkpoint(
         &self,
         turn: &TurnContext,

@@ -29,7 +29,7 @@ use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-pub(crate) use self::driver::{Call, ScriptedDriver};
+pub(crate) use self::driver::{AgentPeer, Call, ScriptedDriver};
 pub(crate) use self::raw::{
     begin_stdio, builtin, read, send_line, send_raw, send_wire, stats, welcome,
 };

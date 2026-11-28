@@ -6,7 +6,10 @@ mod diff;
 
 use std::path::Path;
 
-use git2::{Diff, DiffFindOptions, DiffOptions, ErrorCode, Repository, RepositoryOpenFlags, Tree};
+use git2::{
+    Diff, DiffFindOptions, DiffOptions, ErrorCode, IndexEntry, IndexTime, Oid, Repository,
+    RepositoryOpenFlags, Tree,
+};
 
 use crate::error::{Error, Result};
 use crate::paths::{RootPath, valid_relative};
@@ -80,23 +83,36 @@ impl Git {
         ))
     }
 
-    fn comparison(&self, tree: &Tree<'_>, paths: &[&str]) -> Result<Diff<'_>> {
+    fn comparison(&self, tree: &Tree<'_>) -> Result<Diff<'_>> {
         let mut options = DiffOptions::new();
         options
             .include_typechange(true)
             .include_untracked(true)
             .recurse_untracked_dirs(true)
             .show_untracked_content(true)
-            .disable_pathspec_match(true)
             .max_size(0);
-        for path in paths {
-            options.pathspec(*path);
-        }
         let mut diff = self
             .repo
             .diff_tree_to_workdir_with_index(Some(tree), Some(&mut options))?;
         detect_renames(&mut diff)?;
         Ok(diff)
+    }
+}
+
+fn index_entry(path: &str, mode: u32, id: Oid) -> IndexEntry {
+    IndexEntry {
+        ctime: IndexTime::new(0, 0),
+        mtime: IndexTime::new(0, 0),
+        dev: 0,
+        ino: 0,
+        mode,
+        uid: 0,
+        gid: 0,
+        file_size: 0,
+        id,
+        flags: 0,
+        flags_extended: 0,
+        path: path.as_bytes().to_vec(),
     }
 }
 

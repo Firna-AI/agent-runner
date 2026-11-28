@@ -1,11 +1,12 @@
 //! Order attachment I/O with the commands of its thread.
 
+mod input;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::future::pending;
 use std::sync::Arc;
 
-use runner_protocol::commands::{BuiltinCommand, Command};
-use runner_protocol::handshake::KnownCapability;
+use runner_protocol::commands::BuiltinCommand;
 use runner_protocol::ids::{ThreadId, TurnId};
 use runner_protocol::turn_events::TurnContext;
 use tokio::sync::oneshot;
@@ -14,13 +15,21 @@ use tokio::task::JoinSet;
 use crate::error::Error;
 use crate::file_service::ResolvedAttachment;
 use crate::link::{IncomingCommand, Negotiated};
-use crate::state::TurnRecord;
 
 use super::Shared;
 use super::engine::Engine;
+use super::file_input::ReservedMessage;
+use super::turn::stopped;
 use super::update_jobs::ServiceJobs;
 
+use self::input::Input;
+
 pub(super) type ResolvedAttachments = Option<Vec<ResolvedAttachment>>;
+
+pub(super) struct FileInputs {
+    pub(super) attachments: ResolvedAttachments,
+    pub(super) reservation: Option<ReservedMessage>,
+}
 
 #[derive(Default)]
 pub(super) struct FileQueue {
@@ -32,11 +41,6 @@ pub(super) struct FileQueue {
 struct PendingThread {
     commands: VecDeque<Input>,
     lookup: Option<(TurnId, oneshot::Sender<()>)>,
-}
-
-struct Input {
-    command: IncomingCommand,
-    negotiated: Arc<Negotiated>,
 }
 
 pub(super) struct Completed {
@@ -51,15 +55,45 @@ impl Engine {
         negotiated: Arc<Negotiated>,
         jobs: &ServiceJobs,
     ) -> Result<(), Error> {
-        if let Some(input) = self.file_queue.route(
-            &self.shared,
+        self.schedule_file_input(
             Input {
                 command,
                 negotiated,
+                reservation: None,
             },
-        ) {
-            self.command(input.command, input.negotiated, jobs, None)
-                .await?;
+            jobs,
+        )
+        .await
+    }
+
+    async fn schedule_file_input(
+        &mut self,
+        mut input: Input,
+        jobs: &ServiceJobs,
+    ) -> Result<(), Error> {
+        match input.builtin() {
+            Some(BuiltinCommand::Message(message))
+                if input.reservation.is_none()
+                    && (message
+                        .attachments
+                        .as_ref()
+                        .is_some_and(|ids| !ids.is_empty())
+                        || self.file_queue.waiting.contains_key(&message.thread_id)) =>
+            {
+                input.reservation = self.reserve_file_message(message).await?;
+            }
+            Some(BuiltinCommand::Interrupt(command))
+                if self
+                    .active
+                    .get(&command.thread_id)
+                    .is_some_and(|active| active.id == command.turn_id) =>
+            {
+                return input.dispatch(self, jobs, None).await;
+            }
+            _ => {}
+        }
+        if let Some(input) = self.file_queue.route(&self.shared, input) {
+            input.dispatch(self, jobs, None).await?;
         }
         Ok(())
     }
@@ -75,12 +109,10 @@ impl Engine {
             .remove(&done.thread)
             .ok_or(Error::Task)?;
         if let Some((input, attachments)) = done.input {
-            self.command(input.command, input.negotiated, jobs, attachments)
-                .await?;
+            input.dispatch(self, jobs, attachments).await?;
         }
         for input in waiting.commands {
-            self.order_file_command(input.command, input.negotiated, jobs)
-                .await?;
+            self.schedule_file_input(input, jobs).await?;
         }
         Ok(())
     }
@@ -178,8 +210,19 @@ impl FileQueue {
                 thread_id: thread.clone(),
                 turn_id: turn,
             };
+            let mut stop = input
+                .reservation
+                .as_ref()
+                .map(|reserved| reserved.stop.clone());
             let attachments = tokio::select! {
+                biased;
                 _ = cancelled => None,
+                _ = async {
+                    match &mut stop {
+                        Some(stop) => stopped(stop).await,
+                        None => pending().await,
+                    }
+                } => None,
                 attachments = input.resolve(&shared, &context) => attachments,
             };
             Ok(Completed {
@@ -187,60 +230,5 @@ impl FileQueue {
                 input: Some((input, attachments)),
             })
         });
-    }
-}
-
-impl Input {
-    fn builtin(&self) -> Option<&BuiltinCommand> {
-        match &self.command {
-            IncomingCommand::Valid(command) => match &**command {
-                Command::Builtin(builtin) => Some(builtin),
-                Command::Extension(_) => None,
-            },
-            _ => None,
-        }
-    }
-
-    fn thread(&self) -> Option<&ThreadId> {
-        if let IncomingCommand::MalformedTurn(turn) = &self.command {
-            return Some(&turn.turn.thread_id);
-        }
-        match self.builtin()? {
-            BuiltinCommand::AttachmentPut(command) => Some(&command.thread_id),
-            BuiltinCommand::Turn(command) => Some(&command.thread_id),
-            BuiltinCommand::Message(command) => Some(&command.thread_id),
-            BuiltinCommand::Interrupt(command) => Some(&command.thread_id),
-            BuiltinCommand::Notice(command) => Some(&command.thread_id),
-            BuiltinCommand::Settings(command) => Some(&command.thread_id),
-            _ => None,
-        }
-    }
-
-    async fn resolve(&self, shared: &Shared, turn: &TurnContext) -> ResolvedAttachments {
-        let ids = match self.builtin()? {
-            BuiltinCommand::Turn(command) => command.attachments.as_deref(),
-            BuiltinCommand::Message(command) => command.attachments.as_deref(),
-            _ => None,
-        }?;
-        if !self
-            .negotiated
-            .capabilities
-            .contains(&KnownCapability::Attachments)
-            || shared.check_turn(turn).is_err()
-            || shared
-                .journal
-                .inspect(|state| matches!(state.turn(turn), Some(TurnRecord::Ended)))
-                .await
-        {
-            return None;
-        }
-        shared
-            .services
-            .files
-            .operations()
-            .attachments(&turn.thread_id, ids)
-            .await
-            .ok()
-            .filter(|files| files.len() == ids.len())
     }
 }

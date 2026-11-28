@@ -1,11 +1,11 @@
 //! File capture, bounded reads, and turn baselines over real local roots.
 
+#[path = "support/git.rs"]
+mod git_support;
 mod support;
 
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::Path;
-use std::process::{Command, Output};
 use std::time::Duration;
 
 use runner_core::file_service::FileUpdate;
@@ -18,6 +18,7 @@ use runner_core::{FileReport, FileReporter, ReportRequest};
 use runner_files::Files;
 use tempfile::tempdir;
 
+use git_support::{commit, git};
 use support::config;
 
 #[tokio::test]
@@ -253,34 +254,4 @@ fn read_request(root_id: &runner_core::protocol::ids::RootId, path: &str, limit:
         path: path.into(),
         max_bytes: Count::new(limit).unwrap(),
     }
-}
-
-fn git(root: &Path, args: &[&str]) -> Output {
-    let result = Command::new("git")
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.org",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("LC_ALL", "C")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    result
-}
-
-fn commit(root: &Path, subject: &str) {
-    git(root, &["add", "--all"]);
-    git(root, &["commit", "-m", subject]);
 }

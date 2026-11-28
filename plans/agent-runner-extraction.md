@@ -477,6 +477,10 @@ depends on `runner-core`.
   self-update idle check. A swap waits for attachment work and replies
   owed to the active connection. The runner can start a new watch feed
   after an unsuccessful swap.
+- Milestone 12 call, 28 November 2026: render Git patches from confined
+  captures. Resolve directory links for the Git lookup and keep the
+  requested path in the reply. Reserve a running turn's waiting message
+  before attachment work so Idle and Interrupt can account for it.
 - Milestone 12 call, 28 November 2026: publish each attachment and its
   thread metadata with one directory rename. The destination uses the
   attachment ID, so the first thread to store an ID owns that path.

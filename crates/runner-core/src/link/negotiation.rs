@@ -4,12 +4,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_protocol::backend_tools::BackendTool;
+use runner_protocol::codec::Message;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::ExtensionName;
 use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
 use runner_protocol::ids::StreamId;
 use runner_protocol::replies::Reply;
-use tokio::sync::{Semaphore, mpsc};
+use runner_transport::Transport;
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::error::Error;
 
@@ -19,7 +21,7 @@ pub(crate) struct Negotiated {
     pub(crate) extensions: Vec<ExtensionName>,
     pub(crate) tools: Arc<[BackendTool]>,
     pub(crate) dropped_tools: bool,
-    pub(crate) replies: mpsc::Sender<Reply>,
+    pub(crate) replies: mpsc::Sender<PendingReply>,
     pub(crate) reply_slots: Semaphore,
     open: AtomicBool,
 }
@@ -29,7 +31,7 @@ impl Negotiated {
         hello: &Hello,
         welcome: Welcome,
         dropped_tools: bool,
-        replies: mpsc::Sender<Reply>,
+        replies: mpsc::Sender<PendingReply>,
     ) -> Result<Self, Error> {
         if welcome.stream_id != hello.stream_id
             || welcome.protocol_version != hello.protocol_version
@@ -96,5 +98,41 @@ impl Drop for Scope {
     fn drop(&mut self) {
         self.0.open.store(false, Ordering::Release);
         self.0.reply_slots.close();
+    }
+}
+
+pub(crate) struct ReplyActivity(watch::Sender<usize>);
+
+impl ReplyActivity {
+    pub(crate) fn begin(pending: &watch::Sender<usize>) -> Self {
+        pending.send_modify(|count| *count += 1);
+        Self(pending.clone())
+    }
+
+    pub(crate) fn with_reply(self, reply: Reply) -> PendingReply {
+        PendingReply {
+            reply,
+            activity: self,
+        }
+    }
+}
+
+impl Drop for ReplyActivity {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
+}
+
+pub(crate) struct PendingReply {
+    reply: Reply,
+    activity: ReplyActivity,
+}
+
+impl PendingReply {
+    pub(super) async fn send(self, transport: &dyn Transport) -> Result<(), Error> {
+        let Self { reply, activity } = self;
+        transport.send(&Message::Reply(reply)).await?;
+        drop(activity);
+        Ok(())
     }
 }

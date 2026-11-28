@@ -32,9 +32,10 @@ The runner:
 
 The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-receiver` are built. `agent-runner run` uses `runner-core` and
-`runner-agents` to run Claude and Codex. `runner-stats` supplies resource
-measurements on Linux and macOS. The remaining service crates are in
-progress. The docs below state each crate's requirements.
+`runner-agents` to run Claude and Codex. `runner-sidecar` serves the
+credential gateway for Claude, Codex, and GitHub. `runner-stats` supplies
+resource measurements on Linux and macOS. The remaining service crates
+are in progress. The docs below state each crate's requirements.
 
 ## Crates
 

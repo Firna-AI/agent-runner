@@ -2,13 +2,60 @@
 
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::BuiltinEvent;
-use runner_core::protocol::ids::{CommandId, MessageId};
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_core::protocol::turn_events::TurnEndState;
+use runner_core::protocol::turns::{Notice, NoticeCommand};
 use runner_core::{AgentEvent, InputDisposition, ReplyOutput};
 
 use crate::support::{Call, control, event, send, stats};
 
 use super::{completed, message, start};
+
+#[tokio::test]
+async fn interrupt_stops_when_only_an_unconsumed_note_is_returned() {
+    let (host, mut backend, mut agent, command, _) = start().await;
+    let note_command = CommandId::new("note").unwrap();
+    let note = Notice {
+        id: NoticeId::new("unread").unwrap(),
+        text: "A waiting note".into(),
+    };
+    send(
+        &backend,
+        BuiltinCommand::Notice(NoticeCommand {
+            command_id: note_command.clone(),
+            thread_id: command.thread_id.clone(),
+            turn_id: command.turn_id.clone(),
+            notices: vec![note.clone()],
+        }),
+    )
+    .await;
+    assert!(
+        matches!(agent.call().await, Call::Input(input, InputDisposition::Accepted)
+        if input.message.is_none() && input.notices == [note])
+    );
+    agent.restore_on_interrupt(vec![note_command]).await;
+
+    send(
+        &backend,
+        BuiltinCommand::Interrupt(control("interrupt", &command)),
+    )
+    .await;
+    assert!(matches!(agent.call().await, Call::Interrupt));
+    assert!(
+        matches!(agent.call().await, Call::Close),
+        "the returned note was offered again"
+    );
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end)
+        if end.state == TurnEndState::Stopped && end.user_message_ids == [command.message.id])
+    );
+    send(&backend, stats("after-interrupt")).await;
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::StatsUpdated(_)
+    ));
+    host.shutdown().await;
+}
 
 #[tokio::test]
 async fn interrupt_reoffers_restored_messages_before_deferred_messages() {

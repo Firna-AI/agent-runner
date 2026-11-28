@@ -124,7 +124,7 @@ impl Inputs {
                     .into_iter()
                     .filter(|id| self.messages.contains(id))
                     .collect();
-                if self.is_empty() && self.intake.close_if_idle()? {
+                if !self.waiting_for_agent_replies() && self.intake.close_if_idle()? {
                     return Ok(Some(End::Stopped));
                 }
                 return self.feed(shared, turn, session).await;

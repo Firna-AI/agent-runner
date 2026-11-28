@@ -3,7 +3,7 @@
 - **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 109. The round 1 check added option C.
-- **Location:** `crates/runner-core/src/link/session.rs:64` and `:120`, in `Link::run` and `Link::session`. `crates/runner-core/src/state/outbox.rs:30`, the rotation in `Journal::welcome`. `crates/runner-cli/src/connection.rs:70`, the `Endpoint::Stdio` arm of `ConfiguredConnector::connect`. `crates/runner-transport/src/stdio.rs:40`, `process`. `crates/runner-receiver/src/incoming.rs:107`, in `Incoming::decode`. `crates/runner-cli/src/main.rs:52`. `crates/runner-core/src/services.rs:69`, `Connected::shutdown_on_eof`. `crates/runner-cli/tests/stdio_confirm.rs`. `docs/protocol.md:34` and `:178`.
+- **Location:** `crates/runner-core/src/link/session.rs:65` and `:121`, in `Link::run` and `Link::session`. `crates/runner-core/src/state/outbox.rs:30`, the rotation in `Journal::welcome`. `crates/runner-cli/src/connection.rs:70`, the `Endpoint::Stdio` arm of `ConfiguredConnector::connect`. `crates/runner-transport/src/stdio.rs:40`, `process`. `crates/runner-receiver/src/incoming.rs:107`, in `Incoming::decode`. `crates/runner-cli/src/main.rs:53`. `crates/runner-core/src/services.rs:69`, `Connected::shutdown_on_eof`. `crates/runner-cli/tests/stdio_confirm.rs`. `docs/protocol.md:34` and `:178`.
 - **Reason:** The protocol does not say whether a stdio host must relaunch the runner or support a reset on its pipes, and the user decides it.
 
 - **Terms:**

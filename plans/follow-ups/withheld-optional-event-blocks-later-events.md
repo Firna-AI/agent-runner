@@ -3,7 +3,7 @@
 - **Severity:** High. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Needs decision.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 3, which finding 110 repeats. The round 1 check merged the two findings and added options E and F. Option E builds option B of finding 110, and option D here matches its option C.
-- **Location:** `crates/runner-core/src/link/session.rs:234`, in `Link::write`. `crates/runner-core/src/link/negotiation.rs:64`, `Negotiated::allows`. `crates/runner-core/src/state/outbox.rs:88` and `:96`, `State::append` and `State::append_size_warning`. `crates/runner-core/src/state/outbox.rs:66`, `State::rotate`. `crates/runner-receiver/src/incoming.rs:135`, `valid_event`. `docs/protocol.md:117`, `:130`, `:165`, and `:273`. `docs/refusals.md:14`.
+- **Location:** `crates/runner-core/src/link/session.rs:236`, in `Link::write`. `crates/runner-core/src/link/negotiation.rs:64`, `Negotiated::allows`. `crates/runner-core/src/state/outbox.rs:88` and `:96`, `State::append` and `State::append_size_warning`. `crates/runner-core/src/state/outbox.rs:66`, `State::rotate`. `crates/runner-receiver/src/incoming.rs:135`, `valid_event`. `docs/protocol.md:117`, `:130`, `:165`, and `:273`. `docs/refusals.md:14`.
 - **Reason:** Each option changes a protocol rule for an event that already has a number, and the user decides each change of a protocol requirement.
 
 - **Terms:**

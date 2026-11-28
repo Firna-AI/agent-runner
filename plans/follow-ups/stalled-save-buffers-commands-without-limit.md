@@ -3,12 +3,12 @@
 - **Severity:** High. **Likelihood:** Rare. **Effort:** Large. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 131. The round 2 check added option D and found the unbounded report job queue.
-- **Location:** `crates/runner-core/src/runtime/mod.rs:117`, the command inbox in `Runtime::run`. `crates/runner-core/src/link/session.rs:29` and `:187`, the inbox sender and `Link::read`. `crates/runner-core/src/runtime/engine.rs:49`, the report job queue in `Engine::run`. `crates/runner-core/src/runtime/reports.rs:18` and `:26`, `ReportJob` and `run_jobs`. `crates/runner-core/src/runtime/engine.rs:114`, the queue of each turn worker in `Engine::start`. `crates/runner-core/tests/scenarios/connection_pressure.rs:67`. `docs/protocol.md:226`.
+- **Location:** `crates/runner-core/src/runtime/mod.rs:118`, the command inbox in `Runtime::run`. `crates/runner-core/src/link/session.rs:30` and `:189`, the inbox sender and `Link::read`. `crates/runner-core/src/runtime/engine.rs:49`, the report job queue in `Engine::run`. `crates/runner-core/src/runtime/reports.rs:18` and `:27`, `ReportJob` and `run_jobs`. `crates/runner-core/src/runtime/engine.rs:117`, the queue of each turn worker in `Engine::start`. `crates/runner-core/tests/scenarios/connection_pressure.rs:67`. `docs/protocol.md:226`.
 - **Reason:** Option B adds a rule for when the backend may send commands, and the user reviews each new requirement.
 
 - **Terms:**
   - **Command inbox:** the queue between the connection reader and the command engine, made in `Runtime::run`.
-  - **Report job queue:** the queue of the initial reports of each `welcome` and of `report.refresh`, `stats.read`, `update.check`, and extension commands, which `run_jobs` runs in order.
+  - **Report job queue:** the queue of jobs that `run_jobs` runs in order: initial reports, timed stats, and `report.refresh`, `stats.read`, `update.check`, and extension commands.
   - **Journal:** the serial writer of the state file, where each event and each record change waits for its save.
   - **Command budget:** in option B, the number of commands that the backend may send before the runner gives it more room.
 - **Background:**

@@ -3,14 +3,14 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 133.
-- **Location:** `crates/runner-core/src/runtime/end.rs:140`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:159`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:113` to `:122`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. `docs/files-and-stats.md:151`.
+- **Location:** `crates/runner-core/src/runtime/end.rs:148`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:168`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:128` to `:154`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. `docs/files-and-stats.md:156`.
 - **Reason:** Only a Stop that arrives during failure cleanup meets the defect, and the fix changes no public API.
 
 - **Terms:**
   - **File checkpoint:** the file state that the runner records at the start of a turn, which `FileCheckpoint` in `crates/runner-core/src/services.rs` reads later.
   - **Failure cleanup:** the steps of `TurnWorker::run` between a failed agent and the end save: the intake close, the agent close, and the receipt save.
 - **Background:**
-  - A stopped turn must list its changed files when the checkpoint can supply them, as `docs/files-and-stats.md:151` says.
+  - A stopped turn must list its changed files when the checkpoint can supply them, as `docs/files-and-stats.md:156` says.
   - A failed turn has no file list, so `Shared::finish` skips the scan for a failed end.
   - Inside the end save, `Shared::finish` changes the end to stopped when the Stop signal is set.
   - The turn worker, `Engine::stop`, and the exits of subagent turns all call `Shared::finish`.
@@ -27,6 +27,7 @@
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
   - `plans/follow-ups/files-unavailable-cases-omit-stops.md`: same code. Both items change which stopped ends carry `filesUnavailable: true`.
+  - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its option C changes the restore of unconsumed input, a step of the failure cleanup of this item.
   - `plans/follow-ups/turn-token-works-after-its-turn.md`: same code. Option B reworks `Shared::finish`, a place for the revoke call of option B of that item.
 - **Recommendation:** B. It prevents the runner from publishing one outcome with the file handling of another.
 - **Action:** fix after merge, apply B, because it requires Stop to arrive during failure cleanup and the fix does not change the public API.

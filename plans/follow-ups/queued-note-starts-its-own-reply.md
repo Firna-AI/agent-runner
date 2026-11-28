@@ -1,0 +1,38 @@
+# A queued note starts its own reply
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, option C of review finding 539 of round 4. The round 4 check found that the `Idle` path predates the reviewed diff, so the round 4 final calls recorded it outside the scope of the review, for the user to decide. Options A and B of that finding changed the interrupt decision: commit `55872b8` applied A, and B is part of `plans/follow-ups/core-restores-only-driver-listed-inputs.md`. Options D and E are new in this item. The fresh check of this item found the second path to a note-only reply, so the recommendation moved from C to E.
+- **Location:** `crates/runner-core/src/runtime/turn.rs:263`, the `Idle` finish in `Running::event`, and `:266`, the feed of waiting input after `Idle`. `crates/runner-core/src/runtime/steering.rs:86`, `Inputs::is_empty`, `:112` to `:114`, the feed of a new input, and `:117` to `:131`, the interrupt branch of `Inputs::steer`. `crates/runner-core/src/runtime/intake.rs:116`, `Intake::close_if_idle`. `crates/runner-core/src/runtime/steering.rs:158` to `:163`, the stop of `Inputs::feed` at the first `Deferred` input. `crates/runner-agents/src/session.rs:74`, `Output::input_started`, and `:202` to `:206`, the drop of a stale `Idle` in `Session::next`. `crates/runner-agents/src/codex/session.rs:73`, the start of a Codex turn for an input. `crates/runner-agents/src/claude/session.rs:133`, the prompt of a Claude input. `docs/turns-and-agents.md:90` to `:92` and `:105` to `:114`.
+- **Reason:** Each option changes or states when an app note can start a reply, and `docs/turns-and-agents.md` has no rule for a note that comes at the end of a reply.
+
+- **Terms:**
+  - **App note:** a line of backend context for the agent, which a `notice` command or a `turn` carries. It is not a message of a person.
+  - **Deferred input:** an input that the driver could not take yet, so core keeps it in its queue and offers it again after `InputReady` or `Idle`.
+- **Background:**
+  - `docs/turns-and-agents.md:105` to `:106` say that `notice` gives notes to the running turn that it names, and that it never starts a turn.
+  - `docs/turns-and-agents.md:113` to `:114` say that a note with no `notice.read` at the end of its turn is not read, and that the backend can send it again with a later turn.
+  - `docs/turns-and-agents.md:90` to `:92` say that a turn ends as `stopped` after `interrupt` when no message waits. Commit `55872b8` made the interrupt branch follow that rule: only a user message that waits or that the agent retained keeps the turn open.
+  - The `Idle` finish uses `Inputs::is_empty`, which also counts a note in the queue. So a deferred note keeps the turn open at the end of a reply, and core then feeds the note to the driver.
+  - Core also feeds a new note at once, at `steering.rs:112` to `:114`. When the reply of the agent has ended but core has not read its `Idle` yet, the driver takes that note as a new input. The driver calls `Output::input_started`, which raises the input generation, and `Session::next` then drops the old `Idle`.
+  - `Inputs::feed` offers the queue in order, and it stops at the first input that the driver returns as `Deferred`.
+  - With no active Codex turn, the Codex driver starts a new App Server turn for the input, so the note gets a reply of its own. The Claude driver also submits a lone note as a prompt.
+  - The Codex adapter of `Firna-AI/conductive`, the source that `README.md:106` to `:108` name, returns early for a `notice` while no turn is active, in `runner/sdk-helper/src/providers/codex.ts` at commit `e3a55a9`.
+- **Problem:** A note that waits at the end of a reply, or that comes just after it, starts one more agent reply that no user asked for. The interrupt and the `Idle` finish also use different rules for the same question.
+- **Impact if no action:** A turn can run an extra reply for backend context alone, which costs model time and delays the end of the turn.
+- **Root question:** Which waiting input should keep a turn open at the end of a reply?
+- **Options:**
+  - **C.** Give `Inputs` one check, "a user message waits", and use it for both the interrupt branch and the `Idle` finish. A queued note then never keeps the turn open. The note stays unread at the end, so the backend can send it again with a later turn. A note that comes after the reply ended but before its `Idle` still gets its own reply. Effort: Small.
+  - **D.** Change nothing in the code, and state in `docs/turns-and-agents.md` that a note at the end of a reply keeps the turn open and gets its own reply. The agent then reads each note in its turn, at the cost of an extra reply. Effort: Small.
+  - **E.** Do C, and make each driver start no reply for an input that holds only notes while no reply runs. The driver accepts and holds such a note, sends it with its next input, and returns it unconsumed at the close, so that it stays unread. It must not call `Output::input_started` for a held note, so that `Session::next` keeps the `Idle` that ends the turn. This covers both paths, and it puts one rule in each driver. Add a case with a note that is deferred until `Idle`, and a case with a note that comes after the reply but before its `Idle`. Effort: Medium.
+- **Left out:**
+  - Saving the note for the next turn of the thread repeats the work of the backend, which already sends an unread note again.
+  - Giving the note to the agent with no reply does not work with Codex, which takes input only as a turn or a steer.
+  - A driver rule that returns `Deferred` for such a note blocks each user message queued behind it, because `Inputs::feed` stops at the first `Deferred` input.
+  - A driver rule alone, with no change of the `Idle` finish, still lets a note that waits in the queue keep the turn open.
+- **Wider fix:** E. Core and each driver then refuse to treat a note as a reason to reply, on both paths.
+- **Previous examples:** Commit `55872b8` made the interrupt decision use only user messages. Commit `cfecb78` kept a turn open for the user messages that the agent retained.
+- **Related:**
+  - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its option C gives `Inputs` one record with the kind of each input, which the check of C here reads. Either item can come first.
+- **Recommendation:** E. A note is context for a user request, not a request, and the backend already resends an unread note. The first recommendation was C, which misses a note that comes between the end of a reply and its `Idle`.
+- **Action:** ask the user, because E changes when an app note can start a reply, and no requirement covers a note that comes at the end of a reply.

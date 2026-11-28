@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Large. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, option B of review finding 135, the wider fix split off the direct fix. Commit `2e32dd2` applied the direct fix, option A.
-- **Location:** `crates/runner-core/src/filter/text.rs:142`, `filter`, with its loop over each character at `:164`. `crates/runner-core/src/filter/text.rs:62` and `:82`, `Matches::known` and `Matches::continued`, with the seed test at `:63` to `:68`. `crates/runner-core/src/filter/text.rs:229`, `released_suffix`. `crates/runner-core/src/filter/streaming.rs:70`, `Sanitizer::delta`. `docs/secrets.md:134` and `:140`.
+- **Location:** `crates/runner-core/src/filter/text.rs:176`, `filter`, with its loop over each character at `:198`. `crates/runner-core/src/filter/text.rs:62` and `:82`, `Matches::known` and `Matches::continued`, with the seed test at `:63` to `:68`. `crates/runner-core/src/filter/text.rs:263`, `released_suffix`. `crates/runner-core/src/filter/text.rs:142`, `match_ranges`, the walk of file diffs. `crates/runner-core/src/filter/streaming.rs:70`, `Sanitizer::delta`. `crates/runner-core/src/filter/chunks.rs:18`, `Chunks::push`. `docs/secrets.md:134` to `:136`, and `:140`.
 - **Reason:** One incremental matcher needs a wider check of credential matching than the direct fix, so the branch applied only the bounded direct fix.
 
 - **Terms:**
@@ -12,23 +12,27 @@
   - **Released suffix:** the end of already sent text that a later chunk could still complete into a masked value, kept in `Held::released`.
 - **Background:**
   - The filter masks each exact copy of a registered value. For a token, it also masks each run of at least 21 characters of the token.
-  - The filter merges overlapping matches into one marker, and it holds back an end that can still grow, as `docs/secrets.md:134` says.
+  - The filter merges overlapping matches into one marker, in `crates/runner-core/src/filter/text.rs:220` to `:230`. It holds back an end that can still grow, as `docs/secrets.md:134` to `:136` say.
   - Each `turn` registers its token, and the filter keeps each value until the process ends, as `docs/secrets.md:140` says.
   - Commit `2e32dd2` emits a marker as soon as a masked run is known, and it holds only an end that can still grow. It also keeps each released suffix shorter than the longest registered value.
   - Before that commit, a probe with 32 chunks of 16 characters held all 512 bytes and emitted no marker. Nobody measured the cost after that commit.
   - Complete fields use `field`. Streamed text uses `filter` with the held text and the released suffixes. Both use the same matcher, which starts again at each character.
+  - `filter` has two streamed callers. `Sanitizer::delta` filters replies, and `Chunks::push` adds each chunk of the output of an approved run to its held text and filters it again.
+  - The filter has unit tests in `crates/runner-core/src/_tests_/filter_tests.rs`, `streaming_tests.rs`, and `chunk_filter_tests.rs`. A wider check of credential matching means a case in those files for each matching rule, the fragments of a token, overlaps, existing markers, and continuations, before the matcher changes.
+  - File diffs use `match_ranges`, a third walk over the characters with the same matcher, which returns byte ranges in place of masked text.
 - **Problem:** At each character, the matcher compares each pattern again, in `Matches::known`. For a token, it also compares each start of a 21-character run when the next 21 characters occur in the token, or when fewer remain. The filter matches each chunk again together with the held text, and `Matches::continued` tries each released suffix against each candidate.
 - **Impact if no action:** The work for each chunk grows with the held text and with the registered values, which only grow until the process ends. Each later change to the bounds must keep them by hand.
 - **Root question:** How can the runner mask credentials across chunks while keeping the stream responsive and memory bounded?
 - **Options:**
   - **A.** Emit a marker when a run is known to be masked. Track the open run, and keep only the suffix needed to recognize a continuation. The bound then comes from extra rules on top of the matcher. Effort: Medium. Commit `2e32dd2` applied this option.
-  - **B.** Use one incremental matcher for complete fields and streamed text. Its state then bounds the filter state by construction, and it removes the repeated scanning. It needs a wider check of credential matching. Effort: Large.
+  - **B.** Use one incremental matcher for complete fields and streamed text, in `Sanitizer::delta` and in `Chunks::push`. Its state then bounds the filter state by construction, and it removes the repeated scanning. It needs the wider check of credential matching above. A test that covers every case of the class would need the user. Effort: Large.
 - **Left out:** A fixed cutoff or a forced flush can lose the information needed to mask a match across chunks. So only two approaches keep that information while they bound the buffer.
 - **Wider fix:** B. One matcher state bounds the held text by construction, so no extra rule must keep the bound.
-- **Previous examples:** None found.
+- **Previous examples:** Commit `2f0a260` added `match_ranges`, a third walk with the same matcher, for file diffs, as `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md` records.
 - **Related:**
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. That item concerns the entries of the same `held` list, and the matcher state of B can own them.
   - `plans/follow-ups/no-mutation-pass-for-security-checks.md`: same code. Its mutation pass covers `filter/text.rs`, the matcher that B replaces.
   - `plans/follow-ups/short-mcp-values-become-secrets.md`: same code. That item decides which MCP values the filter registers, and the work of this matcher grows with each one.
+  - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: shared wider fix. Option B there gives one scanner both completed spans and incomplete suffixes. The incremental matcher of B here can be that scanner, so one branch can do both.
 - **Recommendation:** B. One incremental matcher bounds the filter state by construction and removes the repeated scanning.
 - **Action:** fix after merge, apply B, because it needs a wider check of credential matching than the direct fix, which the branch applied.

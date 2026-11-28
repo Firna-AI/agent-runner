@@ -27,5 +27,6 @@
 - **Previous examples:** None found.
 - **Related:**
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. Its option B replaces the matcher whose state these entries hold.
+  - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: same code. The scanner of its option B returns the held text and the released suffixes that these entries keep.
 - **Recommendation:** A. It bounds the list by the open turns with a small change.
 - **Action:** fix after merge, apply A, because the review found it outside its scope, and the leak costs little memory for each reply.

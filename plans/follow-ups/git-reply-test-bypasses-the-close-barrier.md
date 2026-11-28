@@ -29,5 +29,6 @@
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Its finalizer waits for the same work guard during shutdown, so a handle that owns the guard serves both items.
   - `plans/follow-ups/stalled-mcp-writes-delay-shutdown.md`: same shutdown path. The MCP proxy of that item closes its socket connection when its client leaves. `serve_peer` at `crates/runner-core/src/secrets/socket.rs:94` then cancels the request, while the request holds the guard of this item.
+  - `plans/follow-ups/approval-outcome-has-two-deciders.md`: same code. Its option B changes the approval wait in `Shared::secret`, which `serve_request` calls under the same guard, and the tests in `approval_tests.rs`.
 - **Recommendation:** B. A caller then cannot release the guard before it starts the write.
 - **Action:** fix after merge, apply B, because the current handler holds the guard, and the change of the request interface reaches the shared socket shutdown path.

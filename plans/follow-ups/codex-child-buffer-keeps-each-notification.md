@@ -1,0 +1,38 @@
+# The Codex child buffer keeps each notification
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 538 of round 4. Commit `f24846e` applied option A of that finding, which removed the cap of 256 notifications. The round 4 check added option C for the work after the merge, in place of option B.
+- **Location:** `crates/runner-agents/src/codex/pending.rs:10` to `:19`, `Pending` and `Pending::push`. `crates/runner-agents/src/codex/events.rs:26` to `:50`, `Events::notify`, with the links of a child at `:149` to `:170`. `crates/runner-agents/src/codex/root.rs:15`, `Root::choice`, which `Root::begin` sets at `:52`. `crates/runner-agents/src/codex/wire/notifications.rs:26`, `DeltaNotification`. `crates/runner-agents/src/codex/wire/mod.rs:79`, `Notification`, with the reasoning methods at `:115` to `:117`. `crates/runner-core/src/state/outbox.rs:94`, `State::append_or_warn`. `crates/runner-agents/tests/codex/children.rs:10`, `codex_keeps_both_children_when_a_burst_precedes_their_spawn_links`. `docs/protocol.md:287` to `:294`.
+- **Reason:** No child output is lost since commit `f24846e`, and the merge of queued output changes the burst test and the order in which the buffer routes text.
+
+- **Terms:**
+  - **Child notification:** a Codex App Server notification of a subagent thread, such as a turn start, a text delta, a reasoning step, a completed item, or a turn end.
+  - **Parent link:** the record that ties a child thread to the turn of its parent. The driver gets it from `thread/started`, from a spawn or resume tool item of the parent, or from a sub-agent activity item of the kind `Started`.
+  - **Output filter:** `OutputFilter` in `crates/runner-core/src/filter/`, which masks registered values before the runner saves or sends text.
+- **Background:**
+  - The pinned Codex version can send the notifications of a child before its parent link, because Codex attaches the child listener apart from the spawn tool of the parent.
+  - `Events::notify` puts a child notification in `Pending` while the root turn has not begun, so `Root::choice` is unset, or while `Children::can_route` refuses it. After each routed event, it routes each waiting notification that can now route, in arrival order.
+  - Since commit `f24846e`, `Pending` keeps each waiting notification until its run can be linked or the session closes. Before that commit, it dropped the oldest one when 256 waited, and a fixture probe lost a completed child and its nested run that way.
+  - `Pending::push` adds two entries for each notification: a copy of the run key, with two strings, to the arrival queue, and the notification itself to the queue of the run.
+  - Each `item/agentMessage/delta` notification is one `DeltaNotification`, with four strings: the thread ID, the turn ID, the item ID, and the text of the delta.
+  - Three reasoning methods become `Notification::Thinking`, which carries a turn key and no text.
+  - The runner refuses to number an event over the envelope limit of 1 MiB. `State::append_or_warn` saves a `runner.warning` with `event_too_large` in its place, as `docs/protocol.md:291` to `:294` say, so the text of that event is lost.
+  - The test `codex_keeps_both_children_when_a_burst_precedes_their_spawn_links` sends 260 text deltas of one child before the links, and it asserts each of the 260 deltas in order.
+  - At the close of the session, the notifications that still wait go away with it.
+- **Problem:** The memory of `Pending` grows with the number of child notifications, not with their text. A burst of small deltas or reasoning steps before the parent link keeps two entries and six strings for each notification.
+- **Impact if no action:** A long burst of early child output can hold much more memory than its text, until the parent link arrives or the session closes.
+- **Root question:** How can the Codex driver hold early child output with memory that grows only with its text?
+- **Options:**
+  - **B.** Keep an ordered buffer with a memory budget. Spill the records over the budget to private temporary storage after the output filter masks them, and replay them when the links arrive. The driver has no output filter today, so B also passes one to it. This bounds memory also for one long text, but it adds a disk store of agent output and its masking to the provider event path. Effort: Large.
+  - **C.** Merge queued child output for each run. When a text delta arrives for an item whose last queued notification is a text delta of the same item, append its text to that notification, and add no new entry. Merge a reasoning step into a reasoning step that waits last for the same run. Start a new entry when the merged text would come near the envelope limit, so that no merged delta becomes `event_too_large`. Memory then grows with the text, not with the count of notifications. Change the burst test to assert the merged text in place of each delta. Effort: Medium.
+- **Left out:**
+  - A cap on the buffer brings back the loss that commit `f24846e` removed.
+  - A time limit on the wait drops child output too, and it needs a clock in the driver.
+  - So two approaches keep every child event: merge the queued text, or move it out of memory.
+- **Wider fix:** B. It bounds the memory of the buffer for every kind of burst, also for one long text.
+- **Previous examples:** Commit `f24846e` removed the cap, so that early child output waits for its parent link in place of a drop.
+- **Related:**
+  - `plans/follow-ups/reuse-subagent-child-thread.md`: same code. Its fix changes the child identity in `crates/runner-agents/src/codex/children.rs`, which decides when a waiting notification can route.
+- **Recommendation:** C. It removes the cost of each notification with a change inside `Pending`, and the text that waits is output that the backend gets anyway. The first recommendation was B. B best protects the codebase, because it also bounds one long text. The round 4 final calls of 2026-11-28 chose C, because B adds a disk store of agent output and its masking for a rare burst.
+- **Action:** fix after merge, apply C, because no output is lost since commit `f24846e`, and C changes the burst test and the order in which `Pending` routes merged text.

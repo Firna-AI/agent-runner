@@ -42,5 +42,6 @@
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. It covers what the driver close must finish before the turn worker saves the end, which is the first step of the finalizer of B.
   - `plans/follow-ups/git-reply-test-bypasses-the-close-barrier.md`: same code. Its request handle owns the work guard that the finalizer of B waits for.
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its rule requeues input in the close path that the finalizer of B owns.
+  - `plans/follow-ups/approval-outcome-has-two-deciders.md`: same code. A secret request holds the work guard while `Shared::publish` saves its event and while it waits for its outcome, and the finalizer of B waits for that guard.
 - **Recommendation:** B, with the pending receipt set of A built in. A alone leaves the other detached saves, such as the conversation reference, unchecked.
 - **Action:** fix after merge, apply B, because B changes turn supervision beyond receipt handling.

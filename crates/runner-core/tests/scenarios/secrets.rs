@@ -2,6 +2,7 @@
 
 mod client;
 mod lifecycle;
+mod publication;
 mod relay;
 
 use std::collections::BTreeMap;

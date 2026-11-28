@@ -1,5 +1,9 @@
 //! Codex login, turn steering, child events, and provider-change forks.
 
+#[path = "codex/inputs.rs"]
+mod inputs;
+#[path = "codex/restore.rs"]
+mod restore;
 mod support;
 
 use std::fs;
@@ -8,7 +12,7 @@ use std::path::PathBuf;
 use runner_agents::Driver;
 use runner_core::file_service::CodexSkillInput;
 use runner_core::protocol::credentials::{AccountClaims, LoginKind};
-use runner_core::protocol::ids::{AccountId, MessageId, NoticeId};
+use runner_core::protocol::ids::{AccountId, CommandId, MessageId, NoticeId};
 use runner_core::protocol::turns::{Agent, Notice, UserMessage};
 use runner_core::{
     AgentDriver, AgentEvent, AgentInput, ChildEvent, Conversation, InputDisposition, ReplyOutput,
@@ -60,29 +64,46 @@ async fn codex_steers_the_running_turn_with_api_key_login() {
         matches!(event(&*session).await, AgentEvent::Conversation(saved) if saved.reference == "root-thread")
     );
     assert!(
-        matches!(event(&*session).await, AgentEvent::NoticesRead(ids) if ids[0].as_str() == "codex-note")
+        matches!(event(&*session).await, AgentEvent::InputConsumed { command_id: None, notices }
+            if notices == [NoticeId::new("codex-note").unwrap()])
     );
     assert!(
         matches!(event(&*session).await, AgentEvent::Output(ReplyOutput::Delta { text, .. }) if text == "Hi")
     );
     assert_eq!(
-        bounded(session.input(&input("steer-id", "One more."))).await,
+        bounded(session.input(
+            &CommandId::new("steer").unwrap(),
+            &input("steer-id", "One more.")
+        ))
+        .await,
         Ok(InputDisposition::Accepted)
     );
     choice.model = "changed".into();
     choice.fast = false;
     assert_eq!(bounded(session.settings(&choice)).await, Ok(()));
     let deferred = input("later-id", "Use the changed model.");
+    let later_command = CommandId::new("later").unwrap();
     assert_eq!(
-        bounded(session.input(&deferred)).await,
+        bounded(session.input(&later_command, &deferred)).await,
         Ok(InputDisposition::Deferred)
     );
-    assert_eq!(bounded(session.interrupt()).await, Ok(Vec::new()));
+    assert_eq!(
+        bounded(session.interrupt()).await,
+        Ok((Vec::new(), Vec::new()))
+    );
     let mut seen = Vec::new();
+    let mut direct_child = None;
     loop {
         match event(&*session).await {
-            AgentEvent::Child(ChildEvent::Started { description, .. }) => {
-                seen.push(description.unwrap())
+            AgentEvent::Child(ChildEvent::Started {
+                id,
+                parent,
+                description,
+                ..
+            }) => {
+                assert!(parent == direct_child);
+                direct_child.get_or_insert(id);
+                seen.push(description.unwrap());
             }
             AgentEvent::Child(ChildEvent::Output {
                 output: ReplyOutput::Completed { text, .. },
@@ -101,13 +122,16 @@ async fn codex_steers_the_running_turn_with_api_key_login() {
         seen,
         [
             "Inspect code",
+            "Check dependencies",
+            "Nested answer",
+            "None",
             "Child says hi",
             "None",
             "Hi there:first-message,steer-id"
         ]
     );
     assert_eq!(
-        bounded(session.input(&deferred)).await,
+        bounded(session.input(&later_command, &deferred)).await,
         Ok(InputDisposition::Accepted)
     );
     loop {
@@ -119,7 +143,14 @@ async fn codex_steers_the_running_turn_with_api_key_login() {
             break;
         }
     }
-    assert!(bounded(session.close()).await.is_empty());
+    let closed = bounded(session.close()).await;
+    assert!(closed.unconsumed.is_empty());
+    assert!(
+        closed
+            .events
+            .iter()
+            .all(|event| matches!(event, AgentEvent::Idle))
+    );
 }
 
 #[tokio::test]
@@ -148,7 +179,7 @@ async fn codex_forks_a_saved_api_key_thread_with_temporary_chatgpt_auth() {
     }
     let home = PathBuf::from(fs::read_to_string(dir.path().join("codex-home-path")).unwrap());
     assert!(home.join("auth.json").exists());
-    assert!(bounded(session.close()).await.is_empty());
+    assert!(bounded(session.close()).await.events.is_empty());
     assert!(!home.exists());
 }
 
@@ -179,20 +210,21 @@ async fn codex_retries_a_rejected_steer_after_the_previous_reply_ends() {
         id: NoticeId::new("late-note").unwrap(),
         text: "Read this too.".into(),
     });
+    let command = CommandId::new("late-steer").unwrap();
     assert_eq!(
-        bounded(session.input(&steer)).await,
+        bounded(session.input(&command, &steer)).await,
         Ok(InputDisposition::Accepted)
     );
     assert!(
-        matches!(event(&*session).await, AgentEvent::NoticesRead(ids)
-        if ids.iter().map(|id| id.as_str()).collect::<Vec<_>>() == ["late-note"])
+        matches!(event(&*session).await, AgentEvent::InputConsumed { command_id: Some(id), notices }
+        if id == command && notices == [NoticeId::new("late-note").unwrap()])
     );
     assert!(
         matches!(event(&*session).await, AgentEvent::Output(ReplyOutput::Completed { text, answers, .. })
         if text == "Retried input" && answers.iter().map(|id| id.as_str()).collect::<Vec<_>>() == ["late-id"])
     );
     assert!(matches!(event(&*session).await, AgentEvent::Idle));
-    assert!(bounded(session.close()).await.is_empty());
+    assert!(bounded(session.close()).await.events.is_empty());
 }
 
 #[tokio::test]
@@ -211,8 +243,9 @@ async fn codex_defers_a_rejected_steer_until_the_prior_reply_finishes() {
         AgentEvent::Output(ReplyOutput::Delta { .. })
     ));
     let steer = input("late-id", "One more.");
+    let command = CommandId::new("deferred-steer").unwrap();
     assert_eq!(
-        bounded(session.input(&steer)).await,
+        bounded(session.input(&command, &steer)).await,
         Ok(InputDisposition::Deferred)
     );
     assert!(
@@ -221,15 +254,19 @@ async fn codex_defers_a_rejected_steer_until_the_prior_reply_finishes() {
     );
     assert!(matches!(event(&*session).await, AgentEvent::Idle));
     assert_eq!(
-        bounded(session.input(&steer)).await,
+        bounded(session.input(&command, &steer)).await,
         Ok(InputDisposition::Accepted)
+    );
+    assert!(
+        matches!(event(&*session).await, AgentEvent::InputConsumed { command_id: Some(id), notices }
+        if id == command && notices.is_empty())
     );
     assert!(
         matches!(event(&*session).await, AgentEvent::Output(ReplyOutput::Completed { text, answers, .. })
         if text == "Retried input" && answers[0].as_str() == "late-id")
     );
     assert!(matches!(event(&*session).await, AgentEvent::Idle));
-    assert!(bounded(session.close()).await.is_empty());
+    assert!(bounded(session.close()).await.events.is_empty());
 }
 
 #[cfg(feature = "live")]

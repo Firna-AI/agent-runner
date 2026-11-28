@@ -109,23 +109,22 @@ impl Shared {
                 .approvals
                 .begin(request_id, session.clone(), Some(expires_at))
                 .or(Err(ToolError::Unavailable))?;
-            if !self
-                .publish(session, BuiltinEvent::SecretRequest(request), now)
-                .await?
-            {
-                return Ok(expired());
-            }
             let current = clock.now().or(Err(ToolError::Unavailable))?;
             let remaining = (expires_at.as_millis() - current.as_millis()).clamp(0, APPROVAL_MS);
+            if remaining == 0 {
+                return Ok(expired());
+            }
             tokio::select! {
                 biased;
-                _ = session.ended() => None,
-                reply = &mut approval.receive => reply.ok(),
-                _ = async {
-                    if remaining > 0 {
-                        clock.sleep(Duration::from_millis(remaining as u64)).await;
+                _ = session.ended() => return Ok(expired()),
+                _ = clock.sleep(Duration::from_millis(remaining as u64)) => return Ok(expired()),
+                decision = async {
+                    if self.publish(session, BuiltinEvent::SecretRequest(request), now).await? {
+                        Ok((&mut approval.receive).await.ok())
+                    } else {
+                        Ok(None)
                     }
-                } => None,
+                } => decision?,
             }
         };
         let filter = &self.services.filter;
@@ -241,13 +240,22 @@ impl Shared {
         event: BuiltinEvent,
         now: Timestamp,
     ) -> Result<bool, ToolError> {
-        let secret = matches!(event, BuiltinEvent::SecretRequest(_));
+        let deadline = match &event {
+            BuiltinEvent::SecretRequest(request) => Some(request.expires_at),
+            _ => None,
+        };
         let session = session.clone();
         let filter = self.services.filter.clone();
+        let clock = self.services.clock.clone();
         let result = self
             .journal
             .edit(move |state| {
                 if session.is_ended() {
+                    return Ok(Change::Skip(Ok(false)));
+                }
+                if let Some(deadline) = deadline
+                    && clock.now()? >= deadline
+                {
                     return Ok(Change::Skip(Ok(false)));
                 }
                 for event in filter.event(Event::Builtin(event))? {
@@ -259,7 +267,7 @@ impl Shared {
             })
             .await;
         match result {
-            Err(Error::Identity) if secret => Err(ToolError::InvalidCommand),
+            Err(Error::Identity) if deadline.is_some() => Err(ToolError::InvalidCommand),
             Err(Error::Identity) => Err(ToolError::UnknownTool),
             Ok(published) => published,
             Err(_) => Err(ToolError::Unavailable),

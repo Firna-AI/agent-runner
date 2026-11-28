@@ -47,6 +47,11 @@ text so it can read them during an active reply. Claude receives the
 original message text and uses the extra skill directory when core
 supplies one.
 
+Both drivers report when the agent consumes an input. After an interrupt,
+Claude reports messages still waiting in its queue, and Codex returns
+discarded inputs for the core to send again. Closing a session returns its
+queued events in order and identifies any accepted inputs still unconsumed.
+
 ## Quick Start
 
 ```bash

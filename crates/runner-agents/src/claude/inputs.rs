@@ -3,10 +3,10 @@
 use std::collections::VecDeque;
 
 use runner_core::AgentEvent;
-use runner_core::protocol::ids::{MessageId, NoticeId};
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
 use uuid::Uuid;
 
-use crate::session::Output;
+use crate::session::{InterruptReceipt, Output};
 
 const MAX_OUTSTANDING: usize = 64;
 
@@ -15,10 +15,12 @@ pub(super) struct Inputs {
     sent: VecDeque<Sent>,
     current: Vec<MessageId>,
     associated: Vec<String>,
+    unconsumed: Vec<CommandId>,
 }
 
 struct Sent {
     uuid: String,
+    command_id: Option<CommandId>,
     answers: Vec<MessageId>,
     notes: Vec<NoticeId>,
 }
@@ -32,21 +34,50 @@ impl Inputs {
         self.sent.iter().any(|sent| ids.contains(&sent.uuid))
     }
 
-    pub(super) fn queued_messages(&self, uuids: &[String]) -> Vec<MessageId> {
-        self.sent
-            .iter()
-            .filter(|sent| uuids.contains(&sent.uuid))
+    pub(super) fn interrupt(&mut self, uuids: &[String]) -> InterruptReceipt {
+        let retained = self.sent.iter().filter(|sent| uuids.contains(&sent.uuid));
+        let commands: Vec<_> = retained
+            .clone()
+            .filter_map(|sent| sent.command_id.as_ref())
+            .collect();
+        let retained = retained
             .flat_map(|sent| sent.answers.iter().cloned())
-            .collect()
+            .collect();
+        let mut unconsumed = Vec::new();
+        self.unconsumed.retain(|id| {
+            if commands.contains(&id) {
+                return true;
+            }
+            unconsumed.push(id.clone());
+            false
+        });
+        self.sent.retain(|sent| {
+            sent.command_id
+                .as_ref()
+                .is_none_or(|id| !unconsumed.contains(id))
+        });
+        (retained, unconsumed)
+    }
+
+    pub(super) fn take_unconsumed(&mut self) -> Vec<CommandId> {
+        std::mem::take(&mut self.unconsumed)
     }
 
     pub(super) fn can_send(&self) -> bool {
         self.sent.len() < MAX_OUTSTANDING
     }
 
-    pub(super) fn sent(&mut self, uuid: Uuid, answers: Vec<MessageId>, notes: Vec<NoticeId>) {
+    pub(super) fn sent(
+        &mut self,
+        uuid: Uuid,
+        command_id: Option<CommandId>,
+        answers: Vec<MessageId>,
+        notes: Vec<NoticeId>,
+    ) {
+        self.unconsumed.extend(command_id.iter().cloned());
         self.sent.push_back(Sent {
             uuid: uuid.to_string(),
+            command_id,
             answers,
             notes,
         });
@@ -54,7 +85,6 @@ impl Inputs {
 
     pub(super) fn observe(&mut self, ids: &[String], output: &Output) -> &[MessageId] {
         let mut answers = Vec::new();
-        let mut notes = Vec::new();
         let mut associated = Vec::new();
         for id in ids {
             if let Some(sent) = self.sent.iter_mut().find(|sent| sent.uuid == *id) {
@@ -64,15 +94,21 @@ impl Inputs {
                         answers.push(answer.clone());
                     }
                 }
-                notes.append(&mut sent.notes);
+                let command_id = sent.command_id.take();
+                if let Some(id) = &command_id {
+                    self.unconsumed.retain(|input| input != id);
+                }
+                if command_id.is_some() || !sent.notes.is_empty() {
+                    output.send(AgentEvent::InputConsumed {
+                        command_id,
+                        notices: std::mem::take(&mut sent.notes),
+                    });
+                }
             }
         }
         if !associated.is_empty() {
             self.current = answers;
             self.associated = associated;
-        }
-        if !notes.is_empty() {
-            output.send(AgentEvent::NoticesRead(notes));
         }
         &self.current
     }

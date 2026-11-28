@@ -16,7 +16,6 @@ use crate::environment;
 use crate::opening::Opening;
 use crate::process::Process;
 use crate::program::Program;
-use crate::prompt::Prompts;
 use crate::session::Session;
 use crate::storage::{self, Storage};
 
@@ -34,7 +33,6 @@ pub(crate) async fn start(
     program: &Program,
     directory: &Path,
     storage: Arc<Storage>,
-    prompts: Prompts,
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
     let directory = tokio::fs::canonicalize(directory)
@@ -72,7 +70,7 @@ pub(crate) async fn start(
     environment::record_agent_environment(&mut command, &request.runner_mcp)?;
     let (opening, credential) = Opening::for_turn(request);
     let api_key = (credential.login_kind == LoginKind::ApiKey).then_some(credential.token);
-    let provider = Codex::new(opening, login, api_key, directory, prompts);
+    let provider = Codex::new(opening, login, api_key, directory);
     let process = Process::spawn(command, files, storage)?;
     Ok(Session::launch(process, Box::new(provider)))
 }
@@ -100,13 +98,7 @@ pub(crate) async fn start_measurement(
         None,
         BTreeMap::new(),
     )?;
-    let provider = Codex::new(
-        opening,
-        login,
-        Some(api_key),
-        directory,
-        Prompts { directory: None },
-    );
+    let provider = Codex::new(opening, login, Some(api_key), directory);
     let process = Process::spawn(command, files, storage)?;
     Ok(Session::launch(process, Box::new(provider)))
 }

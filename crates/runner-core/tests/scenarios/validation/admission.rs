@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use runner_core::protocol::codec::{self, Message};
 use runner_core::protocol::commands::{BuiltinCommand, Command};
 use runner_core::protocol::events::BuiltinEvent;
+use runner_core::protocol::ids::AttachmentId;
 use runner_core::protocol::turn_events::TurnEndState;
 use runner_core::{Disk, DiskError, MemoryDisk, Services, async_trait};
 use runner_receiver::MemoryStore;
@@ -100,10 +101,10 @@ async fn stop_received_during_admission_save_prevents_the_driver_start() {
     host.wait().await;
 }
 
-#[derive(Default)]
 struct FailAdmission {
     disk: MemoryDisk,
     failed: AtomicBool,
+    open_record: &'static [u8],
 }
 
 #[async_trait]
@@ -114,8 +115,8 @@ impl Disk for FailAdmission {
 
     async fn save(&self, bytes: Vec<u8>) -> Result<(), DiskError> {
         if bytes
-            .windows(b"save-test-turn".len())
-            .any(|part| part == b"save-test-turn")
+            .windows(self.open_record.len())
+            .any(|part| part == self.open_record)
             && !self.failed.swap(true, Ordering::AcqRel)
         {
             return Err(DiskError::Write);
@@ -128,7 +129,11 @@ impl Disk for FailAdmission {
 async fn a_failed_admission_save_gives_one_failed_end_and_starts_no_agent() {
     let (driver, mut starts) = ScriptedDriver::new();
     let host = Host::spawn(
-        Arc::new(FailAdmission::default()),
+        Arc::new(FailAdmission {
+            disk: MemoryDisk::default(),
+            failed: AtomicBool::new(false),
+            open_record: br#""save-test-turn":{"Open""#,
+        }),
         Services {
             driver,
             ..Services::default()
@@ -140,6 +145,36 @@ async fn a_failed_admission_save_gives_one_failed_end_and_starts_no_agent() {
     send(&backend, BuiltinCommand::Turn(Box::new(turn.clone()))).await;
     assert!(
         matches!(event(&mut backend).await, BuiltinEvent::TurnFailed(end) if end.turn.turn_id == turn.turn_id && end.error.code.as_str() == "state_save_failed")
+    );
+    assert!(starts.try_recv().is_err());
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unresolved_attachment_is_refused_before_reserving_an_open_turn() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(FailAdmission {
+            disk: MemoryDisk::default(),
+            failed: AtomicBool::new(false),
+            open_record: br#""missing-attachment":{"Open""#,
+        }),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    let mut turn = turn("thread", "missing-attachment");
+    turn.attachments = Some(vec![AttachmentId::new("missing").unwrap()]);
+    send(&backend, BuiltinCommand::Turn(Box::new(turn.clone()))).await;
+    let end = event(&mut backend).await;
+    assert!(
+        matches!(&end, BuiltinEvent::TurnFailed(end)
+        if end.turn.turn_id == turn.turn_id && end.error.code.as_str() == "attachment_missing"
+        && end.user_message_ids == [turn.message.id]),
+        "unexpected outcome {end:?}"
     );
     assert!(starts.try_recv().is_err());
     host.shutdown().await;

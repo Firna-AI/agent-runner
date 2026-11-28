@@ -4,7 +4,7 @@ use std::future::pending;
 use std::time::Duration;
 
 use runner_core::protocol::credentials::LoginKind;
-use runner_core::protocol::ids::MessageId;
+use runner_core::protocol::ids::{CommandId, MessageId};
 use runner_core::protocol::turns::{AgentChoice, Effort};
 use runner_core::{AgentError, AgentInput, InputDisposition, async_trait};
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::opening::Opening;
 use crate::process::Pipe;
-use crate::prompt::Prompts;
+use crate::prompt::Prompt;
 use crate::session::{Output, Provider, Request, Requests};
 
 use super::background::Background;
@@ -44,11 +44,10 @@ pub(super) struct Claude {
     resuming: bool,
     instructions: Option<String>,
     initial: Option<AgentInput>,
-    prompts: Prompts,
 }
 
 impl Claude {
-    pub(super) fn new(opening: Opening, login_kind: LoginKind, prompts: Prompts) -> Self {
+    pub(super) fn new(opening: Opening, login_kind: LoginKind) -> Self {
         let reference = opening.conversation.map(|saved| saved.reference);
         Self {
             login_kind,
@@ -58,7 +57,6 @@ impl Claude {
             started: false,
             instructions: opening.instructions,
             initial: Some(opening.initial),
-            prompts,
             replies: Replies::default(),
             inputs: Inputs::default(),
             background: Background::default(),
@@ -124,17 +122,22 @@ impl Claude {
     async fn input(
         &mut self,
         pipe: &mut Pipe,
+        command_id: Option<CommandId>,
         input: AgentInput,
         output: &Output,
     ) -> Result<InputDisposition, AgentError> {
         if self.interrupted || self.at_limit || !self.inputs.can_send() {
             return Ok(InputDisposition::Deferred);
         }
-        let prompt = self.prompts.build(input).await?;
+        let prompt = Prompt::build(input)?;
         let uuid = self.submit(pipe, &prompt.text()).await?;
         self.background.input(prompt.message.is_some());
-        self.inputs
-            .sent(uuid, prompt.message.into_iter().collect(), prompt.notes);
+        self.inputs.sent(
+            uuid,
+            command_id,
+            prompt.message.into_iter().collect(),
+            prompt.notes,
+        );
         self.reported = false;
         output.input_started();
         Ok(InputDisposition::Accepted)
@@ -146,7 +149,7 @@ impl Claude {
         answers: Vec<MessageId>,
     ) -> Result<(), AgentError> {
         let uuid = self.submit(pipe, "The connection to the model dropped before your last response finished. Continue from where you stopped. Do not repeat work that is already done. Start your reply with one short sentence that says the connection dropped and that you are continuing.").await?;
-        self.inputs.sent(uuid, answers, Vec::new());
+        self.inputs.sent(uuid, None, answers, Vec::new());
         self.background.input(false);
         Ok(())
     }
@@ -211,8 +214,9 @@ impl Claude {
 
 #[async_trait]
 impl Provider for Claude {
-    fn flush_completed(&mut self, output: &Output) {
+    fn finish(&mut self, output: &Output) -> Vec<CommandId> {
         self.replies.emit_last(&[], &output.reply(None));
+        self.inputs.take_unconsumed()
     }
 
     async fn run(
@@ -233,7 +237,7 @@ impl Provider for Claude {
             self.thinking(pipe, self.choice.effort, output).await?;
         }
         let initial = self.initial.take().ok_or(AgentError::Failed)?;
-        self.input(pipe, initial, output).await?;
+        self.input(pipe, None, initial, output).await?;
         loop {
             let deadline = self
                 .background
@@ -242,9 +246,9 @@ impl Provider for Claude {
             tokio::select! {
                 frame = pipe.read() => self.frame(pipe, frame.or(Err(self.failure()))?, output).await?,
                 request = requests.recv() => match request {
-                    Some(Request::Input(input, reply)) => {
+                    Some(Request::Input(id, input, reply)) => {
                         let result = if self.steering_ready {
-                            self.input(pipe, input, output).await
+                            self.input(pipe, Some(id), input, output).await
                         } else {
                             Ok(InputDisposition::Deferred)
                         };
@@ -256,14 +260,12 @@ impl Provider for Claude {
                         let can_have_waiting_inputs = self.steering_ready;
                         self.interrupted = self.inputs.pending();
                         let receipt = self.control(pipe, json!({"subtype": "interrupt"}), output).await
-                            .map(|receipt| {
-                                if can_have_waiting_inputs {
-                                    self.inputs.queued_messages(&receipt.still_queued)
-                                } else {
-                                    Vec::new()
-                                }
-                            });
-                        let _ = reply.send(receipt);
+                            .map(|receipt| self.inputs.interrupt(if can_have_waiting_inputs {
+                                &receipt.still_queued
+                            } else {
+                                &[]
+                            }));
+                        output.interrupt_reply(reply, receipt).await;
                     }
                     Some(Request::Settings(choice, reply)) => { let _ = reply.send(self.settings(pipe, choice, output).await); }
                     None => return Ok(()),

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use runner_agents::Driver;
 use runner_core::file_service::{AttachmentKind, CodexSkillInput, ResolvedAttachment};
 use runner_core::protocol::credentials::LoginKind;
-use runner_core::protocol::ids::{MessageId, NoticeId};
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_core::protocol::turns::{Agent, Notice, UserMessage};
 use runner_core::protocol::wire::Count;
 use runner_core::{AgentDriver, AgentEvent, AgentInput, AgentStart, InputDisposition, ReplyOutput};
@@ -36,12 +36,12 @@ async fn claude_sends_resolved_attachment_metadata_on_initial_and_steered_input(
     let skills = root.join("org skills");
     fs::create_dir(&skills).unwrap();
     start.skill_directory = Some(skills.clone());
-    start.initial.resolved_attachments = Some(vec![image(
+    start.initial.attachments = vec![image(
         &photo,
         "Member photo.png",
         5,
         AttachmentKind::CodexImage,
-    )]);
+    )];
     let session = bounded(driver.start(start)).await.unwrap();
     while !matches!(event(&*session).await, AgentEvent::InputReady) {}
     let next = next_input(vec![image(
@@ -51,7 +51,7 @@ async fn claude_sends_resolved_attachment_metadata_on_initial_and_steered_input(
         AttachmentKind::CodexImage,
     )]);
     assert_eq!(
-        bounded(session.input(&next)).await,
+        bounded(session.input(&CommandId::new("next-input").unwrap(), &next)).await,
         Ok(InputDisposition::Accepted)
     );
     while !matches!(event(&*session).await, AgentEvent::Idle) {}
@@ -90,7 +90,7 @@ async fn codex_sends_resolved_attachments_images_and_skills_in_prompt_order() {
         path: skill.clone(),
     };
     let large_file = image(&large, "Large photo.png", 25_000_001, AttachmentKind::File);
-    start.initial.resolved_attachments = Some(vec![
+    start.initial.attachments = vec![
         image(
             &photo,
             "Member photo.png",
@@ -98,7 +98,7 @@ async fn codex_sends_resolved_attachments_images_and_skills_in_prompt_order() {
             AttachmentKind::CodexImage,
         ),
         large_file.clone(),
-    ]);
+    ];
     start.initial.codex_skills = Some(vec![codex_skill.clone()]);
     let session = bounded(driver.start(start)).await.unwrap();
     while !matches!(
@@ -109,7 +109,7 @@ async fn codex_sends_resolved_attachments_images_and_skills_in_prompt_order() {
     next.message.as_mut().unwrap().text = "Read the next file with /inspect.".into();
     next.codex_skills = Some(vec![codex_skill]);
     assert_eq!(
-        bounded(session.input(&next)).await,
+        bounded(session.input(&CommandId::new("next-input").unwrap(), &next)).await,
         Ok(InputDisposition::Accepted)
     );
     while !matches!(event(&*session).await, AgentEvent::Idle) {}
@@ -176,7 +176,7 @@ fn next_input(attachments: Vec<ResolvedAttachment>) -> AgentInput {
             id: MessageId::new("next-message").unwrap(),
             text: "Read the next file.".into(),
         }),
-        resolved_attachments: Some(attachments),
+        attachments,
         ..Default::default()
     }
 }

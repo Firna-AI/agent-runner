@@ -76,10 +76,7 @@ async fn ordered_attachment_and_skill_data_reach_the_driver_and_reads_are_masked
         .await
         .expect("the ordered attachment should allow the turn to start");
     let context = &start.request.initial;
-    let attachments = context
-        .resolved_attachments
-        .as_ref()
-        .expect("resolved attachment data");
+    let attachments = &context.attachments;
     assert_eq!(
         attachments[0].path,
         Path::new("/attachments/image/image.png")

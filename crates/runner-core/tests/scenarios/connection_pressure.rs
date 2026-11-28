@@ -98,7 +98,10 @@ async fn stop_closes_the_agent_through_a_blocked_confirm_and_full_inbox_without_
         Event::Builtin(BuiltinEvent::TurnStarted(_))
     ));
     agent.note_on_close(notice_id.clone()).await;
-    agent.event(AgentEvent::NoticesRead(vec![notice_id.clone()]));
+    agent.event(AgentEvent::InputConsumed {
+        command_id: None,
+        notices: vec![notice_id.clone()],
+    });
     bounded(disk.entered.acquire()).await.unwrap().forget();
     send_wire(
         &mut writer,

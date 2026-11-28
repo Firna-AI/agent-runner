@@ -8,7 +8,6 @@ use runner_core::protocol::turns::Agent;
 use runner_core::{AgentDriver, AgentError, AgentSession, AgentStart, Settings, async_trait};
 
 use crate::program::Program;
-use crate::prompt::Prompts;
 use crate::storage::Storage;
 use crate::{claude, codex};
 
@@ -18,7 +17,6 @@ pub struct Driver {
     codex: Option<Program>,
     directory: PathBuf,
     storage: Option<Arc<Storage>>,
-    prompts: Prompts,
 }
 
 impl Driver {
@@ -30,12 +28,6 @@ impl Driver {
             .ok_or(AgentError::Failed)?
             .path
             .clone();
-        let attachment_dir = match &settings.files.attachments_dir {
-            Some(path) if path.is_absolute() => Some(path.clone()),
-            Some(path) => Some(directory.join(path)),
-            None if settings.files.context_folder => Some(directory.join(".context/attachments")),
-            None => None,
-        };
         let (claude, codex) = tokio::join!(
             Program::probe(
                 Agent::Claude,
@@ -57,9 +49,6 @@ impl Driver {
             codex,
             directory,
             storage,
-            prompts: Prompts {
-                directory: attachment_dir,
-            },
         })
     }
 }
@@ -79,25 +68,11 @@ impl AgentDriver for Driver {
         match request.choice.agent {
             Agent::Claude => {
                 let program = self.claude.as_ref().ok_or(AgentError::Unavailable)?;
-                claude::start(
-                    program,
-                    &self.directory,
-                    storage,
-                    self.prompts.clone(),
-                    request,
-                )
-                .await
+                claude::start(program, &self.directory, storage, request).await
             }
             Agent::Codex => {
                 let program = self.codex.as_ref().ok_or(AgentError::Unavailable)?;
-                codex::start(
-                    program,
-                    &self.directory,
-                    storage,
-                    self.prompts.clone(),
-                    request,
-                )
-                .await
+                codex::start(program, &self.directory, storage, request).await
             }
         }
     }

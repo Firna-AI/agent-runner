@@ -6,6 +6,7 @@ use runner_core::{AgentError, ReplyOutput};
 use crate::session::Output;
 
 use super::children::Children;
+use super::pending::Pending;
 use super::root::Root;
 use super::tools;
 use super::wire::Notification;
@@ -18,6 +19,7 @@ use super::wire::responses::TurnStatus;
 pub(super) struct Events {
     pub(super) root: Root,
     children: Children,
+    pending: Pending,
 }
 
 impl Events {
@@ -26,6 +28,28 @@ impl Events {
         event: Notification,
         output: &Output,
     ) -> Result<(), AgentError> {
+        let root = &self.root.thread;
+        if let Some((thread, turn)) = event.turn_key()
+            && thread != root
+            && (self.root.choice.is_none() || !self.children.can_route(thread, turn, root))
+        {
+            self.pending
+                .push((thread.to_owned(), turn.to_owned()), event);
+            return Ok(());
+        }
+        self.apply(event, output)?;
+        if self.root.choice.is_some() {
+            while let Some(event) = self
+                .pending
+                .next(|thread, turn| self.children.can_route(thread, turn, &self.root.thread))
+            {
+                self.apply(event, output)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, event: Notification, output: &Output) -> Result<(), AgentError> {
         match event {
             Notification::ThreadStarted(event) => self.children.record(event.thread),
             Notification::TurnStarted(event) => {

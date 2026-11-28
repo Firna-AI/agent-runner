@@ -62,6 +62,22 @@ impl Children {
             });
     }
 
+    pub(super) fn can_route(&self, thread: &str, turn: &str, root: &str) -> bool {
+        self.0.get(thread).is_some_and(|child| {
+            child.runs.contains_key(turn)
+                || child.parent == root
+                || self.parent_run(child).is_some()
+        })
+    }
+
+    fn parent_run(&self, child: &Child) -> Option<&Run> {
+        self.0
+            .get(&child.parent)?
+            .runs
+            .values()
+            .find(|run| !run.ended)
+    }
+
     pub(super) fn run(
         &mut self,
         thread: &str,
@@ -72,20 +88,14 @@ impl Children {
     ) -> Option<ChildId> {
         let choice = choice?;
         let child = self.0.get(thread)?;
-        let mut parent = child.parent.as_str();
-        let mut depth = self.0.len();
-        while parent != root {
-            if depth == 0 {
-                return None;
-            }
-            depth -= 1;
-            parent = self.0.get(parent)?.parent.as_str();
+        if let Some(run) = child.runs.get(turn) {
+            return (!run.ended).then(|| run.id.clone());
         }
-        let parent = self
-            .0
-            .get(&child.parent)
-            .and_then(|parent| parent.runs.values().find(|run| !run.ended))
-            .map(|run| run.id.clone());
+        let parent = if child.parent == root {
+            None
+        } else {
+            Some(self.parent_run(child)?.id.clone())
+        };
         let child = self.0.get_mut(thread)?;
         let run = child.runs.entry(turn.to_owned()).or_insert_with(|| {
             let id = ChildId(Uuid::new_v4().to_string());

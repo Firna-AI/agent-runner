@@ -1,5 +1,6 @@
 //! Streaming redaction, steering, and read-only child lifecycle on the wire.
 
+mod close;
 mod steering;
 
 use std::sync::Arc;

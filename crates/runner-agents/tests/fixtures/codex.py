@@ -54,6 +54,9 @@ def request(method):
 def respond(frame, **result):
     send({"id": frame["id"], "result": result})
 
+def refuse(frame, message, data=None):
+    send({"id": frame["id"], "error": {"code": -32600, "message": message, "data": data}})
+
 def notify(method, **params):
     send({"method": method, "params": params})
 
@@ -88,16 +91,45 @@ else:
     login = request("account/login/start")
     assert login["params"] == {"type": "apiKey", "apiKey": "fixture-turn-token"}
     respond(login, type="apiKey")
-    thread = request("thread/start")
+    saved_mode = pathlib.Path("codex-restore-mode")
+    if saved_mode.exists():
+        mode = saved_mode.read_text()
+        read = request("thread/read")
+        assert read["params"] == {"threadId": "old-thread", "includeTurns": False}
+        provider = "openai" if mode == "refuse-fork" else "runner_gateway"
+        respond(read, thread={"id": "old-thread", "modelProvider": provider})
+        if mode != "refuse-fork":
+            thread = request("thread/resume")
+            assert thread["params"]["threadId"] == "old-thread"
+            assert thread["params"]["modelProvider"] == "runner_gateway"
+        if mode == "refuse-resume":
+            refuse(thread, "The saved thread cannot be resumed")
+            sys.stdin.read()
+            sys.exit(0)
+        if mode == "mismatch-fallback":
+            refuse(thread, "Model provider mismatch", {"type": "modelProviderMismatch"})
+        if mode in ("refuse-fork", "mismatch-fallback"):
+            thread = request("thread/fork")
+            assert thread["params"]["threadId"] == "old-thread"
+        if mode == "refuse-fork":
+            assert thread["params"]["modelProvider"] == "runner_gateway"
+            refuse(thread, "The saved thread cannot be forked")
+            sys.stdin.read()
+            sys.exit(0)
+        thread_id = "old-thread" if mode == "resume" else "fallback-fork"
+    else:
+        thread = request("thread/start")
+        thread_id = "root-thread"
     assert thread["params"]["modelProvider"] == "runner_gateway"
-    thread_id = "root-thread"
 assert thread["params"]["developerInstructions"] == "Keep the project instructions."
 assert thread["params"]["approvalPolicy"] == "never"
 assert thread["params"]["sandbox"] == "danger-full-access"
 respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["modelProvider"]})
 first = request("turn/start")
 mode = first["params"]["model"]
-assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration", "git-credentials", "file-inputs")
+assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration", "git-credentials", "file-inputs",
+                "input-ownership", "saved-conversation")
+assert first["params"]["threadId"] == thread_id
 assert first["params"]["effort"] == "ultra"
 assert first["params"]["serviceTierForTurn"] == "priority"
 respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
@@ -127,6 +159,24 @@ elif mode == "file-inputs":
     turn("turn/completed", thread_id, "turn-one", "completed")
 elif token_login:
     turn("turn/completed", thread_id, "turn-one", "completed")
+elif mode == "saved-conversation":
+    item("item/completed", thread_id, "turn-one", type="agentMessage", id="saved-answer", text="Continued conversation")
+    turn("turn/completed", thread_id, "turn-one", "completed")
+elif mode == "input-ownership":
+    notify("item/agentMessage/delta", threadId=thread_id, turnId="turn-one", itemId="answer", delta="Working")
+    for text in ("Consumed.", "Waiting one.", "App note: Waiting two."):
+        steer = request("turn/steer")
+        assert steer["params"]["input"][0]["text"] == text
+        respond(steer, turnId="turn-one")
+        if text == "Consumed.":
+            read_input(steer, thread_id, "turn-one")
+    line = sys.stdin.readline()
+    if line:
+        interrupt = json.loads(line)
+        assert interrupt["method"] == "turn/interrupt"
+        assert interrupt["params"] == {"threadId": thread_id, "turnId": "turn-one"}
+        respond(interrupt)
+        turn("turn/completed", thread_id, "turn-one", "interrupted")
 else:
     notify("item/agentMessage/delta", threadId=thread_id, turnId="turn-one", itemId="main-answer", delta="Hi")
     steer = request("turn/steer")
@@ -155,11 +205,19 @@ else:
         sys.exit(0)
     respond(steer, turnId="turn-one")
     read_input(steer, thread_id, "turn-one")
-    notify("thread/started", thread={"id": "subagent", "modelProvider": "runner_gateway",
-           "parentThreadId": thread_id, "preview": "Inspect code", "model": "model-child"})
+    notify("thread/started", thread={"id": "subagent", "modelProvider": "runner_gateway", "model": "model-child"})
     turn("turn/started", "subagent", "sub-turn", "inProgress")
+    turn("turn/started", "nested", "nested-turn", "inProgress")
+    item("item/completed", "nested", "nested-turn", type="agentMessage", id="nested-answer", text="Nested answer")
+    turn("turn/completed", "nested", "nested-turn", "completed")
+    item("item/completed", "subagent", "sub-turn", type="collabAgentToolCall", id="nested-spawn",
+         tool="spawnAgent", senderThreadId="subagent", receiverThreadIds=["nested"],
+         status="completed", prompt="Check dependencies")
     item("item/completed", "subagent", "sub-turn", type="agentMessage", id="sub-answer", text="Child says hi")
     turn("turn/completed", "subagent", "sub-turn", "completed")
+    item("item/completed", thread_id, "turn-one", type="collabAgentToolCall", id="spawn",
+         tool="spawnAgent", senderThreadId=thread_id, receiverThreadIds=["subagent"],
+         status="completed", model="model-child", prompt="Inspect code")
     item("item/completed", thread_id, "turn-one", type="agentMessage", id="main-answer", text="Hi there")
     interrupt = request("turn/interrupt")
     assert interrupt["params"] == {"threadId": thread_id, "turnId": "turn-one"}

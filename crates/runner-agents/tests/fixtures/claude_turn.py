@@ -73,7 +73,6 @@ user = json.loads(sys.stdin.readline())
 assert user["type"] == "user" and user["message"]["role"] == "user"
 prompt = user["message"]["content"]
 assert prompt.startswith("Read this.\n")
-assert "note.txt" in prompt and "text/plain" in prompt and '"sizeBytes":7' in prompt
 assert prompt.endswith("The plan changed.")
 uid = user["uuid"]
 send("system", subtype="init")

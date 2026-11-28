@@ -6,7 +6,7 @@ use std::path::Path;
 
 use runner_agents::Driver;
 use runner_core::protocol::credentials::LoginKind;
-use runner_core::protocol::ids::{MessageId, NoticeId};
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_core::protocol::turns::{Agent, Effort, Notice, UserMessage};
 use runner_core::{
     AgentDriver, AgentError, AgentEvent, AgentInput, AgentSession, ChildEvent, InputDisposition,
@@ -56,7 +56,7 @@ async fn claude_steers_a_reply_and_waits_for_fresh_idle_after_background_work() 
         ..Default::default()
     };
     assert_eq!(
-        bounded(session.input(&input)).await,
+        bounded(session.input(&CommandId::new("steer").unwrap(), &input)).await,
         Ok(InputDisposition::Accepted)
     );
     let mut seen = Vec::new();
@@ -123,11 +123,13 @@ async fn claude_interrupt_reports_waiting_user_messages_by_their_runner_ids() {
             ..Default::default()
         };
         assert_eq!(
-            bounded(session.input(&input)).await,
+            bounded(session.input(&CommandId::new(id.as_str()).unwrap(), &input)).await,
             Ok(InputDisposition::Accepted)
         );
     }
-    assert_eq!(bounded(session.interrupt()).await.unwrap(), queued);
+    let (retained, unconsumed) = bounded(session.interrupt()).await.unwrap();
+    assert_eq!(retained, queued);
+    assert!(unconsumed.is_empty());
     let mut text_replies = Vec::new();
     let mut answered = Vec::new();
     loop {
@@ -161,20 +163,24 @@ async fn claude_interrupt_before_first_reply_keeps_steering_in_core() {
         }),
         ..Default::default()
     };
+    let command = CommandId::new("after-interrupt").unwrap();
     assert_eq!(
-        bounded(session.input(&input)).await,
+        bounded(session.input(&command, &input)).await,
         Ok(InputDisposition::Deferred)
     );
-    assert_eq!(bounded(session.interrupt()).await, Ok(Vec::new()));
+    assert_eq!(
+        bounded(session.interrupt()).await,
+        Ok((Vec::new(), Vec::new()))
+    );
     loop {
         match event(&*session).await {
             AgentEvent::InputReady => break,
-            AgentEvent::NoticesRead(_) => {}
+            AgentEvent::InputConsumed { .. } => {}
             _ => panic!("Claude became idle before allowing the waiting input"),
         }
     }
     assert_eq!(
-        bounded(session.input(&input)).await,
+        bounded(session.input(&command, &input)).await,
         Ok(InputDisposition::Accepted)
     );
     let mut completed = Vec::new();
@@ -200,10 +206,21 @@ async fn claude_close_preserves_completed_text_after_an_empty_interrupt_receipt(
             _ => {}
         }
     }
-    assert_eq!(bounded(session.interrupt()).await, Ok(Vec::new()));
-    let closed = bounded(session.close_with_output()).await;
+    assert_eq!(
+        bounded(session.interrupt()).await,
+        Ok((Vec::new(), Vec::new()))
+    );
+    let closed = bounded(session.close()).await;
+    let completed = closed
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Output(reply @ ReplyOutput::Completed { .. }) => Some(reply),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     assert!(matches!(
-        closed.replies.as_slice(),
+        completed.as_slice(),
         [ReplyOutput::Completed { id, text, answers }]
             if id.as_str() == "before-tool"
                 && text == "Text before the tool."
@@ -237,5 +254,5 @@ async fn claude_leaves_a_note_unread_after_an_untagged_startup_failure() {
         matches!(event, Err(AgentError::Failed)),
         "expected the failure before any note receipt"
     );
-    assert!(bounded(session.close()).await.is_empty());
+    assert!(bounded(session.close()).await.events.is_empty());
 }

@@ -18,7 +18,6 @@ use crate::measure;
 use crate::opening::Opening;
 use crate::process::Process;
 use crate::program::Program;
-use crate::prompt::Prompts;
 use crate::session::Session;
 use crate::storage::{self, Storage};
 
@@ -30,7 +29,6 @@ pub(crate) async fn start(
     program: &Program,
     directory: &Path,
     storage: Arc<Storage>,
-    prompts: Prompts,
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
     let mut command = program.command();
@@ -87,7 +85,7 @@ pub(crate) async fn start(
     environment::record_agent_environment(&mut command, &request.runner_mcp)?;
     let process = Process::spawn(command, files, storage)?;
     let (opening, credential) = Opening::for_turn(request);
-    let provider = Claude::new(opening, credential.login_kind, prompts);
+    let provider = Claude::new(opening, credential.login_kind);
     Ok(Session::launch(process, Box::new(provider)))
 }
 
@@ -115,7 +113,7 @@ pub(crate) async fn start_measurement(
         process.close().await;
         return Err(error);
     }
-    let provider = Claude::new(opening, kind, Prompts { directory: None });
+    let provider = Claude::new(opening, kind);
     Ok(Session::launch(process, Box::new(provider)))
 }
 

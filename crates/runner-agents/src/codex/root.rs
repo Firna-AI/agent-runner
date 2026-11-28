@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use runner_core::protocol::ids::{MessageId, NoticeId};
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_core::protocol::turns::AgentChoice;
 use runner_core::{AgentEvent, ReplyOutput};
 
@@ -16,6 +16,7 @@ pub(super) struct Root {
     pub(super) interrupting: bool,
     turn: Phase,
     inputs: Vec<Input>,
+    unconsumed: Vec<CommandId>,
     completed: BTreeSet<String>,
 }
 
@@ -29,6 +30,7 @@ enum Phase {
 
 pub(super) struct Input {
     pub(super) id: String,
+    pub(super) command_id: Option<CommandId>,
     pub(super) message: Option<MessageId>,
     pub(super) notes: Vec<NoticeId>,
     pub(super) consumed: bool,
@@ -67,8 +69,30 @@ impl Root {
         output.send(AgentEvent::Idle);
     }
 
-    pub(super) fn accepted(&mut self, input: Input) {
+    pub(super) fn offered(&mut self, input: Input) {
         self.inputs.push(input);
+    }
+
+    pub(super) fn accepted(&mut self, id: &str) {
+        if let Some(input) = self
+            .inputs
+            .iter()
+            .find(|input| input.id == id && !input.consumed)
+            && let Some(command) = &input.command_id
+        {
+            self.unconsumed.push(command.clone());
+        }
+    }
+
+    pub(super) fn take_unconsumed(&mut self) -> Vec<CommandId> {
+        let unconsumed = std::mem::take(&mut self.unconsumed);
+        self.inputs.retain(|input| {
+            input
+                .command_id
+                .as_ref()
+                .is_none_or(|id| !unconsumed.contains(id))
+        });
+        unconsumed
     }
 
     pub(super) fn rejected(&mut self, id: &str) -> Option<Input> {
@@ -80,10 +104,20 @@ impl Root {
     }
 
     pub(super) fn receipt(&mut self, id: &str, output: &Output) {
-        if let Some(input) = self.inputs.iter_mut().find(|input| input.id == id) {
+        if let Some(input) = self
+            .inputs
+            .iter_mut()
+            .find(|input| input.id == id && !input.consumed)
+        {
             input.consumed = true;
-            if !input.notes.is_empty() {
-                output.send(AgentEvent::NoticesRead(std::mem::take(&mut input.notes)));
+            if let Some(command) = &input.command_id {
+                self.unconsumed.retain(|id| id != command);
+            }
+            if input.command_id.is_some() || !input.notes.is_empty() {
+                output.send(AgentEvent::InputConsumed {
+                    command_id: input.command_id.clone(),
+                    notices: std::mem::take(&mut input.notes),
+                });
             }
         }
     }

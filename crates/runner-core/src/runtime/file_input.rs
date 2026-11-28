@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use runner_protocol::files::AttachmentPut;
 use runner_protocol::handshake::KnownCapability;
-use runner_protocol::ids::{CommandId, MessageId};
+use runner_protocol::ids::{AttachmentId, CommandId, MessageId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{Agent, MessageCommand};
 use tokio::sync::watch;
@@ -20,7 +20,7 @@ use crate::state::{Change, TurnRecord};
 
 use super::Shared;
 use super::engine::Engine;
-use super::file_queue::FileInputs;
+use super::file_queue::{FileInputs, ResolvedAttachments};
 use super::intake::Intake;
 use super::steering::{Steered, Steering};
 
@@ -84,17 +84,14 @@ impl Engine {
             }
             return self.shared.invalid(None).await;
         }
-        let message = command.message.id.clone();
-        let input = AgentInput {
-            message: Some(command.message),
-            attachments: command.attachments.unwrap_or_default(),
-            resolved_attachments: files.attachments,
-            ..Default::default()
-        };
-        let work = if missing_attachments(&input) {
-            Steering::AttachmentMissing(message)
+        let work = if missing_attachments(command.attachments.as_deref(), &files.attachments) {
+            Steering::AttachmentMissing(command.message.id)
         } else {
-            Steering::Input(input)
+            Steering::Input(AgentInput {
+                message: Some(command.message),
+                attachments: files.attachments.unwrap_or_default(),
+                ..Default::default()
+            })
         };
         if let Some(reserved) = files.reservation {
             return reserved.intake.complete_reserved_message(
@@ -220,6 +217,9 @@ pub(super) fn add_skills(input: &mut AgentInput, skills: &dyn TurnSkills) {
     }
 }
 
-pub(super) fn missing_attachments(input: &AgentInput) -> bool {
-    !input.attachments.is_empty() && input.resolved_attachments.is_none()
+pub(super) fn missing_attachments(
+    ids: Option<&[AttachmentId]>,
+    attachments: &ResolvedAttachments,
+) -> bool {
+    ids.is_some_and(|ids| !ids.is_empty()) && attachments.is_none()
 }

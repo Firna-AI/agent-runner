@@ -82,7 +82,7 @@ pub(crate) async fn run(agent: Agent, executable: &str) {
         Ok::<_, runner_core::AgentError>(answer)
     })
     .await;
-    session.close().await;
+    let _ = session.close().await;
     let mut received = Vec::new();
     while let Ok(request) = seen.try_recv() {
         received.push(request);

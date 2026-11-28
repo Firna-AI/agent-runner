@@ -89,6 +89,21 @@ pub(super) enum Notification {
 }
 
 impl Notification {
+    pub(super) fn turn_key(&self) -> Option<(&str, &str)> {
+        Some(match self {
+            Self::TurnStarted(event) | Self::TurnCompleted(event) => {
+                (&event.thread_id, &event.turn.id)
+            }
+            Self::ItemStarted(event) | Self::ItemCompleted(event) => {
+                (&event.thread_id, &event.turn_id)
+            }
+            Self::TextDelta(event) => (&event.thread_id, &event.turn_id),
+            Self::Thinking(event) => (&event.thread_id, &event.turn_id),
+            Self::Error(event) => (&event.thread_id, &event.turn_id),
+            Self::ThreadStarted(_) | Self::Other => return None,
+        })
+    }
+
     pub(super) fn parse(method: &str, params: Value) -> serde_json::Result<Self> {
         Ok(match method {
             "thread/started" => Self::ThreadStarted(serde_json::from_value(params)?),

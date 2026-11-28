@@ -60,13 +60,8 @@ impl Shared {
                 .await?;
             return Ok(None);
         }
-        let initial = AgentInput {
-            message: Some(command.message),
-            attachments: command.attachments.unwrap_or_default(),
-            notices: command.notices.unwrap_or_default(),
-            resolved_attachments,
-            ..Default::default()
-        };
+        let attachment_missing =
+            missing_attachments(command.attachments.as_deref(), &resolved_attachments);
         let instructions = match command.instructions.take() {
             Some(text) => Some(self.services.filter.text(&text)?),
             None => None,
@@ -77,7 +72,7 @@ impl Shared {
                 command.choice.agent,
                 message.clone(),
                 instructions,
-                !missing_attachments(&initial),
+                attachment_missing,
             )
             .await
         {
@@ -109,7 +104,12 @@ impl Shared {
             choice: command.choice,
             instructions: saved.instructions,
             conversation: saved.conversation,
-            initial,
+            initial: AgentInput {
+                message: Some(command.message),
+                attachments: resolved_attachments.unwrap_or_default(),
+                notices: command.notices.unwrap_or_default(),
+                ..Default::default()
+            },
             commit_author: command.commit_author,
             mcp_servers,
             tools: negotiated.tools.clone(),
@@ -158,7 +158,7 @@ impl Shared {
         agent: Agent,
         message: MessageId,
         instructions: Option<String>,
-        bind_agent: bool,
+        attachment_missing: bool,
     ) -> Result<Admission, Error> {
         self.journal
             .edit(move |state| {
@@ -179,7 +179,10 @@ impl Shared {
                 {
                     return Ok(Change::Skip(Admission::Deny(Failure::ThreadBusy)));
                 }
-                if thread.agent.is_none() && bind_agent {
+                if attachment_missing {
+                    return Ok(Change::Skip(Admission::Deny(Failure::AttachmentMissing)));
+                }
+                if thread.agent.is_none() {
                     thread.agent = Some(agent);
                     thread.instructions = instructions;
                 }

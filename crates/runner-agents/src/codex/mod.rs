@@ -4,6 +4,7 @@ mod children;
 mod config;
 mod events;
 mod launch;
+mod pending;
 mod root;
 mod rpc;
 mod session;

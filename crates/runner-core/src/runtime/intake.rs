@@ -74,6 +74,13 @@ impl Intake {
         Ok(())
     }
 
+    pub(super) fn restore(&self, mut commands: Vec<CommandId>) -> Result<(), Error> {
+        let mut state = self.state.lock().or(Err(Error::Task))?;
+        commands.append(&mut state.undelivered);
+        state.undelivered = commands;
+        Ok(())
+    }
+
     pub(super) fn reserve_message(
         &self,
         command: &CommandId,

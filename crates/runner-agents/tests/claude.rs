@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use runner_agents::Driver;
 use runner_core::protocol::credentials::LoginKind;
-use runner_core::protocol::ids::{AttachmentId, NoticeId};
+use runner_core::protocol::ids::NoticeId;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::tool_details::ToolState;
 use runner_core::protocol::turns::{Agent, CommitAuthor, McpServer, Notice};
@@ -24,10 +24,6 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
         &dir.path().join("claude"),
         include_str!("fixtures/claude_turn.py"),
     ));
-    let attachments = dir.path().join("attachments");
-    settings.files.attachments_dir = Some(attachments.clone());
-    fs::create_dir_all(attachments.join("attachment-one")).unwrap();
-    fs::write(attachments.join("attachment-one/note.txt"), "content").unwrap();
     let file = dir.path().join("env");
     fs::write(
         &file,
@@ -65,10 +61,6 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
             env: Default::default(),
         },
     );
-    request
-        .initial
-        .attachments
-        .push(AttachmentId::new("attachment-one").unwrap());
     request.initial.notices.push(Notice {
         id: NoticeId::new("note-1").unwrap(),
         text: "The plan changed.".into(),
@@ -91,7 +83,10 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
                 }
                 .into(),
             ),
-            AgentEvent::NoticesRead(ids) => seen.push(ids[0].as_str().to_owned()),
+            AgentEvent::InputConsumed {
+                command_id: None,
+                notices,
+            } => seen.push(notices[0].as_str().to_owned()),
             AgentEvent::Conversation(s) => seen.push(s.reference),
             AgentEvent::Idle => break,
             _ => {}
@@ -111,7 +106,7 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
     );
     let profile = PathBuf::from(fs::read_to_string(dir.path().join("profile-path")).unwrap());
     assert!(profile.is_dir());
-    assert!(bounded(session.close()).await.is_empty());
+    assert!(bounded(session.close()).await.events.is_empty());
     assert!(!profile.exists());
 }
 

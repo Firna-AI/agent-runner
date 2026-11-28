@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_core::protocol::handshake::AgentOffer;
-use runner_core::protocol::ids::{MessageId, NoticeId};
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_core::protocol::turns::AgentChoice;
 use runner_core::{
-    AgentDriver, AgentError, AgentEvent, AgentInput, AgentSession, AgentStart, FakeDriver,
-    InputDisposition, async_trait,
+    AgentClose, AgentDriver, AgentError, AgentEvent, AgentInput, AgentSession, AgentStart,
+    FakeDriver, InputDisposition, async_trait,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -32,17 +32,24 @@ pub(crate) struct AgentPeer {
     output: mpsc::UnboundedSender<AgentEvent>,
     calls: mpsc::UnboundedReceiver<Call>,
     deferred: Arc<AtomicBool>,
-    final_notes: Arc<Mutex<Vec<NoticeId>>>,
-    queued_on_interrupt: Arc<Mutex<Vec<MessageId>>>,
+    final_events: Arc<Mutex<Vec<AgentEvent>>>,
+    held_input: Arc<Mutex<Option<HeldInput>>>,
+    interrupt: Arc<Mutex<InterruptReceipt>>,
+    unconsumed_on_close: Arc<Mutex<Vec<CommandId>>>,
 }
 
 struct Session {
     output: Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
     calls: mpsc::UnboundedSender<Call>,
     deferred: Arc<AtomicBool>,
-    final_notes: Arc<Mutex<Vec<NoticeId>>>,
-    queued_on_interrupt: Arc<Mutex<Vec<MessageId>>>,
+    final_events: Arc<Mutex<Vec<AgentEvent>>>,
+    held_input: Arc<Mutex<Option<HeldInput>>>,
+    interrupt: Arc<Mutex<InterruptReceipt>>,
+    unconsumed_on_close: Arc<Mutex<Vec<CommandId>>>,
 }
+
+type HeldInput = oneshot::Receiver<Result<InputDisposition, AgentError>>;
+type InterruptReceipt = (Vec<MessageId>, Vec<CommandId>);
 
 impl ScriptedDriver {
     pub(crate) fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<Start>) {
@@ -68,22 +75,28 @@ impl Start {
         let (output, events) = mpsc::unbounded_channel();
         let (observations, calls) = mpsc::unbounded_channel();
         let deferred = Arc::new(AtomicBool::new(false));
-        let final_notes = Arc::new(Mutex::new(Vec::new()));
-        let queued_on_interrupt = Arc::new(Mutex::new(Vec::new()));
+        let final_events = Arc::new(Mutex::new(Vec::new()));
+        let held_input = Arc::new(Mutex::new(None));
+        let interrupt = Arc::new(Mutex::new(InterruptReceipt::default()));
+        let unconsumed_on_close = Arc::new(Mutex::new(Vec::new()));
         let session = Session {
             output: Mutex::new(events),
             calls: observations,
             deferred: deferred.clone(),
-            final_notes: final_notes.clone(),
-            queued_on_interrupt: queued_on_interrupt.clone(),
+            final_events: final_events.clone(),
+            held_input: held_input.clone(),
+            interrupt: interrupt.clone(),
+            unconsumed_on_close: unconsumed_on_close.clone(),
         };
         assert!(self.resolve.send(Ok(session)).is_ok());
         AgentPeer {
             output,
             calls,
             deferred,
-            final_notes,
-            queued_on_interrupt,
+            final_events,
+            held_input,
+            interrupt,
+            unconsumed_on_close,
         }
     }
 }
@@ -106,11 +119,33 @@ impl AgentPeer {
     }
 
     pub(crate) async fn note_on_close(&self, id: NoticeId) {
-        self.final_notes.lock().await.push(id);
+        self.events_on_close([AgentEvent::InputConsumed {
+            command_id: None,
+            notices: vec![id],
+        }])
+        .await;
+    }
+
+    pub(crate) async fn events_on_close(&self, events: impl IntoIterator<Item = AgentEvent>) {
+        self.final_events.lock().await.extend(events);
+    }
+
+    pub(crate) async fn hold_input(&self) -> oneshot::Sender<Result<InputDisposition, AgentError>> {
+        let (send, receive) = oneshot::channel();
+        assert!(self.held_input.lock().await.replace(receive).is_none());
+        send
     }
 
     pub(crate) async fn report_queued_on_interrupt(&self, ids: Vec<MessageId>) {
-        *self.queued_on_interrupt.lock().await = ids;
+        self.interrupt.lock().await.0 = ids;
+    }
+
+    pub(crate) async fn restore_on_interrupt(&self, ids: Vec<CommandId>) {
+        self.interrupt.lock().await.1 = ids;
+    }
+
+    pub(crate) async fn restore_on_close(&self, ids: Vec<CommandId>) {
+        *self.unconsumed_on_close.lock().await = ids;
     }
 }
 
@@ -131,7 +166,12 @@ impl AgentDriver for ScriptedDriver {
 
 #[async_trait]
 impl AgentSession for Session {
-    async fn input(&self, input: &AgentInput) -> Result<InputDisposition, AgentError> {
+    async fn input(
+        &self,
+        _: &CommandId,
+        input: &AgentInput,
+    ) -> Result<InputDisposition, AgentError> {
+        let held = self.held_input.lock().await.take();
         let disposition = if self.deferred.load(Ordering::Acquire) {
             InputDisposition::Deferred
         } else {
@@ -140,15 +180,18 @@ impl AgentSession for Session {
         self.calls
             .send(Call::Input(input.clone(), disposition))
             .or(Err(AgentError::Failed))?;
+        if let Some(held) = held {
+            return held.await.or(Err(AgentError::Failed))?;
+        }
         Ok(disposition)
     }
 
-    async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError> {
-        let queued = std::mem::take(&mut *self.queued_on_interrupt.lock().await);
+    async fn interrupt(&self) -> Result<InterruptReceipt, AgentError> {
+        let receipt = std::mem::take(&mut *self.interrupt.lock().await);
         self.calls
             .send(Call::Interrupt)
             .or(Err(AgentError::Failed))?;
-        Ok(queued)
+        Ok(receipt)
     }
 
     async fn settings(&self, choice: &AgentChoice) -> Result<(), AgentError> {
@@ -161,15 +204,17 @@ impl AgentSession for Session {
         Ok(self.output.lock().await.recv().await)
     }
 
-    async fn close(&self) -> Vec<NoticeId> {
+    async fn close(&self) -> AgentClose {
         let _ = self.calls.send(Call::Close);
         let mut output = self.output.lock().await;
-        let mut notes = std::mem::take(&mut *self.final_notes.lock().await);
+        let mut events = Vec::new();
         while let Ok(event) = output.try_recv() {
-            if let AgentEvent::NoticesRead(ids) = event {
-                notes.extend(ids);
-            }
+            events.push(event);
         }
-        notes
+        events.append(&mut *self.final_events.lock().await);
+        AgentClose {
+            events,
+            unconsumed: std::mem::take(&mut *self.unconsumed_on_close.lock().await),
+        }
     }
 }

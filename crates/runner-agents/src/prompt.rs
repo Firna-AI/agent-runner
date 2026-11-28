@@ -3,18 +3,12 @@
 use std::path::PathBuf;
 
 use runner_core::file_service::{AttachmentKind, CodexSkillInput, ResolvedAttachment};
-use runner_core::protocol::ids::{AttachmentId, MessageId, NoticeId};
+use runner_core::protocol::ids::{MessageId, NoticeId};
 use runner_core::{AgentError, AgentInput};
 use serde::Serialize;
-use tokio::fs;
 
 const ATTACHMENT_INSTRUCTION: &str = "The sender attached these files. Read each file, or the parts of a large file that you need, before you answer.";
 const MAX_CODEX_IMAGE_BYTES: u64 = 25_000_000;
-
-#[derive(Clone)]
-pub(crate) struct Prompts {
-    pub(crate) directory: Option<PathBuf>,
-}
 
 pub(crate) struct Prompt {
     pub(crate) parts: Vec<Part>,
@@ -64,8 +58,8 @@ impl From<ResolvedAttachment> for Attachment {
     }
 }
 
-impl Prompts {
-    pub(crate) async fn build(&self, input: AgentInput) -> Result<Prompt, AgentError> {
+impl Prompt {
+    pub(crate) fn build(input: AgentInput) -> Result<Self, AgentError> {
         let mut parts = input
             .message
             .as_ref()
@@ -74,19 +68,9 @@ impl Prompts {
         if let Some(skills) = input.codex_skills {
             parts.extend(skills.into_iter().map(Part::Skill));
         }
-        let files = match input.resolved_attachments {
-            Some(files) => files.into_iter().map(Attachment::from).collect(),
-            None => {
-                let mut files = Vec::with_capacity(input.attachments.len());
-                for id in &input.attachments {
-                    files.push(self.attachment(id).await?);
-                }
-                files
-            }
-        };
-        if !files.is_empty() {
+        if !input.attachments.is_empty() {
             parts.push(Part::Text(ATTACHMENT_INSTRUCTION.to_owned()));
-            for file in files {
+            for file in input.attachments.into_iter().map(Attachment::from) {
                 let description = serde_json::to_string(&file).or(Err(AgentError::Failed))?;
                 parts.push(Part::Text(format!("Attached file: {description}")));
                 if file.kind == AttachmentKind::CodexImage
@@ -102,58 +86,10 @@ impl Prompts {
                 .iter()
                 .map(|note| Part::Text(format!("App note: {}", note.text))),
         );
-        Ok(Prompt {
+        Ok(Self {
             parts,
             message: input.message.map(|message| message.id),
             notes: input.notices.into_iter().map(|note| note.id).collect(),
         })
-    }
-
-    async fn attachment(&self, id: &AttachmentId) -> Result<Attachment, AgentError> {
-        let id = id.as_str();
-        if !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        {
-            return Err(AgentError::Failed);
-        }
-        let directory = self.directory.as_ref().ok_or(AgentError::Failed)?.join(id);
-        if !fs::symlink_metadata(&directory)
-            .await
-            .or(Err(AgentError::Failed))?
-            .is_dir()
-        {
-            return Err(AgentError::Failed);
-        }
-        let mut entries = fs::read_dir(directory).await.or(Err(AgentError::Failed))?;
-        let mut attachment = None;
-        while let Some(entry) = entries.next_entry().await.or(Err(AgentError::Failed))? {
-            if !entry
-                .file_type()
-                .await
-                .or(Err(AgentError::Failed))?
-                .is_file()
-            {
-                continue;
-            }
-            if attachment.is_some() {
-                return Err(AgentError::Failed);
-            }
-            let path = entry.path();
-            let media_type = mime_guess::from_path(&path).first_or_octet_stream();
-            let kind = if media_type.type_() == "image" {
-                AttachmentKind::CodexImage
-            } else {
-                AttachmentKind::File
-            };
-            attachment = Some(Attachment {
-                media_type: media_type.to_string(),
-                name: entry.file_name().to_string_lossy().into_owned(),
-                size_bytes: entry.metadata().await.or(Err(AgentError::Failed))?.len(),
-                path,
-                kind,
-            });
-        }
-        attachment.ok_or(AgentError::Failed)
     }
 }

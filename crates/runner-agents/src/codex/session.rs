@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use runner_core::protocol::ids::MessageId;
+use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{AgentChoice, Effort};
 use runner_core::{
@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::opening::Opening;
 use crate::process::Pipe;
-use crate::prompt::{Part, Prompt, Prompts};
-use crate::session::{Output, Provider, Request, Requests};
+use crate::prompt::{Part, Prompt};
+use crate::session::{InterruptReceipt, Output, Provider, Request, Requests};
 
 use super::config::Login;
 use super::events::Events;
@@ -27,7 +27,6 @@ pub(super) struct Codex {
     setup: Setup,
     choice: AgentChoice,
     initial: Option<AgentInput>,
-    prompts: Prompts,
     events: Events,
 }
 
@@ -37,7 +36,6 @@ impl Codex {
         login: Login,
         api_key: Option<SensitiveString>,
         directory: PathBuf,
-        prompts: Prompts,
     ) -> Self {
         Self {
             setup: Setup {
@@ -49,7 +47,6 @@ impl Codex {
             },
             choice: opening.choice,
             initial: Some(opening.initial),
-            prompts,
             events: Events::default(),
         }
     }
@@ -57,6 +54,7 @@ impl Codex {
     async fn input(
         &mut self,
         rpc: &mut Rpc<'_>,
+        command_id: Option<CommandId>,
         input: AgentInput,
         output: &Output,
     ) -> Result<InputDisposition, AgentError> {
@@ -66,9 +64,9 @@ impl Codex {
         {
             return Ok(InputDisposition::Deferred);
         }
-        let prompt = self.prompts.build(input).await?;
+        let prompt = Prompt::build(input)?;
         let id = Uuid::new_v4().to_string();
-        let (input, wire) = prepare(prompt, id);
+        let (input, wire) = prepare(prompt, id, command_id);
         if let Some(turn_id) = self.events.root.active().map(str::to_owned) {
             return self.steer(rpc, turn_id, input, wire, output).await;
         }
@@ -105,11 +103,14 @@ impl Codex {
             input: wire,
             client_user_message_id: input.id.clone(),
         };
-        self.events.root.accepted(input);
+        self.events.root.offered(input);
         let result: Result<TurnSteerResponse, Fault> =
             rpc.call(&mut self.events, "turn/steer", &params).await;
         match result {
-            Ok(response) if response.turn_id == turn_id => Ok(InputDisposition::Accepted),
+            Ok(response) if response.turn_id == turn_id => {
+                self.events.root.accepted(&params.client_user_message_id);
+                Ok(InputDisposition::Accepted)
+            }
             Err(Fault::InactiveTurn) => {
                 let input = self
                     .events
@@ -149,20 +150,21 @@ impl Codex {
             }
             .to_owned(),
         };
-        self.events.root.accepted(input);
+        self.events.root.offered(input);
         output.input_started();
         let response: TurnResponse = rpc
             .call(&mut self.events, "turn/start", &params)
             .await
             .or(Err(AgentError::Failed))?;
+        self.events.root.accepted(&params.client_user_message_id);
         self.events.root.started(response.turn);
         Ok(())
     }
 
-    async fn interrupt(&mut self, rpc: &mut Rpc<'_>) -> Result<Vec<MessageId>, AgentError> {
+    async fn interrupt(&mut self, rpc: &mut Rpc<'_>) -> Result<InterruptReceipt, AgentError> {
         let root = &mut self.events.root;
         let Some(turn_id) = root.active().map(str::to_owned) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), root.take_unconsumed()));
         };
         let params = TurnInterruptParams {
             thread_id: root.thread.clone(),
@@ -173,7 +175,9 @@ impl Codex {
             .control(&mut self.events, "turn/interrupt", &params)
             .await
         {
-            Ok(()) | Err(Fault::InactiveTurn) => Ok(Vec::new()),
+            Ok(()) | Err(Fault::InactiveTurn) => {
+                Ok((Vec::new(), self.events.root.take_unconsumed()))
+            }
             Err(_) => Err(AgentError::Failed),
         }
     }
@@ -181,6 +185,10 @@ impl Codex {
 
 #[async_trait]
 impl Provider for Codex {
+    fn finish(&mut self, _: &Output) -> Vec<CommandId> {
+        self.events.root.take_unconsumed()
+    }
+
     async fn run(
         &mut self,
         pipe: &mut Pipe,
@@ -198,15 +206,18 @@ impl Provider for Codex {
             login_kind: self.setup.login.kind(),
         }));
         let initial = self.initial.take().ok_or(AgentError::Failed)?;
-        self.input(&mut rpc, initial, output).await?;
+        self.input(&mut rpc, None, initial, output).await?;
         loop {
             tokio::select! {
                 frame = rpc.read() => {
                     rpc.dispatch(frame.or(Err(AgentError::Failed))?, &mut self.events).await.or(Err(AgentError::Failed))?;
                 }
                 request = requests.recv() => match request {
-                    Some(Request::Input(input, reply)) => { let _ = reply.send(self.input(&mut rpc, input, output).await); }
-                    Some(Request::Interrupt(reply)) => { let _ = reply.send(self.interrupt(&mut rpc).await); }
+                    Some(Request::Input(id, input, reply)) => { let _ = reply.send(self.input(&mut rpc, Some(id), input, output).await); }
+                    Some(Request::Interrupt(reply)) => {
+                        let receipt = self.interrupt(&mut rpc).await;
+                        output.interrupt_reply(reply, receipt).await;
+                    }
                     Some(Request::Settings(choice, reply)) => {
                         self.choice = choice;
                         if !self.events.root.interrupting && self.events.root.choice.as_ref() == Some(&self.choice) {
@@ -221,7 +232,7 @@ impl Provider for Codex {
     }
 }
 
-fn prepare(prompt: Prompt, id: String) -> (Input, Vec<UserInput>) {
+fn prepare(prompt: Prompt, id: String, command_id: Option<CommandId>) -> (Input, Vec<UserInput>) {
     let wire = prompt
         .parts
         .into_iter()
@@ -242,6 +253,7 @@ fn prepare(prompt: Prompt, id: String) -> (Input, Vec<UserInput>) {
     (
         Input {
             id,
+            command_id,
             message: prompt.message,
             notes: prompt.notes,
             consumed: false,

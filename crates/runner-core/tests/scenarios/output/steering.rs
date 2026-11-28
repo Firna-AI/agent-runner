@@ -240,11 +240,14 @@ async fn note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur() {
         matches!(agent.call().await, Call::Input(input, InputDisposition::Accepted) if input.message.is_none() && input.notices == vec![last_note.clone()])
     );
     for _ in 0..2 {
-        agent.event(AgentEvent::NoticesRead(vec![
-            first_note.id.clone(),
-            note("unsent").id,
-            last_note.id.clone(),
-        ]));
+        agent.event(AgentEvent::InputConsumed {
+            command_id: Some(CommandId::new("deliver-note").unwrap()),
+            notices: vec![
+                first_note.id.clone(),
+                note("unsent").id,
+                last_note.id.clone(),
+            ],
+        });
     }
     for expected in [&first_note, &last_note] {
         assert!(

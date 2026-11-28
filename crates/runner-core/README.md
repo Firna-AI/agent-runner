@@ -20,9 +20,12 @@ integration runs.
 
 An `AgentDriver` starts one `AgentSession` per turn. It receives saved
 instructions and a conversation reference when available. The session
-reports typed output, app-note receipts, and child lifecycle events. Its
-input method can defer work until the session can accept it. The core
-waits for the session to close before committing a terminal event.
+reports typed output, input consumption, and child lifecycle events. Its
+input method can defer work until the session can accept it. An interrupt
+reports the messages still queued in the agent and returns abandoned
+input to the core for delivery in order. At close, the core signals the
+agent, waits for the session and MCP tools to finish, and applies queued
+events in order before saving the turn end.
 
 `FileReporter`, `StatsReader`, and `Updater` supply optional services.
 `FileReporter` returns complete captured reports. The runner filters
@@ -32,7 +35,7 @@ revisions and refresh command IDs.
 The runner sends read replies on the connection that requested them.
 
 The driver receives checked attachment paths and metadata through
-`AgentInput::resolved_attachments`. `AttachmentKind::CodexImage` identifies
+`AgentInput::attachments`. `AttachmentKind::CodexImage` identifies
 attachments eligible for additional Codex image input.
 `AgentInput::codex_skills` gives the names and paths to send as structured
 Codex skill items. When `AgentStart::skill_directory` supplies an extra

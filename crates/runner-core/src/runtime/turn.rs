@@ -20,7 +20,7 @@ use crate::state::Change;
 use super::Shared;
 use super::child::Children;
 use super::end::{End, Failure};
-use super::file_input::{add_skills, missing_attachments};
+use super::file_input::add_skills;
 use super::intake::Intake;
 use super::output::emit_output;
 use super::steering::{Inputs, Steered, Steering};
@@ -38,18 +38,6 @@ pub(super) struct TurnWorker {
 impl TurnWorker {
     pub(super) async fn run(mut self) -> Result<(), Error> {
         let turn = self.request.turn.clone();
-        if missing_attachments(&self.request.initial) {
-            return self
-                .intake
-                .finish(
-                    &self.shared,
-                    turn,
-                    End::Failed(Failure::AttachmentMissing),
-                    None,
-                    self.stop,
-                )
-                .await;
-        }
         let choice = self.request.choice.clone();
         let filter = &self.shared.services.filter;
         self.request
@@ -138,22 +126,32 @@ impl TurnWorker {
         .await
         .unwrap_or(Ok(End::Stopped));
         running.intake.close()?;
-        mcp.close().await;
-        let closed = session.close_with_output().await;
+        let (closed, ()) = tokio::join!(biased; session.close(), mcp.close());
         let mut end = match result {
             Err(Error::Identity) => End::Failed(Failure::Agent(AgentError::Failed)),
             result => result?,
         };
-        running
-            .inputs
-            .receipt(&running.shared, &turn, closed.notices)
-            .await?;
-        for reply in closed.replies {
-            match emit_output(&running.shared, &turn, reply, &running.inputs.messages).await {
+        for event in closed.events {
+            if matches!(
+                event,
+                AgentEvent::InputReady
+                    | AgentEvent::Idle
+                    | AgentEvent::Finished(_)
+                    | AgentEvent::InputsAnswered(_)
+            ) {
+                continue;
+            }
+            match running.event(&*session, event).await {
                 Err(Error::Identity) => end = End::Failed(Failure::Agent(AgentError::Failed)),
-                result => result?,
+                Ok(Some(failure)) => end = failure,
+                Ok(None) => {}
+                Err(error) => return Err(error),
             }
         }
+        running
+            .inputs
+            .restore(&running.shared, &turn, closed.unconsumed)
+            .await?;
         running
             .intake
             .finish(&running.shared, turn, end, checkpoint, self.stop)
@@ -253,8 +251,13 @@ impl Running {
                     })
                     .await?;
             }
-            AgentEvent::NoticesRead(notes) => {
-                self.inputs.receipt(&self.shared, &self.turn, notes).await?
+            AgentEvent::InputConsumed {
+                command_id,
+                notices,
+            } => {
+                self.inputs
+                    .consumed(&self.shared, &self.turn, command_id.as_ref(), notices)
+                    .await?
             }
             AgentEvent::InputsAnswered(answers) => self.inputs.answered(&answers),
             AgentEvent::Idle if self.inputs.is_empty() && self.intake.close_if_idle()? => {

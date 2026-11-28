@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use runner_protocol::backend_tools::BackendTool;
 use runner_protocol::credentials::{LoginKind, TurnCredential};
 use runner_protocol::handshake::AgentOffer;
-use runner_protocol::ids::{AttachmentId, MessageId, NoticeId};
+use runner_protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_protocol::tool_details::AgentTool;
 use runner_protocol::turn_events::{TurnContext, TurnEndReason};
 use runner_protocol::turns::{AgentChoice, CommitAuthor, McpServer, Notice, UserMessage};
@@ -33,36 +33,34 @@ pub trait AgentDriver: Send + Sync {
 pub trait AgentSession: Send + Sync {
     /// Deliver input or indicate that it must wait for `InputReady` or `Idle`.
     /// The session must leave deferred input untouched.
-    async fn input(&self, input: &AgentInput) -> Result<InputDisposition, AgentError>;
+    /// Report consumption with `AgentEvent::InputConsumed` and the same command ID.
+    async fn input(
+        &self,
+        command_id: &CommandId,
+        input: &AgentInput,
+    ) -> Result<InputDisposition, AgentError>;
     /// Interrupt the current reply while retaining the conversation.
-    /// Return the runner message IDs still queued in the agent after the interrupt.
-    /// Report the completed replies for those IDs through `AgentEvent::InputsAnswered`.
-    async fn interrupt(&self) -> Result<Vec<MessageId>, AgentError>;
+    /// Return the message IDs still queued in the agent and the command IDs
+    /// of accepted inputs returned unconsumed, each in input order.
+    /// Report replies for retained messages through `AgentEvent::InputsAnswered`.
+    async fn interrupt(&self) -> Result<(Vec<MessageId>, Vec<CommandId>), AgentError>;
     /// Apply the choice now or at the start of the next reply.
     async fn settings(&self, choice: &AgentChoice) -> Result<(), AgentError>;
     /// Return the next output. A cancelled call leaves pending output readable.
     async fn next(&self) -> Result<Option<AgentEvent>, AgentError>;
-    /// Close the session and wait for the agent and its children to exit.
-    /// Return note receipts that were observed but have yet to be yielded.
+    /// Signal shutdown, wait for the agent and its children, and return queued events.
     /// Process drivers stop first and kill processes still alive after five seconds.
     /// Dropping a session must also arrange teardown after a cancelled run.
-    async fn close(&self) -> Vec<NoticeId>;
-    /// Close the session and return receipts and completed text that still need delivery.
-    async fn close_with_output(&self) -> AgentClose {
-        AgentClose {
-            notices: self.close().await,
-            replies: Vec::new(),
-        }
-    }
+    async fn close(&self) -> AgentClose;
 }
 
 /// Output from a closed session that can be saved before the turn ends.
 #[derive(Default)]
 pub struct AgentClose {
-    /// Read notices that have yet to be yielded.
-    pub notices: Vec<NoticeId>,
-    /// Completed parent replies that have yet to be yielded.
-    pub replies: Vec<ReplyOutput>,
+    /// Every event that has yet to be yielded, in queue order.
+    pub events: Vec<AgentEvent>,
+    /// Commands for accepted inputs returned unconsumed, in input order.
+    pub unconsumed: Vec<CommandId>,
 }
 
 /// Information supplied to a driver when a turn starts.
@@ -98,10 +96,8 @@ pub struct AgentStart {
 pub struct AgentInput {
     /// The user message, if this input contains one.
     pub message: Option<UserMessage>,
-    /// Attachment IDs in prompt order.
-    pub attachments: Vec<AttachmentId>,
-    /// The checked files for this message, in attachment ID order.
-    pub resolved_attachments: Option<Vec<ResolvedAttachment>>,
+    /// The checked files for this message, in prompt order.
+    pub attachments: Vec<ResolvedAttachment>,
     /// The Codex skills selected by the message, in invocation order.
     pub codex_skills: Option<Vec<CodexSkillInput>>,
     /// App notes presented after the message and attachments.
@@ -111,7 +107,7 @@ pub struct AgentInput {
 /// Whether the session has taken an input from the runner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputDisposition {
-    /// The driver took responsibility for this input.
+    /// The driver holds the input until the agent consumes it or the driver returns it.
     Accepted,
     /// The runner must keep this input in its ordered queue.
     Deferred,
@@ -156,8 +152,13 @@ pub enum AgentEvent {
     Output(ReplyOutput),
     /// Save a provider conversation for a later process.
     Conversation(Conversation),
-    /// The session took these app notes into its input.
-    NoticesRead(Vec<NoticeId>),
+    /// The agent consumed an offered input, even if its input call is still pending.
+    InputConsumed {
+        /// The command that offered the input, or `None` for the initial prompt.
+        command_id: Option<CommandId>,
+        /// The app notes consumed with this input.
+        notices: Vec<NoticeId>,
+    },
     /// The session finished replying to these user inputs, including replies with no text.
     InputsAnswered(Vec<MessageId>),
     /// Retry any deferred input in order.

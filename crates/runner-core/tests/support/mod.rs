@@ -32,7 +32,7 @@ use tokio::time::timeout;
 
 use self::clock::TestClock;
 
-pub(crate) use self::driver::{AgentPeer, Call, ScriptedDriver};
+pub(crate) use self::driver::{AgentPeer, Call, ScriptedDriver, Start};
 pub(crate) use self::raw::{
     begin_stdio, builtin, read, send_line, send_raw, send_wire, stats, welcome,
 };

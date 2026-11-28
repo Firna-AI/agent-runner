@@ -98,7 +98,7 @@ fn assert_message(call: Call) {
     assert!(
         matches!(call, Call::Input(input, _)
             if input.message.as_ref().is_some_and(|message| message.id.as_str() == "second")
-            && input.resolved_attachments.as_ref().is_some_and(|files| files.len() == 1)),
+            && input.attachments.len() == 1),
         "the waiting message must reach the driver with its resolved attachment"
     );
 }

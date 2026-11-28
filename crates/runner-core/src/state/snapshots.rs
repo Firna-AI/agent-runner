@@ -23,7 +23,7 @@ impl State {
         report: SnapshotReport,
         command_id: Option<CommandId>,
         time: Timestamp,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let tree = matches!(report, SnapshotReport::Tree(_));
         let current = self
             .reports
@@ -60,7 +60,8 @@ impl State {
             }
         };
         let Some(events) = events else {
-            return self.append_size_warning(time);
+            self.append_size_warning(time)?;
+            return Ok(false);
         };
         for event in events {
             self.try_append(Event::Builtin(event), time)?;
@@ -71,7 +72,7 @@ impl State {
         } else {
             current.changes = Some(revision);
         }
-        Ok(())
+        Ok(true)
     }
 }
 

@@ -11,11 +11,12 @@ use runner_protocol::turns::{AgentChoice, TurnControl};
 use crate::agent::AgentInput;
 use crate::error::Error;
 use crate::link::{IncomingCommand, Negotiated, command_id};
-use crate::state::TurnRecord;
 
 use super::Shared;
 use super::end::End;
 use super::engine::Engine;
+use super::file_commands::FileReadJob;
+use super::file_queue::FileInputs;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
 use super::update_jobs::ServiceJobs;
@@ -26,6 +27,7 @@ impl Engine {
         incoming: IncomingCommand,
         negotiated: Arc<Negotiated>,
         jobs: &ServiceJobs,
+        files: FileInputs,
     ) -> Result<(), Error> {
         let command = match incoming {
             IncomingCommand::Valid(command) => *command,
@@ -57,7 +59,11 @@ impl Engine {
                 if invalid_author {
                     command.commit_author = None;
                 }
-                if let Some((request, read)) = self.shared.prepare(*command, &negotiated).await? {
+                if let Some((request, read)) = self
+                    .shared
+                    .prepare(*command, &negotiated, files.attachments)
+                    .await?
+                {
                     if invalid_author {
                         self.shared
                             .warn(
@@ -76,23 +82,7 @@ impl Engine {
                 return self.steer(context(&command), Steering::Interrupt, id).await;
             }
             BuiltinCommand::Message(command) => {
-                if filter.identity(command.message.id.as_str()).is_err() {
-                    return self.shared.invalid(None).await;
-                }
-                return self
-                    .steer(
-                        TurnContext {
-                            thread_id: command.thread_id,
-                            turn_id: command.turn_id,
-                        },
-                        Steering::Input(AgentInput {
-                            message: Some(command.message),
-                            attachments: command.attachments.unwrap_or_default(),
-                            notices: Vec::new(),
-                        }),
-                        id,
-                    )
-                    .await;
+                return self.file_message(command, files, id).await;
             }
             BuiltinCommand::Notice(mut command) => {
                 command
@@ -105,9 +95,8 @@ impl Engine {
                             turn_id: command.turn_id,
                         },
                         Steering::Input(AgentInput {
-                            message: None,
-                            attachments: Vec::new(),
                             notices: command.notices,
+                            ..Default::default()
                         }),
                         id,
                     )
@@ -115,6 +104,23 @@ impl Engine {
             }
             BuiltinCommand::Settings(command) => {
                 return self.settings(command.thread_id, command.choice, id).await;
+            }
+            BuiltinCommand::FileRead(command) => {
+                return self
+                    .file_reply(FileReadJob::Read(command), negotiated, jobs)
+                    .await;
+            }
+            BuiltinCommand::FileDiff(command) => {
+                return self
+                    .file_reply(FileReadJob::Diff(command), negotiated, jobs)
+                    .await;
+            }
+            BuiltinCommand::SkillRead(command)
+                if negotiated.capabilities.contains(&KnownCapability::Skills) =>
+            {
+                return self
+                    .file_reply(FileReadJob::Skill(command), negotiated, jobs)
+                    .await;
             }
             BuiltinCommand::ReportRefresh(command) => {
                 if filter.identity(id.as_str()).is_err() {
@@ -174,7 +180,12 @@ impl Engine {
         self.shared.commands.resolved(&turn)
     }
 
-    async fn steer(&self, turn: TurnContext, work: Steering, id: CommandId) -> Result<(), Error> {
+    pub(super) async fn steer(
+        &self,
+        turn: TurnContext,
+        work: Steering,
+        id: CommandId,
+    ) -> Result<(), Error> {
         if self.shared.read_only(&turn.thread_id).await? {
             return self.shared.read_only_warning(Some(id)).await;
         }
@@ -183,13 +194,7 @@ impl Engine {
             work,
         };
         let warning = work.warning_id().cloned();
-        let running = self
-            .shared
-            .journal
-            .inspect(|state| {
-                matches!(state.turn(&turn), Some(TurnRecord::Open(open)) if open.started_at.is_some())
-            })
-            .await;
+        let running = self.shared.turn_started(&turn).await;
         if let Some(active) = self
             .active
             .get(&turn.thread_id)

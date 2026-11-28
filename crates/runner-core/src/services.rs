@@ -21,6 +21,7 @@ use runner_transport::Transport;
 use crate::agent::AgentDriver;
 use crate::error::{Error, ServiceError};
 use crate::fake::FakeDriver;
+use crate::file_service::{FileOperations, NoFileOperations};
 use crate::filter::OutputFilter;
 use crate::settings::RootSettings;
 use crate::update::Updater;
@@ -76,6 +77,8 @@ pub struct ReportRequest<'a> {
     pub roots: &'a [RootSettings],
     /// The requested report, or `None` for the initial full reports.
     pub refresh: Option<&'a RefreshReport>,
+    /// This capture answers a backend refresh command.
+    pub explicit_refresh: bool,
     /// Capabilities the backend accepted for the connection.
     pub capabilities: &'a [KnownCapability],
 }
@@ -112,6 +115,11 @@ pub enum FileReport {
 /// File inspection and optional report capture used by the runner.
 #[async_trait]
 pub trait FileReporter: Send + Sync {
+    /// Access file commands and background updates implemented by this service.
+    fn operations(&self) -> &dyn FileOperations {
+        &NoFileOperations
+    }
+
     /// List the optional reports the service can produce.
     fn capabilities(&self) -> Vec<KnownCapability> {
         Vec::new()

@@ -74,6 +74,38 @@ impl Intake {
         Ok(())
     }
 
+    pub(super) fn reserve_message(
+        &self,
+        command: &CommandId,
+        started: bool,
+        stopping: bool,
+    ) -> Result<bool, Error> {
+        let mut state = self.state.lock().or(Err(Error::Task))?;
+        if state.phase == Phase::Ended {
+            return Ok(false);
+        }
+        if stopping {
+            state.phase = Phase::Closing;
+        }
+        if state.phase == Phase::Open && !started {
+            return Ok(false);
+        }
+        state.undelivered.push(command.clone());
+        Ok(true)
+    }
+
+    pub(super) fn complete_reserved_message(
+        &self,
+        work: Steered,
+        stopping: bool,
+    ) -> Result<(), Error> {
+        let state = self.state.lock().or(Err(Error::Task))?;
+        if state.phase == Phase::Open && !stopping {
+            let _ = self.commands.send(work);
+        }
+        Ok(())
+    }
+
     pub(super) fn close_if_idle(&self) -> Result<bool, Error> {
         let mut state = self.state.lock().or(Err(Error::Task))?;
         if state.phase == Phase::Open && !state.undelivered.is_empty() {

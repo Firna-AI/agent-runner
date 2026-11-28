@@ -15,6 +15,8 @@ use crate::state::{Change, OpenTurn, ThreadRecord, TurnRecord};
 
 use super::Shared;
 use super::end::Failure;
+use super::file_input::missing_attachments;
+use super::file_queue::ResolvedAttachments;
 
 struct Saved {
     instructions: Option<String>,
@@ -33,6 +35,7 @@ impl Shared {
         &self,
         mut command: TurnCommand,
         negotiated: &Negotiated,
+        resolved_attachments: ResolvedAttachments,
     ) -> Result<Option<(AgentStart, BTreeSet<NoticeId>)>, Error> {
         let turn = TurnContext {
             thread_id: command.thread_id.clone(),
@@ -57,6 +60,13 @@ impl Shared {
                 .await?;
             return Ok(None);
         }
+        let initial = AgentInput {
+            message: Some(command.message),
+            attachments: command.attachments.unwrap_or_default(),
+            notices: command.notices.unwrap_or_default(),
+            resolved_attachments,
+            ..Default::default()
+        };
         let instructions = match command.instructions.take() {
             Some(text) => Some(self.services.filter.text(&text)?),
             None => None,
@@ -67,6 +77,7 @@ impl Shared {
                 command.choice.agent,
                 message.clone(),
                 instructions,
+                !missing_attachments(&initial),
             )
             .await
         {
@@ -98,17 +109,14 @@ impl Shared {
             choice: command.choice,
             instructions: saved.instructions,
             conversation: saved.conversation,
-            initial: AgentInput {
-                message: Some(command.message),
-                attachments: command.attachments.unwrap_or_default(),
-                notices: command.notices.unwrap_or_default(),
-            },
+            initial,
             commit_author: command.commit_author,
             mcp_servers,
             tools: negotiated.tools.clone(),
             runner_mcp: self.tools.config(),
             credential: command.credential,
             settings: Arc::new(self.settings.agents.clone()),
+            skill_directory: None,
         };
         Ok(Some((request, saved.read)))
     }
@@ -150,6 +158,7 @@ impl Shared {
         agent: Agent,
         message: MessageId,
         instructions: Option<String>,
+        bind_agent: bool,
     ) -> Result<Admission, Error> {
         self.journal
             .edit(move |state| {
@@ -170,7 +179,7 @@ impl Shared {
                 {
                     return Ok(Change::Skip(Admission::Deny(Failure::ThreadBusy)));
                 }
-                if thread.agent.is_none() {
+                if thread.agent.is_none() && bind_agent {
                     thread.agent = Some(agent);
                     thread.instructions = instructions;
                 }

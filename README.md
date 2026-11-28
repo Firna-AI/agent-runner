@@ -34,9 +34,10 @@ The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-receiver` are built. `agent-runner run` uses `runner-core` and
 `runner-agents` to run Claude and Codex. `agent-runner mcp` serves
 approved secret runs and backend tools. `runner-sidecar` serves the
-credential gateway for Claude, Codex, and GitHub. `runner-stats` supplies
-resource measurements on Linux and macOS. `runner-update` supports signed
-Linux releases. The docs below state each crate's requirements.
+credential gateway for Claude, Codex, and GitHub. `runner-files` supplies
+file and optional reports. `runner-stats` supplies resource measurements
+on Linux and macOS. `runner-update` supports signed Linux releases. The
+docs below state each crate's requirements.
 
 ## Crates
 

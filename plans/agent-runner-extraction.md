@@ -515,6 +515,28 @@ depends on `runner-core`.
 - My call: stats read cgroup v2 limits first, then `/proc` and `statvfs`.
   The runner sends `stats.updated` on a configurable interval and on
   `stats.read`. Reason: in a sandbox the cgroup limit is the real limit.
+- Milestone 12 call, 28 November 2026: read Git locally through libgit2 and
+  compare private Git trees for turn checkpoints. The private trees capture
+  the bytes and modes that existed at each turn boundary.
+- Milestone 12 call, 28 November 2026: serialize native watch updates with
+  explicit file captures. Core owns delta revisions and reply delivery.
+  Watch errors trigger periodic scans and attempts to restore the native
+  watch. Watch events for the runner's state files stay out of this queue.
+- Milestone 12 call, 28 November 2026: apply an explicit diff base before
+  consulting the root default. Core masks captured file bytes before wire
+  encoding. Attachment operations wait only within their own thread,
+  with Stop able to cancel a pending lookup.
+- Milestone 12 call, 28 November 2026: include file commands in the
+  self-update idle check. A swap waits for attachment work and replies
+  owed to the active connection. The runner can start a new watch feed
+  after an unsuccessful swap.
+- Milestone 12 call, 28 November 2026: render Git patches from confined
+  captures. Resolve directory links for the Git lookup and keep the
+  requested path in the reply. Reserve a running turn's waiting message
+  before attachment work so Idle and Interrupt can account for it.
+- Milestone 12 call, 28 November 2026: publish each attachment and its
+  thread metadata with one directory rename. The destination uses the
+  attachment ID, so the first thread to store an ID owns that path.
 - Milestone 13 call, 28 November 2026: use cgroup leaf counters and the
   tightest visible ancestor limits. Fall back per measure and report
   `cgroup` if any measure comes from the hierarchy. Reason: a process can
@@ -532,6 +554,15 @@ depends on `runner-core`.
   timer, and the report queue handles one timed sample at a time.
   Disconnect also releases any active timed read from the queue.
   Reason: timed work must finish with its connection.
+- Milestone 14 call, 28 November 2026: track port observations by socket
+  identity. The report retains matching port numbers while the cutoff
+  decision stays open.
+- Milestone 14 call, 28 November 2026: run skill discovery in an isolated
+  app-server process and use workspace files as its fallback. Organization
+  skills use individual provider copies. Each turn retains its copy so a
+  later update can replace the current inventory while the turn runs.
+  Linked discovery inputs trigger refreshes. Markdown code spans are
+  excluded before the runner resolves slash invocations.
 
 ### Provider features
 
@@ -765,11 +796,18 @@ Depends on: 6
 
 Depends on: 6
 
-- [ ] Add roots, tree snapshots, Git changes, reads, and diffs (F15).
-- [ ] Add file watches and their limits, behind a platform trait.
-- [ ] Add the changed files of each turn (F32).
-- [ ] Add `attachment.put` and the attachment folder (F9).
-- [ ] Add the `.context/` setup, as a runtime setting (F18 Run).
+- [x] Add roots, tree snapshots, Git changes, reads, and diffs (F15).
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
+- [x] Add file watches and their limits, behind a platform trait.
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
+- [x] Add the changed files of each turn (F32).
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
+- [x] Add `attachment.put` and the attachment folder (F9).
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
+- [x] Add the `.context/` setup, as a runtime setting (F18 Run).
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
+
+Merge notes: `.context/agent-runner-extraction/primary-merge.md`.
 
 ## Milestone 13: Stats
 
@@ -783,10 +821,13 @@ Depends on: 6
 
 Depends on: 12
 
-- [ ] Add the listening-port report, as a runtime setting (F16 Run).
-- [ ] Add the skills report, `skill.read`, and the Codex skill input, as
+- [x] Add the listening-port report, as a runtime setting (F16 Run).
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
+- [x] Add the skills report, `skill.read`, and the Codex skill input, as
       a runtime setting (F17a Run).
-- [ ] Add org skills, behind the `org-skills` Cargo feature (F17b Opt).
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
+- [x] Add org skills, behind the `org-skills` Cargo feature (F17b Opt).
+      Branch: `calummoore/files-reports-watches-and-optional-58s3`.
 
 ## Milestone 15: Self-update
 

@@ -4,6 +4,7 @@ mod agent;
 mod disk;
 mod error;
 mod fake;
+pub mod file_service;
 mod filter;
 pub mod git_credentials;
 mod link;

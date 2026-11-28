@@ -40,8 +40,7 @@ fn input(id: &str, text: &str) -> AgentInput {
             id: MessageId::new(id).unwrap(),
             text: text.into(),
         }),
-        attachments: Vec::new(),
-        notices: Vec::new(),
+        ..Default::default()
     }
 }
 

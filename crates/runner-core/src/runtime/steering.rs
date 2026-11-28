@@ -18,6 +18,7 @@ use super::intake::Intake;
 
 pub(super) enum Steering {
     Input(AgentInput),
+    AttachmentMissing(MessageId),
     Interrupt,
     Settings(AgentChoice),
 }
@@ -30,6 +31,7 @@ pub(super) struct Steered {
 impl Steered {
     pub(super) fn is_message(&self) -> bool {
         matches!(&self.work, Steering::Input(input) if input.message.is_some())
+            || matches!(&self.work, Steering::AttachmentMissing(_))
     }
 
     pub(super) fn warning_id(&self) -> Option<&CommandId> {
@@ -119,6 +121,13 @@ impl Inputs {
             }
             Steering::Settings(choice) => {
                 return Ok(provider_result(session.settings(&choice).await));
+            }
+            Steering::AttachmentMissing(message) => {
+                self.intake.delivered(&request.command_id)?;
+                shared
+                    .save_missing_attachment_message(turn, message)
+                    .await?;
+                return Ok(Some(End::Failed(Failure::AttachmentMissing)));
             }
         }
         Ok(None)

@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use tempfile::NamedTempFile;
+use tempfile::Builder;
 use tokio::task;
 
 use crate::error::DiskError;
+use crate::file_service::STATE_STAGING_PREFIX;
 
 /// Exclusive storage of one runner's serialized state.
 #[cfg_attr(test, unimock::unimock(api = DiskMock))]
@@ -79,7 +80,10 @@ impl LockedFile {
     }
 
     fn save(&self, bytes: &[u8]) -> Result<(), DiskError> {
-        let mut temp = NamedTempFile::new_in(parent(&self.path)).or(Err(DiskError::Write))?;
+        let mut temp = Builder::new()
+            .prefix(STATE_STAGING_PREFIX)
+            .tempfile_in(parent(&self.path))
+            .or(Err(DiskError::Write))?;
         temp.write_all(bytes).or(Err(DiskError::Write))?;
         temp.as_file().sync_all().or(Err(DiskError::Write))?;
         temp.persist(&self.path).or(Err(DiskError::Write))?;

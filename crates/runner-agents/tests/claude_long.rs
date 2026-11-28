@@ -53,8 +53,7 @@ async fn claude_steers_a_reply_and_waits_for_fresh_idle_after_background_work() 
             id: MessageId::new("steered").unwrap(),
             text: "Next input.".into(),
         }),
-        attachments: Vec::new(),
-        notices: Vec::new(),
+        ..Default::default()
     };
     assert_eq!(
         bounded(session.input(&input)).await,
@@ -121,8 +120,7 @@ async fn claude_interrupt_reports_waiting_user_messages_by_their_runner_ids() {
                 id: id.clone(),
                 text: id.as_str().to_owned(),
             }),
-            attachments: Vec::new(),
-            notices: Vec::new(),
+            ..Default::default()
         };
         assert_eq!(
             bounded(session.input(&input)).await,
@@ -161,8 +159,7 @@ async fn claude_interrupt_before_first_reply_keeps_steering_in_core() {
             id: id.clone(),
             text: "After interrupt.".into(),
         }),
-        attachments: Vec::new(),
-        notices: Vec::new(),
+        ..Default::default()
     };
     assert_eq!(
         bounded(session.input(&input)).await,

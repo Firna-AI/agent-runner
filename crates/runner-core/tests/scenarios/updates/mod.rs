@@ -1,5 +1,6 @@
 //! Update commands and trial starts at the runner connection boundary.
 
+mod file_work;
 mod idle;
 mod reconnect;
 

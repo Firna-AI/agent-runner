@@ -57,8 +57,17 @@ pub(super) fn clean(event: &mut Event, mask: &dyn Fn(&str) -> String) -> Result<
         BuiltinEvent::FileSnapshot(event) => snapshot(&mut event.report, mask),
         BuiltinEvent::FilesChanged(event) => {
             for change in &mut event.changes {
-                if let TreeChange::Upsert { entry } | TreeChange::Move { entry, .. } = change {
-                    tree_entry(entry, mask);
+                match change {
+                    TreeChange::Upsert { entry } => tree_entry(entry, mask),
+                    TreeChange::Remove { path, display_path } => label(path, display_path, mask),
+                    TreeChange::Move {
+                        previous_path,
+                        previous_display_path,
+                        entry,
+                    } => {
+                        label(previous_path, previous_display_path, mask);
+                        tree_entry(entry, mask);
+                    }
                 }
             }
         }

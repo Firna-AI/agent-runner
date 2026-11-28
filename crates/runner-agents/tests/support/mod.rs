@@ -41,6 +41,7 @@ pub(crate) fn settings(dir: &TempDir) -> Settings {
         stats: Default::default(),
         ports: Default::default(),
         skills: Default::default(),
+        org_skills: Default::default(),
         update: Default::default(),
     }
 }
@@ -62,8 +63,7 @@ pub(crate) fn request(settings: &Settings, agent: Agent, login_kind: LoginKind) 
                 id: MessageId::new("first-message").unwrap(),
                 text: "Read this.".into(),
             }),
-            attachments: Vec::new(),
-            notices: Vec::new(),
+            ..Default::default()
         },
         conversation: None,
         instructions: Some("Keep the project instructions.".into()),
@@ -83,6 +83,7 @@ pub(crate) fn request(settings: &Settings, agent: Agent, login_kind: LoginKind) 
             git_credential_url: None,
         },
         settings: Arc::new(settings.agents.clone()),
+        skill_directory: None,
     }
 }
 

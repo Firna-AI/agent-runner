@@ -32,6 +32,7 @@ pub(super) enum Failure {
     ThreadBusy,
     AgentMismatch,
     InvalidCommand,
+    AttachmentMissing,
     Save,
 }
 
@@ -56,6 +57,10 @@ impl Failure {
             Self::InvalidCommand => (
                 "invalid_command",
                 "The runner could not read the turn command.",
+            ),
+            Self::AttachmentMissing => (
+                "attachment_missing",
+                "A message attachment is missing or incomplete.",
             ),
             Self::Save => (
                 "state_save_failed",

@@ -57,6 +57,15 @@ if mode == "drop":
     send("result", subtype="error_during_execution", is_error=True,
          user_message_uuid=continued["uuid"],
          errors=["The connection dropped mid-response. The response above may be incomplete."])
+elif mode == "interrupt-during-tool":
+    reply("before-tool", "Text before the tool.", user_message_uuid=first["uuid"])
+    send("assistant", message={"id": "tool-message", "content": [{
+        "type": "tool_use", "id": "running-tool", "name": "Read", "input": {"file_path": "fixture.txt"},
+    }]})
+    interrupt = receive()
+    assert interrupt["request"]["subtype"] == "interrupt"
+    succeed(interrupt, still_queued=[])
+    sys.stdin.read()
 elif mode == "prewait-interrupt":
     interrupt = receive()
     assert interrupt["request"]["subtype"] == "interrupt"

@@ -44,6 +44,22 @@ pub trait AgentSession: Send + Sync {
     /// Process drivers stop first and kill processes still alive after five seconds.
     /// Dropping a session must also arrange teardown after a cancelled run.
     async fn close(&self) -> Vec<NoticeId>;
+    /// Close the session and return receipts and completed text that still need delivery.
+    async fn close_with_output(&self) -> AgentClose {
+        AgentClose {
+            notices: self.close().await,
+            replies: Vec::new(),
+        }
+    }
+}
+
+/// Output from a closed session that can be saved before the turn ends.
+#[derive(Default)]
+pub struct AgentClose {
+    /// Read notices that have yet to be yielded.
+    pub notices: Vec<NoticeId>,
+    /// Completed parent replies that have yet to be yielded.
+    pub replies: Vec<ReplyOutput>,
 }
 
 /// Information supplied to a driver when a turn starts.

@@ -111,15 +111,21 @@ impl TurnWorker {
         .await
         .unwrap_or(Ok(End::Stopped));
         running.intake.close()?;
-        let notes = session.close().await;
-        let end = match result {
+        let closed = session.close_with_output().await;
+        let mut end = match result {
             Err(Error::Identity) => End::Failed(Failure::Agent(AgentError::Failed)),
             result => result?,
         };
         running
             .inputs
-            .receipt(&running.shared, &turn, notes)
+            .receipt(&running.shared, &turn, closed.notices)
             .await?;
+        for reply in closed.replies {
+            match emit_output(&running.shared, &turn, reply, &running.inputs.messages).await {
+                Err(Error::Identity) => end = End::Failed(Failure::Agent(AgentError::Failed)),
+                result => result?,
+            }
+        }
         running
             .intake
             .finish(&running.shared, turn, end, checkpoint, self.stop)

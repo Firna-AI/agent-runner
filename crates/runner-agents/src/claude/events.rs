@@ -1,7 +1,9 @@
 //! Convert Claude frames to runner events and handle provider-initiated controls.
 
+use runner_core::protocol::turn_events::TurnEndReason;
 use runner_core::{AgentError, AgentEvent, Conversation, ReplyOutput};
 use serde_json::json;
+use tokio::time::Instant;
 
 use crate::process::Pipe;
 use crate::session::Output;
@@ -111,6 +113,24 @@ impl Claude {
     fn open_steering(&mut self, output: &Output) {
         if !std::mem::replace(&mut self.steering_ready, true) && !self.interrupted {
             output.send(AgentEvent::InputReady);
+        }
+    }
+
+    pub(super) fn ready(&mut self, output: &Output) {
+        if self.reported || self.inputs.pending() {
+            return;
+        }
+        let limit = self
+            .background
+            .deadline()
+            .is_some_and(|deadline| deadline <= Instant::now());
+        if limit {
+            self.reported = true;
+            self.at_limit = true;
+            output.send(AgentEvent::Finished(TurnEndReason::BackgroundWorkLimit));
+        } else if self.background.idle() {
+            self.reported = true;
+            output.send(AgentEvent::Idle);
         }
     }
 
@@ -224,7 +244,7 @@ impl Claude {
         if self
             .background
             .deadline()
-            .is_none_or(|deadline| deadline > tokio::time::Instant::now())
+            .is_none_or(|deadline| deadline > Instant::now())
         {
             output.send(AgentEvent::InputReady);
         }

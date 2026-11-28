@@ -193,6 +193,28 @@ async fn claude_interrupt_before_first_reply_keeps_steering_in_core() {
 }
 
 #[tokio::test]
+async fn claude_close_preserves_completed_text_after_an_empty_interrupt_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path(), &dir, "interrupt-during-tool").await;
+    loop {
+        match event(&*session).await {
+            AgentEvent::Output(ReplyOutput::Tool(_)) => break,
+            AgentEvent::Idle => panic!("Claude became idle before the tool ran"),
+            _ => {}
+        }
+    }
+    assert_eq!(bounded(session.interrupt()).await, Ok(Vec::new()));
+    let closed = bounded(session.close_with_output()).await;
+    assert!(matches!(
+        closed.replies.as_slice(),
+        [ReplyOutput::Completed { id, text, answers }]
+            if id.as_str() == "before-tool"
+                && text == "Text before the tool."
+                && answers == &[MessageId::new("first-message").unwrap()]
+    ));
+}
+
+#[tokio::test]
 async fn claude_retries_one_dropped_reply_with_a_hidden_message() {
     let dir = tempfile::tempdir().unwrap();
     let session = start(dir.path(), &dir, "drop").await;

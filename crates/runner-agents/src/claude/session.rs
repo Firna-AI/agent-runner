@@ -5,9 +5,8 @@ use std::time::Duration;
 
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::ids::MessageId;
-use runner_core::protocol::turn_events::TurnEndReason;
 use runner_core::protocol::turns::{AgentChoice, Effort};
-use runner_core::{AgentError, AgentEvent, AgentInput, AgentStart, InputDisposition, async_trait};
+use runner_core::{AgentError, AgentInput, AgentStart, InputDisposition, async_trait};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep_until, timeout};
 use uuid::Uuid;
@@ -207,28 +206,14 @@ impl Claude {
         .await?;
         Ok(())
     }
-
-    pub(super) fn ready(&mut self, output: &Output) {
-        if self.reported || self.inputs.pending() {
-            return;
-        }
-        let limit = self
-            .background
-            .deadline()
-            .is_some_and(|deadline| deadline <= Instant::now());
-        if limit {
-            self.reported = true;
-            self.at_limit = true;
-            output.send(AgentEvent::Finished(TurnEndReason::BackgroundWorkLimit));
-        } else if self.background.idle() {
-            self.reported = true;
-            output.send(AgentEvent::Idle);
-        }
-    }
 }
 
 #[async_trait]
 impl Provider for Claude {
+    fn flush_completed(&mut self, output: &Output) {
+        self.replies.emit_last(&[], &output.reply(None));
+    }
+
     async fn run(
         &mut self,
         pipe: &mut Pipe,

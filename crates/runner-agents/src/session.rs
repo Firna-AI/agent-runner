@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use runner_core::protocol::ids::{MessageId, NoticeId};
 use runner_core::protocol::turns::AgentChoice;
 use runner_core::{
-    AgentError, AgentEvent, AgentInput, AgentSession, ChildEvent, ChildId, InputDisposition,
-    ReplyOutput, async_trait,
+    AgentClose, AgentError, AgentEvent, AgentInput, AgentSession, ChildEvent, ChildId,
+    InputDisposition, ReplyOutput, async_trait,
 };
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -88,6 +88,8 @@ pub(crate) trait Provider: Send {
         requests: Requests,
         output: &Output,
     ) -> Result<(), AgentError>;
+
+    fn flush_completed(&mut self, _output: &Output) {}
 }
 
 pub(crate) struct Session {
@@ -117,6 +119,7 @@ impl Session {
                 _ = stopped.wait_for(|value| *value) => Ok(()),
                 result = provider.run(&mut process.pipe, inbox, &output) => result,
             };
+            provider.flush_completed(&output);
             if let Err(error) = result {
                 output.publish(Err(error));
             }
@@ -173,6 +176,10 @@ impl AgentSession for Session {
     }
 
     async fn close(&self) -> Vec<NoticeId> {
+        self.close_with_output().await.notices
+    }
+
+    async fn close_with_output(&self) -> AgentClose {
         self.stop.send_replace(true);
         {
             let mut task = self.task.lock().await;
@@ -182,13 +189,17 @@ impl AgentSession for Session {
             task.take();
         }
         let mut events = self.events.lock().await;
-        let mut notes = Vec::new();
+        let mut closed = AgentClose::default();
         while let Ok(event) = events.try_recv() {
-            if let Ok(AgentEvent::NoticesRead(ids)) = event.result {
-                notes.extend(ids);
+            match event.result {
+                Ok(AgentEvent::NoticesRead(ids)) => closed.notices.extend(ids),
+                Ok(AgentEvent::Output(reply @ ReplyOutput::Completed { .. })) => {
+                    closed.replies.push(reply);
+                }
+                _ => {}
             }
         }
-        notes
+        closed
     }
 }
 

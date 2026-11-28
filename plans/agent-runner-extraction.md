@@ -435,7 +435,8 @@ depends on `runner-core`.
   answered inputs. It covers tool-only replies and messages consumed
   between tool rounds. Keep new messages in the core's queue until the
   first Claude reply starts, so an early interrupt only aborts the initial
-  input.
+  input. At close, the session returns completed text that the core has
+  yet to save, so the terminal event follows the completed reply.
 
 ### Credential sidecar
 

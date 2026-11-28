@@ -21,7 +21,7 @@ pub use runner_protocol as protocol;
 pub use runner_transport as transport;
 
 pub use agent::{
-    AgentDriver, AgentEvent, AgentInput, AgentSession, AgentStart, ChildEvent, ChildId,
+    AgentClose, AgentDriver, AgentEvent, AgentInput, AgentSession, AgentStart, ChildEvent, ChildId,
     Conversation, InputDisposition, ReplyOutput,
 };
 pub use disk::{Disk, FileDisk, MemoryDisk};

@@ -173,7 +173,7 @@ impl Replies {
         self.emit_last(answers, output);
     }
 
-    fn emit_last(&mut self, answers: &[MessageId], output: &ReplySink<'_>) {
+    pub(super) fn emit_last(&mut self, answers: &[MessageId], output: &ReplySink<'_>) {
         if let Some(last) = self.last.take() {
             output.send(ReplyOutput::Completed {
                 id: last.id,

@@ -1,0 +1,34 @@
+# A stalled save buffers commands without limit
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Large. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 131. The round 2 check added option D and found the unbounded report job queue.
+- **Location:** `crates/runner-core/src/runtime/mod.rs:118`, the command inbox in `Runtime::run`. `crates/runner-core/src/link/session.rs:30` and `:189`, the inbox sender and `Link::read`. `crates/runner-core/src/runtime/engine.rs:49`, the report job queue in `Engine::run`. `crates/runner-core/src/runtime/reports.rs:18` and `:27`, `ReportJob` and `run_jobs`. `crates/runner-core/src/runtime/engine.rs:117`, the queue of each turn worker in `Engine::start`. `crates/runner-core/tests/scenarios/connection_pressure.rs:67`. `docs/protocol.md:226`.
+- **Reason:** Option B adds a rule for when the backend may send commands, and the user reviews each new requirement.
+
+- **Terms:**
+  - **Command inbox:** the queue between the connection reader and the command engine, made in `Runtime::run`.
+  - **Report job queue:** the queue of jobs that `run_jobs` runs in order: initial reports, timed stats, and `report.refresh`, `stats.read`, `update.check`, and extension commands.
+  - **Journal:** the serial writer of the state file, where each event and each record change waits for its save.
+  - **Command budget:** in option B, the number of commands that the backend may send before the runner gives it more room.
+- **Background:**
+  - The connection must keep reading, so that it can act on Stop while an earlier save is blocked. `docs/protocol.md:226` says that `stop` waits for no earlier command.
+  - Commit `83206bc` replaced the 32-slot command inbox with an unbounded queue, so that a full inbox cannot delay Stop.
+  - The size check limits each command to 1 MiB. No limit covers the total of the queued commands.
+  - The report job queue and the queue of each turn worker have been unbounded since commit `7f67c8d`.
+  - Each job and each turn worker waits for the journal when it saves an event.
+- **Problem:** The link queues each decoded command while the engine waits for storage, and no queue has a limit on its total bytes or commands. The blocked-save test `stop_closes_the_agent_through_a_blocked_confirm_and_full_inbox_without_a_second_receipt` queues 40 commands on this path.
+- **Impact if no action:** A sustained backlog during a slow save can exhaust the memory of the runner and interrupt every local turn.
+- **Root question:** How can the runner keep Stop responsive without letting a backlog consume all available memory?
+- **Options:**
+  - **A.** Apply a byte limit, and close an overloaded connection. Resend unprocessed commands after the reconnect. This adds a failure mode and affects local hosts. Effort: Medium.
+  - **B.** Give the backend a command budget that renews as the runner releases queue space. Reserve room for Stop. Count each command against the budget until it leaves the last runner queue, the report job queue included. This changes the runner and backend protocol. Effort: Large.
+  - **C.** Give Stop a separate channel, and bound both queues. This changes the transport setup of every host. Effort: Large.
+  - **D.** Add a byte budget and a refusal reply for a command over it, with a rule for when the backend sends that command again. Each backend must then handle the refusal reply and follow the resend rule. Effort: Large.
+- **Left out:** Restoring the old bounded inbox alone can block Stop behind an ordinary command when the inbox fills.
+- **Wider fix:** B. It controls the total input load and keeps room for Stop.
+- **Previous examples:** The report job queue and the queue of each turn worker have been unbounded since commit `7f67c8d`. That commit bounded the first command inbox at 32 entries, and commit `fe36282` bounded the notification queue of the receiver.
+- **Related:**
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. The test `stop_closes_the_agent_through_a_blocked_confirm_and_full_inbox_without_a_second_receipt` blocks a receipt save while Stop arrives, which is the setup of the defect of that item.
+- **Recommendation:** B. It bounds queued work and keeps Stop on the existing connection.
+- **Action:** ask the user, because the backend needs a new rule for when it may send commands and how it handles a full queue.

@@ -21,7 +21,7 @@ use runner_core::protocol::wire::Timestamp;
 use runner_core::transport::{Transport, stdio};
 use runner_core::{
     Clock, Connected, Connector, Disk, Error, RootSettings, Runner, RunnerSettings, Runtime,
-    Services, Settings, async_trait,
+    Services, Settings, StatsSettings, async_trait,
 };
 use runner_receiver::{Acceptance, MemoryStore, Received, Receiver, StoredEvent, WelcomeOptions};
 use tokio::io::{DuplexStream, WriteHalf, duplex, sink, split};
@@ -91,8 +91,16 @@ impl Host {
 
     pub(crate) fn configured(
         disk: Arc<dyn Disk>,
-        mut services: Services,
+        services: Services,
         configure: impl FnOnce(&mut Settings),
+    ) -> Self {
+        Self::configure_services(disk, services, |settings, _| configure(settings))
+    }
+
+    pub(crate) fn configure_services(
+        disk: Arc<dyn Disk>,
+        mut services: Services,
+        configure: impl FnOnce(&mut Settings, &mut Services),
     ) -> Self {
         let clock = Arc::new(TestClock(Semaphore::new(0)));
         services.clock = clock.clone();
@@ -113,9 +121,12 @@ impl Host {
             files: Default::default(),
             ports: Default::default(),
             skills: Default::default(),
+            stats: StatsSettings {
+                interval_seconds: 0,
+            },
             update: Default::default(),
         };
-        configure(&mut settings);
+        configure(&mut settings, &mut services);
         let release = Release {
             version: "0.1.0".to_owned(),
             target: "test-target".to_owned(),

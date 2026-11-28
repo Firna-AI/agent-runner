@@ -462,6 +462,23 @@ depends on `runner-core`.
 - My call: stats read cgroup v2 limits first, then `/proc` and `statvfs`.
   The runner sends `stats.updated` on a configurable interval and on
   `stats.read`. Reason: in a sandbox the cgroup limit is the real limit.
+- Milestone 13 call, 28 November 2026: use cgroup leaf counters and the
+  tightest visible ancestor limits. Fall back per measure and report
+  `cgroup` if any measure comes from the hierarchy. Reason: a process can
+  inherit limits and have only some controllers enabled.
+- Milestone 13 call, 28 November 2026: compute CPU use from matching
+  counters. Use monotonic time with cgroup counters. Include steal time
+  only in elapsed host CPU time. Use user and system counters at a
+  cgroup root where available. Return null if a delta has no valid
+  baseline.
+- Milestone 13 call, 28 November 2026: use Mach host counters for macOS
+  CPU use and estimate available memory from free and inactive pages.
+  Use `sysctl` for hardware capacity. Reason: the usage counters come
+  from a different Darwin interface than the hardware capacity.
+- Milestone 13 call, 28 November 2026: the welcomed connection owns the
+  timer, and the report queue handles one timed sample at a time.
+  Disconnect also releases any active timed read from the queue.
+  Reason: timed work must finish with its connection.
 
 ### Provider features
 
@@ -664,9 +681,9 @@ Depends on: 6
 
 Depends on: 6
 
-- [ ] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
-      platform trait. Add macOS (Decision 8).
-- [ ] Send `stats.updated` on an interval and on `stats.read`.
+- [x] Read cgroup v2, `/proc`, and `statvfs` in `runner-stats`, behind a
+      platform trait. Add macOS (Decision 8). Branch: `calummoore/stats-cpu-memory-and-disk-xz6n`.
+- [x] Send `stats.updated` on an interval and on `stats.read`. Branch: `calummoore/stats-cpu-memory-and-disk-xz6n`.
 
 ## Milestone 14: Optional reports
 

@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use runner_agents::Driver;
 use runner_core::protocol::handshake::Release;
 use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
+use runner_stats::SystemStats;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::filter::LevelFilter;
 
@@ -75,6 +76,7 @@ async fn run(path: PathBuf) -> Result<(), Error> {
                 .await
                 .or(Err(Error::Settings("agents")))?,
         ),
+        stats: Arc::new(SystemStats::default()),
         ..Services::default()
     };
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;

@@ -1,0 +1,36 @@
+# Short MCP env and header values become secrets
+
+- **Severity:** High. **Likelihood:** Common. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, option D of review finding 115 and finding 121, which the round 1 check found. Commit `83206bc` fixed finding 115 with its option B. Options A, B, and C of finding 115 answered how a refused turn gets one end, so they are not options here. Option E is new in this item, as the wider fix.
+- **Location:** `crates/runner-core/src/runtime/prepare.rs:191`, `Shared::register_turn_secrets`, with the registration at `:205`. `crates/runner-core/src/runtime/priority.rs:35`, in `Shared::receive_command`. `crates/runner-core/src/filter/mod.rs:29` and `:33`, `OutputFilter::register_secret` and `OutputFilter::register`. `crates/runner-core/src/runtime/prepare.rs:133` and `:140`, in `Shared::screen_turn`. `docs/secrets.md:124`, `:140`, and `:156`. `docs/turns-and-agents.md:154`.
+- **Reason:** D adds a rule to `docs/secrets.md` for which values the output filter masks, and the user reviews each new requirement.
+
+- **Terms:**
+  - **Output filter:** the runner code in `crates/runner-core/src/filter/` that replaces each copy of a registered value with `[redacted]` before it saves or sends text.
+  - **MCP server entry:** one entry of the `mcpServers` field of a `turn`, whose `env` or `headers` map names to string values.
+  - **Identity check:** the check in `OutputFilter::identity` that an ID from a command holds no registered value, because masking would change the ID.
+  - **Run:** one command that the runner starts with the secret values of an approved `secret.request`.
+- **Background:**
+  - When the runner receives a `turn`, it registers the turn token and each MCP `env` and `headers` value with the output filter.
+  - The filter masks each exact copy of a registered secret. It skips only an empty value.
+  - The filter keeps its values until the runner process ends, as `docs/secrets.md:140` says, and it has no way to remove one.
+  - `docs/secrets.md:124` lists the values that the filter masks: the runner token, each turn token, and each secret value of a run. It does not list MCP values.
+  - Commit `83206bc` made a `turn` whose message ID fails the identity check end with `turn.failed` and the code `invalid_command`.
+  - `docs/secrets.md:156` already accepts that a short secret value of a run also masks each unrelated copy of the same text.
+- **Problem:** The registration of MCP values has no minimum length, so an ordinary short value becomes a masked value. With the MCP `env` entry `PYTHONUNBUFFERED` set to `1`, the filter registers `1`, and the message ID `msg-1` fails the identity check. The turn then fails with `invalid_command`.
+- **Impact if no action:** One short value fails each later turn of every thread whose ID holds it, until the runner process ends. Events and logs also lose each copy of that value to `[redacted]`.
+- **Root question:** Which MCP `env` and `headers` values must the output filter mask?
+- **Options:**
+  - **D.** Register an MCP `env` or `headers` value only when it has at least 8 characters. Ordinary switch values, such as `1`, `true`, `debug`, or `utf-8`, are shorter, and API keys and bearer tokens are far longer. Count characters as Unicode scalar values, as the token rule of the filter does. Add MCP values and the minimum to the list of masked values in `docs/secrets.md`. Add the accepted risk that a shorter MCP value stays unmasked. Effort: Small.
+  - **E.** Add a field to each MCP server entry that names the `env` and `headers` entries that hold secrets, and register only those values. This changes the `turn` command and gives the backend a new duty. Effort: Medium.
+- **Left out:**
+  - Registering no MCP value fails the goal, because a credential in an MCP header, such as an `Authorization` value, then reaches events and logs unmasked.
+  - Registering only values whose names look secret, such as names that end in `_TOKEN`, fails the goal, because a credential under another name stays unmasked.
+  - Skipping the identity check fails the goal, because each event of the turn then carries a changed ID.
+- **Wider fix:** E. The backend then marks each secret, so that no ordinary value of any length becomes a masked value.
+- **Previous examples:** `docs/secrets.md:156` records the same effect for the secret values of a run, as an accepted risk.
+- **Related:**
+  - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. D lowers the number of registered values, and the work of the matcher of that item grows with each registered value.
+- **Recommendation:** D. A minimum of 8 characters removes the failure of the example with no wire change. E best protects the codebase, because the backend then names each secret.
+- **Action:** ask the user, because D adds a rule to `docs/secrets.md` for which values the filter masks, and no requirement covers MCP values now.

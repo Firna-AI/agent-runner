@@ -1,9 +1,9 @@
 //! Command-line entry point for the agent runner.
 
 mod connection;
+mod git_credential;
 mod update;
 
-use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use runner_core::protocol::handshake::Release;
 use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
+use runner_stats::SystemStats;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::connection::ConfiguredConnector;
@@ -35,6 +36,11 @@ enum Command {
         #[arg(long = "config")]
         settings: PathBuf,
     },
+    /// Supply the current turn's GitHub credential.
+    GitCredential {
+        /// Git helper operation or `token` for the GitHub CLI.
+        operation: String,
+    },
     /// Check for or apply a signed release.
     Update(UpdateArgs),
 }
@@ -48,17 +54,18 @@ fn main() -> ExitCode {
         eprintln!("[runner-cli] could not start the async runtime");
         return ExitCode::FAILURE;
     };
-    let result = runtime.block_on(async {
-        match cli.command {
-            Command::Run { settings } => exit(run(settings).await),
-            Command::Update(args) => exit(update::execute(args).await),
+    let exit = match cli.command {
+        Command::Run { settings } => exit(runtime.block_on(run(settings))),
+        Command::GitCredential { operation } => {
+            exit(runtime.block_on(git_credential::run(&operation)))
         }
-    });
+        Command::Update(args) => exit(runtime.block_on(update::execute(args))),
+    };
     runtime.shutdown_background();
-    result
+    exit
 }
 
-fn exit(result: Result<(), impl Display>) -> ExitCode {
+fn exit(result: Result<(), impl std::fmt::Display>) -> ExitCode {
     if let Err(error) = result {
         eprintln!("{error}");
         return ExitCode::FAILURE;
@@ -78,8 +85,15 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     let settings = load_settings(&path).await?;
     settings.validate()?;
     let shutdown = shutdown()?;
+    let git_credentials = runner_sidecar::git::client::Client::new()
+        .ok()
+        .map(|client| Arc::new(git_credential::Gateway(client)) as _);
+    let services = Services {
+        git_credentials,
+        stats: Arc::new(SystemStats::default()),
+        ..Services::default()
+    };
     let release = release();
-    let services = Services::default();
     #[cfg(target_os = "linux")]
     let (settings, services) = {
         let mut settings = settings;

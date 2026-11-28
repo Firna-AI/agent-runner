@@ -13,9 +13,9 @@ use runner_core::{
 use runner_receiver::MemoryStore;
 use tokio::sync::{Semaphore, mpsc};
 
-use crate::support::{Host, ScriptedDriver, begin_stdio, bounded, event, ready, send, turn};
+use crate::support::{ScriptedDriver, begin_stdio, bounded, event, ready, send, turn};
 
-use super::{ManualClock, ObservedUpdater, timer};
+use super::{ObservedUpdater, timer, with_clock};
 
 use crate::support::Call;
 
@@ -30,14 +30,14 @@ async fn idle_swap_drains_then_reconnects_once_after_unchanged_apply() {
         checks: AtomicUsize::new(0),
     });
     let (driver, mut starts) = ScriptedDriver::new();
-    let host = Host::with_clock(
+    let host = with_clock(
         Arc::new(MemoryDisk::default()),
         Services {
             driver,
             updater: updater.clone(),
             ..Services::default()
         },
-        Some(Arc::new(ManualClock(clock))),
+        clock,
         |_| {},
     );
     let store = Arc::new(MemoryStore::default());
@@ -114,7 +114,7 @@ async fn idle_swap_drains_then_reconnects_once_after_unchanged_apply() {
 async fn inherited_stdio_keeps_staged_releases_for_the_next_start() {
     let (clock, mut timers) = mpsc::unbounded_channel();
     let (calls, _observed) = mpsc::unbounded_channel();
-    let host = Host::with_clock(
+    let host = with_clock(
         Arc::new(MemoryDisk::default()),
         Services {
             updater: Arc::new(ObservedUpdater {
@@ -125,7 +125,7 @@ async fn inherited_stdio_keeps_staged_releases_for_the_next_start() {
             }),
             ..Services::default()
         },
-        Some(Arc::new(ManualClock(clock))),
+        clock,
         |_| {},
     );
     let (_reader, _writer) = begin_stdio(&host).await;
@@ -180,14 +180,14 @@ async fn fatal_periodic_warning_failure_stops_the_active_agent() {
         disk: MemoryDisk::default(),
         fail: AtomicBool::new(false),
     });
-    let host = Host::with_clock(
+    let host = with_clock(
         disk.clone(),
         Services {
             driver,
             updater: Arc::new(PeriodicFailure(AtomicBool::new(false))),
             ..Services::default()
         },
-        Some(Arc::new(ManualClock(clock))),
+        clock,
         |_| {},
     );
     let periodic = timer(&mut timers, 600).await;
@@ -213,4 +213,54 @@ async fn fatal_periodic_warning_failure_stops_the_active_agent() {
         host.result().await,
         Err(Error::Disk(DiskError::Write))
     ));
+}
+
+#[tokio::test]
+async fn periodic_stats_do_not_extend_the_idle_update_interval() {
+    let (clock, mut timers) = mpsc::unbounded_channel();
+    let (calls, mut observed) = mpsc::unbounded_channel();
+    let host = with_clock(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            updater: Arc::new(ObservedUpdater {
+                trial: false,
+                calls,
+                finished_check: Semaphore::new(0),
+                checks: AtomicUsize::new(0),
+            }),
+            ..Services::default()
+        },
+        clock,
+        |settings| settings.stats.interval_seconds = 30,
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    assert_eq!(bounded(observed.recv()).await, Some(super::Call::Check));
+    assert_eq!(
+        bounded(observed.recv()).await,
+        Some(super::Call::Welcome(vec![PROTOCOL_VERSION]))
+    );
+    let (mut stats, mut idle) = (None, None);
+    while stats.is_none() || idle.is_none() {
+        let request = bounded(timers.recv()).await.unwrap();
+        if request.fire.is_closed() {
+            continue;
+        }
+        match request.seconds {
+            30 => stats = Some(request.fire),
+            120 => idle = Some(request.fire),
+            _ => {}
+        }
+    }
+    stats.unwrap().send(()).unwrap();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::StatsUpdated(_)
+    ));
+    idle.unwrap()
+        .send(())
+        .expect("the periodic sample preserves the idle timer");
+    assert_eq!(bounded(observed.recv()).await, Some(super::Call::Swap));
+    assert!(bounded(backend.next()).await.is_none());
+    host.shutdown().await;
 }

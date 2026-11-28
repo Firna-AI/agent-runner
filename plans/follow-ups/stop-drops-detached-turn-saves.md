@@ -1,0 +1,38 @@
+# Stop drops the results of detached turn saves
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 130. The round 2 check set the severity to Medium. It moved the whole fix after the merge as option B, with the pending receipt set of option A built in. It also found the unreported conversation reference save.
+- **Location:** `crates/runner-core/src/runtime/turn.rs:107`, the `until_stopped` call around the running turn in `TurnWorker::run`. `crates/runner-core/src/runtime/turn.rs:114` and `:121`, the close of the agent and its receipts. `crates/runner-core/src/runtime/turn.rs:211`, the conversation reference save in `Running::event`. `crates/runner-core/src/state/journal.rs:119`, the spawned save in `Journal::transact`. `crates/runner-core/src/runtime/steering.rs:149` and `:193`, `Inputs::receipt`. `crates/runner-core/src/runtime/steering.rs:140`, the message ID save in `Inputs::feed`. `crates/runner-core/tests/scenarios/connection_pressure.rs:67`. `docs/turns-and-agents.md:110`.
+- **Reason:** Option B changes turn supervision beyond receipt handling, and the defect needs a failed save while Stop arrives.
+
+- **Terms:**
+  - **Read receipt:** a `notice.read` event that tells the backend that the agent took in an app note.
+  - **Journal:** the serial writer of the state file of the runner.
+  - **Detached save:** a journal save that goes on in its own task after Stop drops the turn code that waits for it.
+- **Background:**
+  - The runner sends `notice.read` for each note that the agent took in, before the end of its turn, as `docs/turns-and-agents.md:110` says. A note with no `notice.read` at the end of its turn is not read, and the backend can send it again.
+  - `Journal::transact` runs each save in its own task. A caller that stops waiting does not cancel the save, and the result goes nowhere.
+  - On Stop, `until_stopped` drops the running turn, while a save that the turn started goes on.
+  - After Stop, the worker closes the agent. The close returns only the receipts that the agent has not reported yet, and the worker saves those.
+  - `Inputs::receipt` forgets the taken notes of a receipt only after its save succeeds.
+  - `Inputs::feed` saves each message ID that the agent takes, and the end lists the saved IDs in `userMessageIds`.
+  - The test `stop_closes_the_agent_through_a_blocked_confirm_and_full_inbox_without_a_second_receipt` blocks a receipt save while Stop arrives, and then lets the save succeed.
+- **Problem:** When Stop wins during a save that then fails, the turn has already dropped the result. A probe got a stopped end and `Ok(())` after one failed receipt save, with no receipt. The conversation reference save and the message ID save have the same shape, so their failures go unreported too.
+- **Impact if no action:** The backend can send a note again, because it believes that the agent never read it. A later turn can resume without the conversation of this turn, and the end can omit a message ID from `userMessageIds`.
+- **Root question:** How can Stop close the agent promptly and still account for every read receipt and every other save that the turn started?
+- **Options:**
+  - **A.** Keep receipt IDs pending until their save succeeds. Retry pending IDs during close, and use the existing durable deduplication. It covers only receipts, so the other detached saves stay unchecked. Effort: Small.
+  - **B.** Stop the agent independently of event persistence. After Stop, one finalizer waits for the detached saves of the turn. It saves the pending read receipts of A before the end, and it reports a failed detached save. This changes turn supervision. Effort: Medium.
+  - **C.** Queue observed events with an ordered completion barrier for each turn. This changes how all turn events reach durable storage. Effort: Large.
+- **Left out:** Asking the driver to repeat every receipt on close puts recovery on a component that cannot see the result of the journal.
+- **Wider fix:** B. It keeps Stop responsive and keeps the result of each accepted save.
+- **Previous examples:** Commit `7f67c8d` covered saving read receipts once and retrying unread notes, in the test `note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur` of `crates/runner-core/tests/scenarios/output/steering.rs`.
+- **Related:**
+  - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
+  - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. `Inputs::receipt` writes `read_notices`, a resend guard that options A, D, and E of that item retire.
+  - `plans/follow-ups/stalled-save-buffers-commands-without-limit.md`: same code. Its blocked-save test is the setup of this defect, so it can hold the regression case with a failed save.
+  - `plans/follow-ups/files-unavailable-cases-omit-stops.md`: same code. Option B changes the stopped ends of `TurnWorker::run`, which decide which ends carry `filesUnavailable`.
+  - `plans/follow-ups/turn-token-works-after-its-turn.md`: same code. The finalizer of option B is a place for the revoke call of option B of that item.
+- **Recommendation:** B, with the pending receipt set of A built in. A alone leaves the other detached saves, such as the conversation reference, unchecked.
+- **Action:** fix after merge, apply B, because B changes turn supervision beyond receipt handling.

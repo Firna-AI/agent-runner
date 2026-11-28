@@ -1,0 +1,32 @@
+# Unrelated fields can hide a refused turn end
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, option B of review finding 129, the wider fix split off the direct fix. Commit `a17f0f0` applied the direct fix, option A.
+- **Location:** `crates/runner-receiver/src/event_hints.rs:104`, `EventHints::from_wire`. `crates/runner-receiver/src/event_hints.rs:37`, `WireHints`. `crates/runner-receiver/src/event_hints.rs:139`, `WireHints::report`. `crates/runner-receiver/src/incoming.rs:108` and `:116`, in `Incoming::decode`. `crates/runner-receiver/src/incoming.rs:43`, `IncomingEvent::refused`. `crates/runner-receiver/src/reports.rs:78`, `Reports::refuse`. `docs/refusals.md:29`. `docs/protocol.md:20`.
+- **Reason:** Option B also changes how the receiver reads malformed events that already reach it, so the branch applied only the direct fix.
+
+- **Terms:**
+  - **Refusal marker:** the record that the receiver stores and confirms in place of an event that it refuses, with no payload.
+  - **Event hints:** the type of a refused event, the turn that it ends, and the report that it belongs to, held in `EventHints` of `event_hints.rs`.
+- **Background:**
+  - A refused `turn.completed` or `turn.failed` still ends its turn, as `docs/refusals.md:29` says. The receiver can end the turn only when it reads the turn identity from the event.
+  - A reader ignores each field that it does not know, as `docs/protocol.md:20` says. So the event decoder ignores the fields outside the format of each built-in event.
+  - Commit `a17f0f0` takes the hints of a refused event that decodes from the decoded event, with `EventHints::from_event`. Its tests `refused_completion_with_duplicate_report_keys_ends_the_turn` and `refused_ports_with_duplicate_report_keys_request_one_refresh` cover a repeated hint key.
+  - An event whose payload fails to decode still goes through `IncomingEvent::refused`, which reads its hints with `EventHints::from_wire`.
+  - A report hint gives `Reports::refuse` the report kind and the `refreshCommandId` of a refused report, so that it can open a repair.
+  - Each event type uses only some hint fields. `turn.completed` and `turn.failed` use `threadId` and `turnId`. `files.snapshot` uses `rootId`, `report`, `revision`, and `refreshCommandId`. `files.changed` uses `rootId`. `ports.updated` and `skills.updated` use `refreshCommandId`. Each other type uses only `type`.
+- **Problem:** `from_wire` reads one `WireHints` struct of seven fields for every event type: `type`, `threadId`, `turnId`, `rootId`, `report`, `revision`, and `refreshCommandId`. A repeated key of any of these fields fails the whole read, also when the event type does not declare that field. The hints then fall back to the type `unknown`, so a refused end leaves its turn open.
+- **Impact if no action:** The backend can wait for ever for an end that the runner already sent, and the confirmed refusal prevents a replay. A refused report that fails to decode and repeats an unrelated key also starts no repair.
+- **Root question:** How can a refused completion reliably end its turn whenever the turn identity is readable?
+- **Options:**
+  - **A.** Use the identity of the decoded event when payload validation refuses it. Add the duplicate-field case to the refusal test. Effort: Small. Commit `a17f0f0` applied this option.
+  - **B.** Read the refusal hints by event type. Read `type` first, then a struct that covers only the fields that this event type declares. Unrelated fields then cannot suppress the identity, also for an event whose payload fails to decode. Add a case for a `turn.completed` whose payload fails to decode and that repeats `report`. This changes how the receiver reads malformed events that already reach it. Effort: Medium.
+  - **C.** Return recoverable metadata from the protocol decoder, and use it throughout the receiver. This changes the decoder interface and both crates. Effort: Large.
+- **Left out:** Rejecting unknown fields breaks the protocol rule that a reader ignores each field that it does not know.
+- **Wider fix:** B. It keeps a readable identity also when the payload fails to decode.
+- **Previous examples:** Commit `fe36282` added coverage for a refused end that still closes its turn, in `crates/runner-receiver/tests/cases/turns.rs`. Commit `a17f0f0` added the repeated-key cases, in `crates/runner-receiver/tests/cases/turn_ends.rs` and `crates/runner-receiver/tests/cases/report_refusals.rs`.
+- **Related:**
+  - `plans/follow-ups/repairs-end-only-on-matching-replies.md`: same code. The `WireHints` read supplies the report hint that opens a repair, and that item decides when such a repair ends.
+- **Recommendation:** B. It protects the whole refusal path, also for an event whose payload fails to decode.
+- **Action:** fix after merge, apply B, because B also changes how the receiver reads malformed events that already reach it.

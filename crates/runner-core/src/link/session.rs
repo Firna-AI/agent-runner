@@ -8,7 +8,7 @@ use runner_protocol::handshake::{Hello, Welcome};
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::Error;
 use crate::runtime::Shared;
@@ -20,6 +20,7 @@ use super::negotiation::{Negotiated, Scope};
 pub(crate) enum Inbound {
     Welcome(Arc<Negotiated>),
     Command(IncomingCommand, Arc<Negotiated>),
+    TimedStats(Arc<Negotiated>, oneshot::Sender<()>),
 }
 
 pub(crate) struct Link {
@@ -143,6 +144,7 @@ impl Link {
                 result = self.write(&*transport, &scope.0, through, sent, &mut drain) => result,
                 result = &mut applied => return result.and(Err(Error::Task)),
                 result = self.read(&*transport, &scope.0, progress, shutdown_on_eof) => result,
+                never = self.shared.schedule_stats(&self.engine, &scope.0) => match never {},
             }
         };
         applied.await?;

@@ -6,7 +6,7 @@ use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::{ExtensionCommand, ExtensionEvent};
 use runner_protocol::files::reports::ReportRefresh;
 use runner_protocol::ids::CommandId;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::Error;
 use crate::link::Negotiated;
@@ -19,6 +19,7 @@ pub(super) enum ReportJob {
     Initial(Arc<Negotiated>),
     Refresh(ReportRefresh, Arc<Negotiated>),
     Stats,
+    TimedStats(Arc<Negotiated>, oneshot::Sender<()>),
     Extension(ExtensionCommand, Arc<Negotiated>),
 }
 
@@ -28,17 +29,23 @@ pub(super) async fn run_jobs(
     pending: watch::Sender<usize>,
 ) -> Result<(), Error> {
     while let Some(job) = jobs.recv().await {
+        let counts_as_command = !matches!(&job, ReportJob::TimedStats(..));
         match job {
             ReportJob::Initial(negotiated) => shared.initial_reports(negotiated).await?,
             ReportJob::Refresh(command, negotiated) => {
                 shared.file_reports(negotiated, Some(command)).await?
             }
             ReportJob::Stats => shared.stats().await?,
+            ReportJob::TimedStats(connection, finished) => {
+                shared.timed_stats(connection, finished).await?;
+            }
             ReportJob::Extension(command, negotiated) => {
                 shared.extension_command(&negotiated, command).await?
             }
         }
-        pending.send_modify(|count| *count -= 1);
+        if counts_as_command {
+            pending.send_modify(|count| *count -= 1);
+        }
     }
     Ok(())
 }
@@ -84,14 +91,6 @@ impl Shared {
                 Ok(Change::Save(()))
             })
             .await
-    }
-
-    async fn stats(&self) -> Result<(), Error> {
-        let now = self.services.clock.now()?;
-        match self.services.stats.read(&self.settings.roots, now).await {
-            Ok(stats) => self.emit(BuiltinEvent::StatsUpdated(stats)).await,
-            Err(_) => self.service_warning(None).await,
-        }
     }
 
     pub(super) async fn agent_start(

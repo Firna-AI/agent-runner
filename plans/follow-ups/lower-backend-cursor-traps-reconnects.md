@@ -1,0 +1,40 @@
+# A lower backend cursor traps reconnects
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 111. The round 1 check added options D and E.
+- **Location:** `crates/runner-core/src/state/outbox.rs:20`, `Journal::welcome`. `crates/runner-core/src/state/outbox.rs:74`, `State::confirm`. `crates/runner-core/src/state/outbox.rs:66`, `State::rotate`. `crates/runner-core/src/state/journal.rs:86`, in `Journal::next`. `crates/runner-receiver/src/store.rs:162`, in `RunnerState::apply`. `crates/runner-receiver/src/receiver.rs:154`. `docs/protocol.md:54`, `:171`, `:174`, and `:178`.
+- **Reason:** The protocol does not say whether a backend that lost confirmed events needs a restore or a fresh stream, and the user decides it.
+
+- **Terms:**
+  - **Cursor:** the highest event number that the backend stored with no gap, which a `welcome` gives in `confirmedThrough`.
+  - **Outbox:** the saved queue of numbered events that the backend has not confirmed, part of the state file.
+  - **Stream rotation:** the start of a new stream with a new ID and numbers from 1, after a `welcome` above the last event number.
+  - **Loss marker:** in option D, a stored record of the receiver that names the event numbers that the backend lost.
+  - **`runner.id`:** the setting that names the runner, which `hello` sends as `runnerId`, as `docs/protocol.md:54` says.
+- **Background:**
+  - The runner removes confirmed events from the outbox, and it keeps the highest confirmed number in its state file.
+  - A backend restored from an older snapshot can report a cursor below that number.
+  - The protocol defines stream rotation only for the opposite case, a cursor above the last event of the runner, as `docs/protocol.md:174` and `:178` say. A design call of 28 November 2026 chose that rotation, because the receiver already needs a fresh `hello` for a new stream.
+  - `State::rotate` clears the outbox and the report revisions when it starts a new stream.
+  - `State::confirm` changes nothing for a number at or below the saved confirmation.
+  - `Journal::next` counts from the saved confirmation, so the writer starts at the first event that the outbox still holds.
+  - The receiver closes the connection at an event number above its cursor plus 1, as `docs/protocol.md:171` says.
+- **Problem:** The runner accepts the lower cursor and starts with the first event that it still holds. With a saved confirmation of 5 and a `welcome` at 3, it sends event 6 while the receiver expects 4. The receiver closes the connection at the gap, and a reproduction met the same gap on three reconnects in a row.
+- **Impact if no action:** The restored backend cannot receive new turns or reports from the existing state of the runner. Each event that is still queued stays undelivered.
+- **Root question:** How does delivery resume when the backend no longer holds events it previously confirmed?
+- **Options:**
+  - **A.** Stop the reconnect loop with a diagnostic that identifies the cursor mismatch. Keep the outbox for recovery against the correct backend state. Effort: Small.
+  - **B.** Define a fresh-stream recovery path that carries the unconfirmed events forward in order. Specify how the backend handles previously confirmed events and turn identities. B needs a rotation that keeps the outbox, because `State::rotate` clears it today. Effort: Medium.
+  - **C.** Have both peers exchange the range that they can replay, and agree on a repair before they open a session. This changes the handshake. Effort: Large.
+  - **D.** Let the receiver accept a gap at the first event of a connection, and store a loss marker for the missing numbers. This changes the gap rule of `docs/protocol.md:171`, and the backend loses the events of the gap for good. Effort: Medium.
+  - **E.** Keep confirmed events in the runner until the backend says that a backup holds them. This grows the state file until that report, and it adds a backup report to the protocol. Effort: Large.
+- **Left out:** Sending the later events unchanged repeats the same gap. Lowering the local cursor cannot rebuild events that the runner already removed.
+- **Wider fix:** C. It makes incompatible replay positions explicit before either peer starts delivery.
+- **Previous examples:** Commit `8d0f669` recorded the rotation for a backend cursor ahead of restored runner state. The scenario `restart_rotation_checks_the_old_counter_before_numbering_recovery_ends` in `crates/runner-core/tests/scenarios/link.rs` covers that case.
+- **Related:**
+  - `plans/follow-ups/withheld-optional-event-blocks-later-events.md`: same code. Option B here and option F there both need one rotation that carries unconfirmed events into a new stream.
+  - `plans/follow-ups/stdio-cannot-rotate-the-stream.md`: work that waits for the answer. Option B starts a fresh stream, and a stdio host can take a fresh stream only as that item decides.
+  - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: options that conflict. A backend restored from an older snapshot can lose the ended turn statuses that option D of that item relies on.
+- **Recommendation:** B. It can resume delivery for the events that the runner still holds. It also frees a runner that moves to a new backend or gets a new `runner.id`. C best protects later recovery paths.
+- **Action:** ask the user, because the protocol leaves open whether to require backend restoration or allow a fresh stream after confirmed history is lost.

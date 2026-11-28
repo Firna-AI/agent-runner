@@ -1,6 +1,7 @@
 //! Route commands to independent turn workers and ordered service jobs.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::pending;
 use std::sync::Arc;
 
 use runner_protocol::ids::{ThreadId, TurnId};
@@ -92,9 +93,16 @@ impl Engine {
         jobs: &ServiceJobs,
         activity: &mut watch::Receiver<usize>,
     ) -> Result<(), Error> {
+        let shared = self.shared.clone();
+        let mut idle = None;
         loop {
             let busy = *activity.borrow_and_update() != 0;
-            let idle = !busy && self.active.is_empty() && inbox.is_empty();
+            if busy || !self.active.is_empty() {
+                idle = None;
+            } else {
+                idle.get_or_insert_with(|| Box::pin(shared.idle_update()));
+            }
+            let try_swap = idle.is_some() && inbox.is_empty();
             tokio::select! {
                 _ = &mut *shutdown => return Ok(()),
                 _ = stopped(stop) => return Ok(()),
@@ -113,13 +121,26 @@ impl Engine {
                 }
                 inbound = inbox.recv() => match inbound {
                     Some(Inbound::Welcome(negotiated)) => {
+                        idle = None;
                         jobs.send(ReportJob::Initial(negotiated))?;
                     }
-                    Some(Inbound::Command(command, negotiated)) => self.command(command, negotiated, jobs).await?,
+                    Some(Inbound::Command(command, negotiated)) => {
+                        idle = None;
+                        self.command(command, negotiated, jobs).await?;
+                    }
+                    Some(Inbound::TimedStats(connection, finished)) => {
+                        jobs.queue.send(ReportJob::TimedStats(connection, finished)).or(Err(Error::Task))?;
+                    }
                     None => return Ok(()),
                 },
                 _ = async { let _ = activity.wait_for(|&count| count == 0).await; }, if busy => {},
-                result = self.shared.idle_update(), if idle => {
+                result = async {
+                    match &mut idle {
+                        Some(timer) => timer.await,
+                        None => pending().await,
+                    }
+                }, if try_swap => {
+                    idle = None;
                     result?;
                     if inbox.is_empty() {
                         inbox.close();

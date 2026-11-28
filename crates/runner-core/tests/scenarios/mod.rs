@@ -8,6 +8,7 @@ mod link;
 mod output;
 mod reconnect_logs;
 mod services;
+mod stats;
 mod validation;
 
 #[cfg(target_os = "linux")]

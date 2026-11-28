@@ -11,9 +11,9 @@ use runner_core::{
 };
 use tokio::sync::{Semaphore, mpsc};
 
-use crate::support::{Host, bounded, builtin, read, welcome};
+use crate::support::{bounded, builtin, read, welcome};
 
-use super::{ManualClock, take_timer, timer};
+use super::{take_timer, timer, with_clock};
 
 struct HeldSave {
     disk: MemoryDisk,
@@ -74,13 +74,13 @@ async fn a_new_welcome_blocks_idle_readiness_until_its_protocols_are_recorded() 
         entered: Semaphore::new(0),
         release: Semaphore::new(0),
     });
-    let host = Host::with_clock(
+    let host = with_clock(
         disk.clone(),
         Services {
             updater: Arc::new(UpdateReadiness { staged, accepted }),
             ..Services::default()
         },
-        Some(Arc::new(ManualClock(clock))),
+        clock,
         |_| {},
     );
     let first = host.pipe();

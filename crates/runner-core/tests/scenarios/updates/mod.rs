@@ -17,7 +17,8 @@ use runner_core::protocol::handshake::{Capability, KnownCapability, ProtocolVers
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::wire::Timestamp;
 use runner_core::{
-    Clock, Error, MemoryDisk, ServiceError, Services, SwapError, UpdateError, Updater, async_trait,
+    Clock, Disk, Error, MemoryDisk, ServiceError, Services, Settings, SwapError, UpdateError,
+    Updater, async_trait,
 };
 use runner_receiver::MemoryStore;
 use tokio::io::AsyncWriteExt;
@@ -102,6 +103,18 @@ impl Clock for ManualClock {
     }
 }
 
+fn with_clock(
+    disk: Arc<dyn Disk>,
+    services: Services,
+    clock: mpsc::UnboundedSender<Timer>,
+    configure: impl FnOnce(&mut Settings),
+) -> Host {
+    Host::configure_services(disk, services, |settings, services| {
+        services.clock = Arc::new(ManualClock(clock));
+        configure(settings);
+    })
+}
+
 async fn timer(timers: &mut mpsc::UnboundedReceiver<Timer>, seconds: u64) -> oneshot::Sender<()> {
     take_timer(timers, seconds).await.fire
 }
@@ -166,7 +179,7 @@ impl Updater for ObservedUpdater {
 async fn trial_exits_after_its_configured_deadline_without_welcome() {
     let (clock, mut timers) = mpsc::unbounded_channel();
     let (calls, mut observed) = mpsc::unbounded_channel();
-    let host = Host::with_clock(
+    let host = with_clock(
         Arc::new(MemoryDisk::default()),
         Services {
             updater: Arc::new(ObservedUpdater {
@@ -177,7 +190,7 @@ async fn trial_exits_after_its_configured_deadline_without_welcome() {
             }),
             ..Services::default()
         },
-        Some(Arc::new(ManualClock(clock))),
+        clock,
         |settings| settings.update.confirm_seconds = 37,
     );
     let pipe = host.pipe();

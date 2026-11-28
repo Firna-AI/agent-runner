@@ -187,6 +187,8 @@ pub trait Reporter: Send + Sync {
 pub struct Services {
     /// The driver for agent turns.
     pub driver: Arc<dyn AgentDriver>,
+    /// The GitHub credential gateway used by the private runner server.
+    pub git_credentials: Option<Arc<dyn crate::git_credentials::Gateway>>,
     /// File and optional report implementation.
     pub files: Arc<dyn FileReporter>,
     /// Resource sample implementation.
@@ -205,6 +207,7 @@ impl Default for Services {
     fn default() -> Self {
         Self {
             driver: Arc::new(FakeDriver),
+            git_credentials: None,
             files: Arc::new(UnavailableReports),
             stats: Arc::new(UnavailableReports),
             updater: Arc::new(UnavailableReports),

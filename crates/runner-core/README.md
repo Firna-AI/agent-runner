@@ -8,6 +8,7 @@ drivers.
 - Persist numbered events and turn state, and recover unfinished turns.
 - Route ordered input, priority Stop, and app notes to agent sessions.
 - Mask credentials before saving output and negotiate adopter extensions.
+- Serve approved secret runs and backend tools for each agent process.
 
 ## What This Crate Does
 
@@ -30,6 +31,15 @@ revisions and refresh command IDs.
 `Reporter` handles negotiated extension commands, initial reports, and
 the agent-start hook. `OutputFilter` retains registered tokens and secret
 values in memory for the life of the run.
+
+Register `AgentStart::runner_mcp` under `RunnerMcp::NAME` when starting an
+agent. Launch the MCP server using `command()` and `args()`. Export the
+variables from `env()` to the agent process and its MCP subprocess. Keep
+the process key in the environment. Pass the agent's final environment to
+`set_agent_environment()` before spawning. The runner uses that snapshot
+for approved commands. Use `socket_path()` when a driver needs to mount
+or forward the private socket. Embedders can set the MCP executable with
+`Runtime::with_mcp_program`.
 
 An embedding host can set `Services::git_credentials` to relay the
 turn's GitHub credential request to the sidecar. A private runner server
@@ -54,6 +64,8 @@ cargo test --locked -p runner-core
 
 - [Runtime](src/runtime/mod.rs) composes a runner and handles shutdown.
 - [Agent driver and session](src/agent.rs) define provider input and output.
+- [Runner MCP configuration](src/secrets/config.rs) supplies the executable, socket, and process key to drivers.
+- [Secret and tool service](src/secrets/service.rs) correlates socket calls with backend answers.
 - [Journal](src/state/journal.rs) commits state and outbox changes together.
 - [Service traits](src/services.rs) define clocks, connectors, reports, and extension hooks.
 - [Git credentials](src/git_credentials/mod.rs) relay the authenticated

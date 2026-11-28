@@ -32,7 +32,8 @@ The runner:
 
 The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-receiver` are built. `runner-core` and `agent-runner run` support
-an in-process fake agent. `runner-sidecar` serves the credential gateway
+an in-process fake agent. `agent-runner mcp` serves approved secret runs
+and backend tools. `runner-sidecar` serves the credential gateway
 for Claude, Codex, and GitHub. `runner-stats` supplies resource
 measurements on Linux and macOS. `runner-update` supports signed Linux
 releases.

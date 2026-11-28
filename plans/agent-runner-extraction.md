@@ -454,6 +454,26 @@ depends on `runner-core`.
 - The runner runs one command with the values in its environment. It adds
   the values to the output filter, and returns the masked output.
 - The state file never holds a value.
+- My call, 28 November 2026. Use one owner-only Unix socket per runner
+  and a random key per process. Store the tools of its starting `welcome`
+  with the key. A reconnect can answer an existing call.
+- My call, 28 November 2026. The driver records the agent environment
+  at startup. That fixes the environment used for each approval. A fresh
+  shell process group lets turn closure signal the shell and its children.
+- My call, 28 November 2026. Refuse a secret command if the output filter
+  would change its text. The backend must see the exact text that can run.
+  Use the requested names to select values from a grant.
+- My call, 28 November 2026. Return the secret result fields as JSON text
+  in MCP content. Use `expired` when the turn closes during a wait, and
+  `denied` when a grant lacks a usable value.
+- My call, 28 November 2026. Expose typed answer methods on `CommandSender`.
+  The backend supplies command IDs so it can retry an answer with the same ID.
+- My call, 28 November 2026. Signal Stop directly for an already tracked
+  turn. A short masking value can match part of an identifier that the
+  runner admitted before the grant.
+- My call, 28 November 2026. Use an unconstrained object schema when
+  masking would change a backend tool's input schema. The tool stays
+  discoverable and the backend still receives arguments for validation.
 
 ### Files and stats
 
@@ -677,11 +697,16 @@ Depends on: 6
 
 Depends on: 6
 
-- [ ] Add `agent-runner mcp` and its private socket to the runner.
-- [ ] Add `secret.request`, `secret.grant`, and `secret.deny`.
-- [ ] Run the command, mask its output, and return it to the agent.
-- [ ] Add secret approvals to the receiver.
-- [ ] Relay the backend tools over `tool.call` and `tool.result` (F30).
+- [x] Add `agent-runner mcp` and its private socket to the runner.
+      Branch: `calummoore/secrets-approved-runs-and-backend-tools-f56z`.
+- [x] Add `secret.request`, `secret.grant`, and `secret.deny`.
+      Branch: `calummoore/secrets-approved-runs-and-backend-tools-f56z`.
+- [x] Run the command, mask its output, and return it to the agent.
+      Branch: `calummoore/secrets-approved-runs-and-backend-tools-f56z`.
+- [x] Add secret approvals to the receiver.
+      Branch: `calummoore/secrets-approved-runs-and-backend-tools-f56z`.
+- [x] Relay the backend tools over `tool.call` and `tool.result` (F30).
+      Branch: `calummoore/secrets-approved-runs-and-backend-tools-f56z`.
 - [x] Drop a backend tool with an invalid name from `welcome`, and send
       `runner.warning`.
 

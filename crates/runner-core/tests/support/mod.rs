@@ -1,5 +1,6 @@
 //! In-process pipe connections and a host for tagged runner scenarios.
 
+mod clock;
 mod driver;
 mod raw;
 
@@ -20,14 +21,16 @@ use runner_core::protocol::turns::{
 use runner_core::protocol::wire::Timestamp;
 use runner_core::transport::{Transport, stdio};
 use runner_core::{
-    Clock, Connected, Connector, Disk, Error, RootSettings, Runner, RunnerSettings, Runtime,
-    Services, Settings, StatsSettings, async_trait,
+    Connected, Connector, Disk, Error, RootSettings, Runner, RunnerSettings, Runtime, Services,
+    Settings, StatsSettings, async_trait,
 };
 use runner_receiver::{Acceptance, MemoryStore, Received, Receiver, StoredEvent, WelcomeOptions};
 use tokio::io::{DuplexStream, WriteHalf, duplex, sink, split};
-use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+
+use self::clock::TestClock;
 
 pub(crate) use self::driver::{Call, ScriptedDriver};
 pub(crate) use self::raw::{
@@ -47,20 +50,6 @@ impl Connector for Pipes {
             .recv()
             .await
             .ok_or(Error::Disconnected)?
-    }
-}
-
-struct TestClock(Semaphore);
-
-#[async_trait]
-impl Clock for TestClock {
-    fn now(&self) -> Result<Timestamp, Error> {
-        Ok(Timestamp::from_millis(123)?)
-    }
-    async fn sleep(&self, _: Duration) {
-        if let Ok(permit) = self.0.acquire().await {
-            permit.forget();
-        }
     }
 }
 
@@ -102,7 +91,7 @@ impl Host {
         mut services: Services,
         configure: impl FnOnce(&mut Settings, &mut Services),
     ) -> Self {
-        let clock = Arc::new(TestClock(Semaphore::new(0)));
+        let clock = Arc::new(TestClock::new());
         services.clock = clock.clone();
         let (pipes, input) = mpsc::unbounded_channel();
         let connector = Arc::new(Pipes(Mutex::new(input)));
@@ -190,7 +179,11 @@ impl Host {
     }
 
     pub(crate) fn allow_reconnect(&self) {
-        self.clock.0.add_permits(1);
+        self.clock.resume();
+    }
+
+    pub(crate) fn advance_clock_to(&self, time: Timestamp) {
+        self.clock.advance_to(time);
     }
 
     pub(crate) async fn crash(self) {

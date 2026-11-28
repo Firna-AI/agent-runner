@@ -10,6 +10,7 @@ use runner_protocol::turns::{Agent, McpServer, TurnCommand};
 use crate::agent::{AgentInput, AgentStart, Conversation};
 use crate::error::{AgentError, DiskError, Error};
 use crate::link::Negotiated;
+use crate::secrets::RunnerMcp;
 use crate::state::{Change, OpenTurn, ThreadRecord, TurnRecord};
 
 use super::Shared;
@@ -83,7 +84,7 @@ impl Shared {
         };
 
         let mut mcp_servers = command.mcp_servers.unwrap_or_default();
-        if mcp_servers.remove("agent-runner").is_some() {
+        if mcp_servers.remove(RunnerMcp::NAME).is_some() {
             self.warn(
                 "reserved_mcp_server",
                 "The runner server name is reserved.",
@@ -105,6 +106,7 @@ impl Shared {
             commit_author: command.commit_author,
             mcp_servers,
             tools: negotiated.tools.clone(),
+            runner_mcp: self.tools.config(),
             credential: command.credential,
             settings: Arc::new(self.settings.agents.clone()),
         };

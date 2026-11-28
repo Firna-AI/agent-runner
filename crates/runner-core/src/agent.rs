@@ -14,6 +14,7 @@ use runner_protocol::turns::{AgentChoice, CommitAuthor, McpServer, Notice, UserM
 use serde::{Deserialize, Serialize};
 
 use crate::error::AgentError;
+use crate::secrets::RunnerMcp;
 use crate::settings::AgentSettings;
 
 /// Starts agent sessions. A cancelled start must tear down any partial process.
@@ -62,6 +63,8 @@ pub struct AgentStart {
     pub mcp_servers: BTreeMap<String, McpServer>,
     /// The backend tools negotiated on this connection.
     pub tools: Arc<[BackendTool]>,
+    /// Launch settings and process-local authentication for the runner server.
+    pub runner_mcp: RunnerMcp,
     /// The gateway and turn credential held in memory for the session.
     pub credential: TurnCredential,
     /// Program and input settings.

@@ -149,6 +149,7 @@ async fn welcome_drops_invalid_tools_and_warns_once_before_the_agent_uses_the_va
     reply["tools"] = json!([
         {"name":"bad name", "description":"private offer", "inputSchema":{}},
         {"name":"lookup", "description":"Find a record.", "inputSchema":{}},
+        {"name":"run_with_secrets", "description":"Reserved.", "inputSchema":{}},
         {"name":"bad/schema", "description":"private offer", "inputSchema":{}}
     ]);
     send_line(&mut writer, reply.to_string().as_bytes()).await;

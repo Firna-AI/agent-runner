@@ -10,6 +10,7 @@ use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
 use runner_protocol::ids::StreamId;
 
 use crate::error::Error;
+use crate::secrets::SECRET_TOOL;
 
 pub(crate) struct Negotiated {
     pub(crate) stream: StreamId,
@@ -21,7 +22,11 @@ pub(crate) struct Negotiated {
 }
 
 impl Negotiated {
-    pub(crate) fn new(hello: &Hello, welcome: Welcome, dropped_tools: bool) -> Result<Self, Error> {
+    pub(crate) fn new(
+        hello: &Hello,
+        mut welcome: Welcome,
+        dropped_tools: bool,
+    ) -> Result<Self, Error> {
         if welcome.stream_id != hello.stream_id
             || welcome.protocol_version != hello.protocol_version
             || !welcome
@@ -38,6 +43,11 @@ impl Negotiated {
         {
             return Err(Error::Welcome);
         }
+        let tool_count = welcome.tools.len();
+        welcome
+            .tools
+            .retain(|tool| tool.name.as_str() != SECRET_TOOL);
+        let dropped_tools = dropped_tools || welcome.tools.len() != tool_count;
         Ok(Self {
             stream: welcome.stream_id,
             capabilities: welcome

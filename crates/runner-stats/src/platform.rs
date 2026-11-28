@@ -3,6 +3,8 @@
 use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
 use runner_core::protocol::stats::StatsSource;
 
@@ -37,6 +39,7 @@ pub(super) enum CpuCounter {
     Cgroup {
         scope: PathBuf,
         usage_micros: u64,
+        observed_at: Duration,
     },
     Host {
         busy: u64,

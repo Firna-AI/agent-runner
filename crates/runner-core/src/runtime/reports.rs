@@ -34,10 +34,9 @@ pub(super) async fn run_jobs(
             ReportJob::Refresh(command, negotiated) => {
                 shared.file_reports(negotiated, Some(command)).await?
             }
-            ReportJob::Stats => shared.stats(None).await?,
+            ReportJob::Stats => shared.stats().await?,
             ReportJob::TimedStats(connection, finished) => {
-                shared.stats(Some(connection)).await?;
-                let _ = finished.send(());
+                shared.timed_stats(connection, finished).await?;
             }
             ReportJob::Update => {
                 if shared.services.updater.check().await.is_err() {
@@ -70,7 +69,7 @@ impl Shared {
         if !negotiated.open() {
             return Ok(());
         }
-        self.stats(None).await?;
+        self.stats().await?;
         for reporter in &self.services.extensions {
             let name = reporter.name();
             if negotiated.open() && negotiated.active(name.as_str()) {

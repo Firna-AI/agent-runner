@@ -6,9 +6,9 @@ use runner_core::protocol::stats::StatsSource;
 
 use crate::platform::{CpuCounter, Machine};
 
-use super::TextFiles;
+use super::LinuxSource;
 
-pub(super) fn read(files: &dyn TextFiles) -> Option<Machine> {
+pub(super) fn read(files: &dyn LinuxSource) -> Option<Machine> {
     let groups = files.read(Path::new("/proc/self/cgroup"))?;
     let group = groups.lines().find_map(|line| line.strip_prefix("0::"))?;
     let group = absolute_path(group)?;
@@ -21,10 +21,11 @@ pub(super) fn read(files: &dyn TextFiles) -> Option<Machine> {
     let leaf = mount.join(group.strip_prefix(root).ok()?);
     let cpu = files
         .read(&leaf.join("cpu.stat"))
-        .and_then(|text| usage_micros(&text))
+        .and_then(|text| usage_micros(&text, group == Path::new("/")))
         .map(|usage_micros| CpuCounter::Cgroup {
             scope: leaf.clone(),
             usage_micros,
+            observed_at: files.monotonic(),
         });
     let memory_used = files
         .read(&leaf.join("memory.current"))
@@ -98,10 +99,21 @@ fn absolute_path(path: &str) -> Option<PathBuf> {
         .then(|| path.to_owned())
 }
 
-fn usage_micros(text: &str) -> Option<u64> {
+fn usage_micros(text: &str, namespace_root: bool) -> Option<u64> {
+    // Older kernels include steal time in the root cgroup's usage_usec.
+    if namespace_root
+        && let Some(executed) = cpu_stat_field(text, "user_usec")
+            .and_then(|user| user.checked_add(cpu_stat_field(text, "system_usec")?))
+    {
+        return Some(executed);
+    }
+    cpu_stat_field(text, "usage_usec")
+}
+
+fn cpu_stat_field(text: &str, name: &str) -> Option<u64> {
     text.lines().find_map(|line| {
         let mut fields = line.split_whitespace();
-        (fields.next()? == "usage_usec")
+        (fields.next()? == name)
             .then(|| fields.next()?.parse().ok())
             .flatten()
     })

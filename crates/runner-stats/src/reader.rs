@@ -1,6 +1,8 @@
 //! The runner's resource reader and CPU sample history.
 
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
 use runner_core::protocol::stats::{Cores, CpuStats, DiskStats, MemoryStats, StatsUpdated};
 use runner_core::protocol::wire::{Count, Timestamp};
@@ -15,7 +17,7 @@ use crate::platform::{CpuCounter, Platform};
 /// Collect CPU, memory, and disk stats for the runner.
 pub struct SystemStats {
     platform: Arc<dyn Platform>,
-    previous_cpu: Arc<Mutex<Option<CpuSample>>>,
+    previous_cpu: Arc<Mutex<Option<CpuCounter>>>,
 }
 
 impl Default for SystemStats {
@@ -51,7 +53,7 @@ impl StatsReader for SystemStats {
             let (machine, used_cores) = {
                 let mut previous = previous_cpu.lock().or(Err(ServiceError))?;
                 let mut machine = platform.machine();
-                let sample = machine.cpu.take().map(|counter| CpuSample { at, counter });
+                let sample = machine.cpu.take();
                 let used_cores = sample
                     .as_ref()
                     .zip(previous.as_ref())
@@ -93,31 +95,28 @@ impl StatsReader for SystemStats {
     }
 }
 
-struct CpuSample {
-    at: Timestamp,
-    counter: CpuCounter,
-}
-
-impl CpuSample {
+impl CpuCounter {
     fn used_since(&self, previous: &Self) -> Option<Cores> {
-        let elapsed = self.at.as_millis() - previous.at.as_millis();
-        if elapsed <= 0 {
-            return None;
-        }
-        let used = match (&self.counter, &previous.counter) {
+        let used = match (self, previous) {
             #[cfg(target_os = "linux")]
             (
                 CpuCounter::Cgroup {
                     scope,
                     usage_micros,
+                    observed_at,
                 },
                 CpuCounter::Cgroup {
                     scope: previous_scope,
                     usage_micros: previous_usage,
+                    observed_at: previous_at,
                 },
             ) if scope == previous_scope => {
                 let used = usage_micros.checked_sub(*previous_usage)?;
-                used as f64 / (elapsed as f64 * 1000.0)
+                let elapsed = observed_at.checked_sub(*previous_at)?;
+                if elapsed.is_zero() {
+                    return None;
+                }
+                Duration::from_micros(used).div_duration_f64(elapsed)
             }
             (
                 CpuCounter::Host { busy, total, cores },

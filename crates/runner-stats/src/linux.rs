@@ -5,46 +5,56 @@ mod cgroup;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::platform::{CpuCounter, DiskBlocks, Machine, Platform, statvfs};
 
-#[cfg_attr(test, unimock::unimock(api = TextFilesMock))]
-pub(super) trait TextFiles: Send + Sync {
+#[cfg_attr(test, unimock::unimock(api = LinuxSourceMock))]
+pub(super) trait LinuxSource: Send + Sync {
     fn read(&self, path: &Path) -> Option<String>;
+    fn monotonic(&self) -> Duration;
 }
 
 pub(super) struct Linux {
-    pub(super) files: Arc<dyn TextFiles>,
+    pub(super) source: Arc<dyn LinuxSource>,
 }
 
-struct ProcFiles;
+struct System {
+    started: Instant,
+}
 
-impl TextFiles for ProcFiles {
+impl LinuxSource for System {
     fn read(&self, path: &Path) -> Option<String> {
         fs::read_to_string(path).ok()
+    }
+
+    fn monotonic(&self) -> Duration {
+        self.started.elapsed()
     }
 }
 
 impl Default for Linux {
     fn default() -> Self {
         Self {
-            files: Arc::new(ProcFiles),
+            source: Arc::new(System {
+                started: Instant::now(),
+            }),
         }
     }
 }
 
 impl Platform for Linux {
     fn machine(&self) -> Machine {
-        let mut machine = cgroup::read(&*self.files).unwrap_or_default();
+        let mut machine = cgroup::read(&*self.source).unwrap_or_default();
         if (machine.cpu.is_none() || machine.cpu_limit.is_none())
-            && let Some(text) = self.files.read(Path::new("/proc/stat"))
+            && let Some(text) = self.source.read(Path::new("/proc/stat"))
         {
             let cores = logical_cores(&text);
             machine.cpu = machine.cpu.or_else(|| host_cpu(&text, cores?));
             machine.cpu_limit = machine.cpu_limit.or(cores.map(|count| count as f64));
         }
         if (machine.memory_used.is_none() || machine.memory_limit.is_none())
-            && let Some(text) = self.files.read(Path::new("/proc/meminfo"))
+            && let Some(text) = self.source.read(Path::new("/proc/meminfo"))
         {
             let total = memory_bytes(&text, "MemTotal:");
             machine.memory_used = machine
@@ -82,8 +92,13 @@ fn host_cpu(stat: &str, cores: u64) -> Option<CpuCounter> {
             None => return None,
         }
     }
-    let total = ticks.into_iter().try_fold(0u64, u64::checked_add)?;
-    let busy = total.checked_sub(ticks[3])?.checked_sub(ticks[4])?;
+    let [user, nice, system, idle, iowait, irq, softirq, steal] = ticks;
+    let busy = [user, nice, system, irq, softirq]
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)?;
+    let total = [idle, iowait, steal]
+        .into_iter()
+        .try_fold(busy, u64::checked_add)?;
     Some(CpuCounter::Host { busy, total, cores })
 }
 

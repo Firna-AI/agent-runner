@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use runner_protocol::events::{BuiltinEvent, Event};
+use runner_protocol::stats::StatsUpdated;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
@@ -59,20 +60,44 @@ impl Shared {
         pending().await
     }
 
-    pub(super) async fn stats(&self, timed: Option<Arc<Negotiated>>) -> Result<(), Error> {
-        if timed.as_ref().is_some_and(|connection| !connection.open()) {
+    pub(super) async fn timed_stats(
+        &self,
+        connection: Arc<Negotiated>,
+        mut finished: oneshot::Sender<()>,
+    ) -> Result<(), Error> {
+        if !connection.open() {
             return Ok(());
         }
         let at = self.services.clock.now()?;
-        let stats = match self.services.stats.read(&self.settings.roots, at).await {
-            Ok(stats) => stats,
-            Err(_) if timed.as_ref().is_some_and(|connection| !connection.open()) => return Ok(()),
-            Err(_) => return self.service_warning(None).await,
+        let result = tokio::select! {
+            biased;
+            _ = finished.closed() => return Ok(()),
+            result = self.services.stats.read(&self.settings.roots, at) => result,
         };
+        if connection.open() {
+            match result {
+                Ok(stats) => self.emit_timed_stats(connection, stats).await?,
+                Err(_) => self.service_warning(None).await?,
+            }
+        }
+        let _ = finished.send(());
+        Ok(())
+    }
+
+    pub(super) async fn stats(&self) -> Result<(), Error> {
+        let at = self.services.clock.now()?;
+        match self.services.stats.read(&self.settings.roots, at).await {
+            Ok(stats) => self.emit(BuiltinEvent::StatsUpdated(stats)).await,
+            Err(_) => self.service_warning(None).await,
+        }
+    }
+
+    async fn emit_timed_stats(
+        &self,
+        connection: Arc<Negotiated>,
+        stats: StatsUpdated,
+    ) -> Result<(), Error> {
         let event = BuiltinEvent::StatsUpdated(stats);
-        let Some(connection) = timed else {
-            return self.emit(event).await;
-        };
         let events = self.services.filter.event(Event::Builtin(event))?;
         let time = self.services.clock.now()?;
         self.journal

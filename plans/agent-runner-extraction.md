@@ -450,16 +450,18 @@ depends on `runner-core`.
   `cgroup` if any measure comes from the hierarchy. Reason: a process can
   inherit limits and have only some controllers enabled.
 - Milestone 13 call, 28 November 2026: compute CPU use from matching
-  consecutive counters. Return null on a source change, counter reset,
-  or non-forward timestamp. Reason: a delta needs a common baseline.
+  counters. Use monotonic time with cgroup counters. Include steal time
+  only in elapsed host CPU time. Use user and system counters at a
+  cgroup root where available. Return null if a delta has no valid
+  baseline.
 - Milestone 13 call, 28 November 2026: use Mach host counters for macOS
   CPU use and estimate available memory from free and inactive pages.
   Use `sysctl` for hardware capacity. Reason: the usage counters come
   from a different Darwin interface than the hardware capacity.
 - Milestone 13 call, 28 November 2026: the welcomed connection owns the
   timer, and the report queue handles one timed sample at a time.
-  Reason: disconnect cancels the timer, and a slow read cannot build up
-  pending ticks on that connection.
+  Disconnect also releases any active timed read from the queue.
+  Reason: timed work must finish with its connection.
 
 ### Provider features
 

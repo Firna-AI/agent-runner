@@ -26,6 +26,9 @@ pub struct Settings {
     /// File settings passed to the file service.
     #[serde(default)]
     pub files: FileSettings,
+    /// Restore marker used by the file service in builds with the `boat` feature.
+    #[serde(default)]
+    pub boat: RestoreSettings,
     /// Resource reporting interval.
     #[serde(default)]
     pub stats: StatsSettings,
@@ -117,6 +120,26 @@ pub struct FileSettings {
     pub context_folder: bool,
     /// Directory for received attachments.
     pub attachments_dir: Option<PathBuf>,
+}
+
+/// Filesystem restore settings for builds with the `boat` feature.
+#[derive(Clone, Deserialize)]
+pub struct RestoreSettings {
+    /// File whose appearance asks the file service to rebuild its watches.
+    #[serde(default = "restore_marker")]
+    pub restore_marker: PathBuf,
+}
+
+impl Default for RestoreSettings {
+    fn default() -> Self {
+        Self {
+            restore_marker: restore_marker(),
+        }
+    }
+}
+
+fn restore_marker() -> PathBuf {
+    PathBuf::from("/run/agent-runner/restore-ended")
 }
 
 /// A feature that is off by default.

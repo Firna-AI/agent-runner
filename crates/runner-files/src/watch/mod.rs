@@ -1,8 +1,11 @@
 //! Coalesced notifications from native watches, with periodic recovery.
 
+#[cfg(feature = "boat")]
+mod boat;
 mod native;
 mod pending;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +15,7 @@ use notify::event::ModifyKind;
 use notify::{Event, EventKind};
 use runner_core::file_service::{FileUpdate, FileUpdates, FileWarning, is_state_notification};
 use runner_core::{RootSettings, async_trait};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::git::Git;
@@ -36,12 +39,15 @@ impl WatchFeed {
         state: &Path,
         pending: Arc<Pending>,
         watching: Arc<AtomicBool>,
+        #[cfg(feature = "boat")] restore_marker: &Path,
     ) -> Option<Self> {
         if watching.swap(true, Ordering::AcqRel) {
             return None;
         }
         let platform: Arc<dyn WatchPlatform> = Arc::new(NativeWatches);
         let state = absolute_state_file(state);
+        #[cfg(feature = "boat")]
+        let mut restore = boat::Restore::new(restore_marker);
         let tasks = roots
             .iter()
             .map(|root| {
@@ -51,11 +57,22 @@ impl WatchFeed {
                     platform: platform.clone(),
                     pending: pending.clone(),
                 };
-                let failed = Arc::new(Notify::new());
-                let native = monitor.start(failed.clone());
-                tokio::spawn(monitor.run(native, failed))
+                let native = monitor.start();
+                #[cfg(feature = "boat")]
+                let rewatch = restore.as_mut().map(boat::Restore::subscribe);
+                #[cfg(not(feature = "boat"))]
+                let rewatch = None;
+                tokio::spawn(monitor.run(native, Rewatch(rewatch)))
             })
-            .collect();
+            .collect::<Vec<_>>();
+        #[cfg(feature = "boat")]
+        let tasks = {
+            let mut tasks = tasks;
+            if let Some(restore) = restore {
+                tasks.push(tokio::spawn(restore.poll()));
+            }
+            tasks
+        };
         Some(Self {
             pending,
             tasks,
@@ -91,8 +108,13 @@ struct Monitor {
     pending: Arc<Pending>,
 }
 
+struct ActiveWatch {
+    _watch: Box<dyn RootWatch>,
+    failed: Arc<Notify>,
+}
+
 impl Monitor {
-    fn start(&self, failed: Arc<Notify>) -> Option<Box<dyn RootWatch>> {
+    fn start(&self) -> Option<ActiveWatch> {
         let root = RootPath::open(&self.root.path).ok()?;
         let mut locations = vec![root.path().to_owned()];
         if let Ok(Some(git)) = Git::open(&root) {
@@ -109,12 +131,15 @@ impl Monitor {
         let pending = self.pending.clone();
         let root_id = self.root.id.clone();
         let state = self.state.clone();
-        self.platform
+        let failed = Arc::new(Notify::new());
+        let failure = failed.clone();
+        let watch = self
+            .platform
             .watch(
                 &locations,
                 Box::new(move |event: notify::Result<Event>| {
                     let Ok(mut event) = event else {
-                        failed.notify_one();
+                        failure.notify_one();
                         return;
                     };
                     if event.kind.is_access() {
@@ -135,7 +160,7 @@ impl Monitor {
                         EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
                     ) && event.paths.iter().any(|path| watched.contains(path))
                     {
-                        failed.notify_one();
+                        failure.notify_one();
                     }
                     if event.need_rescan()
                         || event.paths.is_empty()
@@ -152,24 +177,56 @@ impl Monitor {
                     }
                 }),
             )
-            .ok()
+            .ok()?;
+        Some(ActiveWatch {
+            _watch: watch,
+            failed,
+        })
     }
 
-    async fn run(self, mut watch: Option<Box<dyn RootWatch>>, failed: Arc<Notify>) {
+    async fn run(self, mut watch: Option<ActiveWatch>, mut rewatch: Rewatch) {
         loop {
-            if watch.is_some() {
-                failed.notified().await;
+            if let Some(active) = &watch {
+                let restored = rewatch.until(active.failed.notified()).await;
                 watch = None;
+                if restored {
+                    watch = self.start();
+                }
                 self.pending.root(&self.root.id, None);
+                if watch.is_some() {
+                    continue;
+                }
             }
             self.pending
                 .warning(FileWarning::WatchUnavailable(self.root.id.clone()));
             while watch.is_none() {
-                tokio::time::sleep(FALLBACK_INTERVAL).await;
-                watch = self.start(failed.clone());
+                rewatch.until(tokio::time::sleep(FALLBACK_INTERVAL)).await;
+                watch = self.start();
                 self.pending.root(&self.root.id, None);
             }
         }
+    }
+}
+
+struct Rewatch(Option<oneshot::Receiver<()>>);
+
+impl Rewatch {
+    async fn until(&mut self, wake: impl Future<Output = ()>) -> bool {
+        let Some(restore) = &mut self.0 else {
+            wake.await;
+            return false;
+        };
+        tokio::pin!(wake);
+        let restored = tokio::select! {
+            biased;
+            result = restore => result.is_ok(),
+            _ = &mut wake => return false,
+        };
+        self.0 = None;
+        if !restored {
+            wake.await;
+        }
+        restored
     }
 }
 

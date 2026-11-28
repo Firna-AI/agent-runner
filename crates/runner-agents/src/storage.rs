@@ -12,6 +12,8 @@ use tempfile::{Builder, TempDir};
 pub(crate) struct Storage {
     base: PathBuf,
     _lock: File,
+    #[cfg(feature = "live")]
+    _temporary: Option<TempDir>,
 }
 
 impl Storage {
@@ -56,7 +58,20 @@ impl Storage {
             Err(_) => return Err(AgentError::Failed),
         }
         private_dir(&turns)?;
-        Ok(Self { base, _lock: lock })
+        Ok(Self {
+            base,
+            _lock: lock,
+            #[cfg(feature = "live")]
+            _temporary: None,
+        })
+    }
+
+    #[cfg(feature = "live")]
+    pub(crate) fn ephemeral() -> Result<Self, AgentError> {
+        let directory = tempfile::tempdir().or(Err(AgentError::Failed))?;
+        let mut storage = Self::prepare(directory.path().join("agent"))?;
+        storage._temporary = Some(directory);
+        Ok(storage)
     }
 
     pub(crate) fn temporary(&self) -> Result<TempDir, AgentError> {

@@ -27,4 +27,5 @@ url = { version = "2.5.9", optional = true }
 uuid = { version = "1.29.3", default-features = false, features = ["v4"] }
 
 [dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }
 unimock = "0.6.8"

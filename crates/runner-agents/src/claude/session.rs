@@ -6,11 +6,12 @@ use std::time::Duration;
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::ids::MessageId;
 use runner_core::protocol::turns::{AgentChoice, Effort};
-use runner_core::{AgentError, AgentInput, AgentStart, InputDisposition, async_trait};
+use runner_core::{AgentError, AgentInput, InputDisposition, async_trait};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep_until, timeout};
 use uuid::Uuid;
 
+use crate::opening::Opening;
 use crate::process::Pipe;
 use crate::prompt::Prompts;
 use crate::session::{Output, Provider, Request, Requests};
@@ -47,16 +48,16 @@ pub(super) struct Claude {
 }
 
 impl Claude {
-    pub(super) fn new(request: AgentStart, prompts: Prompts) -> Self {
-        let reference = request.conversation.map(|saved| saved.reference);
+    pub(super) fn new(opening: Opening, login_kind: LoginKind, prompts: Prompts) -> Self {
+        let reference = opening.conversation.map(|saved| saved.reference);
         Self {
-            login_kind: request.credential.login_kind,
-            choice: request.choice,
+            login_kind,
+            choice: opening.choice,
             resuming: reference.is_some(),
             reference,
             started: false,
-            instructions: request.instructions,
-            initial: Some(request.initial),
+            instructions: opening.instructions,
+            initial: Some(opening.initial),
             prompts,
             replies: Replies::default(),
             inputs: Inputs::default(),

@@ -36,6 +36,8 @@ use crate::watch::{Pending, WatchFeed};
 pub struct Files {
     roots: Vec<RootSettings>,
     state_file: PathBuf,
+    #[cfg(feature = "boat")]
+    restore_marker: PathBuf,
     context: Option<RootId>,
     attachments: Option<Arc<Attachments>>,
     skills: Option<Arc<Skills>>,
@@ -89,6 +91,8 @@ impl Files {
         Self {
             roots: settings.roots.clone(),
             state_file: settings.runner.state_file.clone(),
+            #[cfg(feature = "boat")]
+            restore_marker: settings.boat.restore_marker.clone(),
             context,
             attachments: Attachments::new(&settings.files, first).map(Arc::new),
             skills,
@@ -250,6 +254,8 @@ impl FileOperations for Files {
             &self.state_file,
             self.notifications.clone(),
             self.watching.clone(),
+            #[cfg(feature = "boat")]
+            &self.restore_marker,
         )?;
         #[cfg(target_os = "linux")]
         if let Some(ports) = &self.ports {

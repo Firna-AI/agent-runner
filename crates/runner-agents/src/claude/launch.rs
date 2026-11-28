@@ -5,11 +5,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use runner_core::protocol::credentials::{LoginKind, PromptCacheTtl};
-use runner_core::protocol::turns::{Effort, McpServer};
-use runner_core::{AgentError, AgentSession, AgentStart};
+#[cfg(feature = "live")]
+use runner_core::protocol::sensitive::SensitiveString;
+use runner_core::protocol::turns::{AgentChoice, Effort, McpServer};
+use runner_core::{AgentError, AgentSession, AgentStart, Conversation};
 use serde_json::{Value, json};
+use tokio::process::Command;
 
 use crate::environment;
+#[cfg(feature = "live")]
+use crate::measure;
+use crate::opening::Opening;
 use crate::process::Process;
 use crate::program::Program;
 use crate::prompt::Prompts;
@@ -58,7 +64,68 @@ pub(crate) async fn start(
     let mcp_file = files.path().join("mcp.json");
     storage::json(&mcp_file, &json!({"mcpServers": mcp_config(servers)}))?;
 
-    let choice = &request.choice;
+    configure_command(
+        &mut command,
+        directory,
+        &storage,
+        &request.choice,
+        request.conversation.as_ref(),
+    )?;
+    command
+        .env("ANTHROPIC_CONFIG_DIR", &profile)
+        .env("ANTHROPIC_PROFILE", "turn")
+        .arg("--mcp-config")
+        .arg(mcp_file);
+    if request.credential.login_kind == LoginKind::Token
+        || request.credential.prompt_cache_ttl == Some(PromptCacheTtl::OneHour)
+    {
+        command.env("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h");
+    }
+    if let Some(directory) = &request.skill_directory {
+        command.arg("--add-dir").arg(directory);
+    }
+    environment::record_agent_environment(&mut command, &request.runner_mcp)?;
+    let process = Process::spawn(command, files, storage)?;
+    let (opening, credential) = Opening::for_turn(request);
+    let provider = Claude::new(opening, credential.login_kind, prompts);
+    Ok(Session::launch(process, Box::new(provider)))
+}
+
+#[cfg(feature = "live")]
+pub(crate) async fn start_measurement(
+    program: &Program,
+    directory: &Path,
+    storage: Arc<Storage>,
+    opening: Opening,
+    kind: LoginKind,
+    login: SensitiveString,
+) -> Result<Box<dyn AgentSession>, AgentError> {
+    let mut command = program.command();
+    environment::inherit(&mut command);
+    configure_command(&mut command, directory, &storage, &opening.choice, None)?;
+    command.env("ANTHROPIC_BASE_URL", "https://api.anthropic.com");
+    let variable = match kind {
+        LoginKind::ApiKey => "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+        LoginKind::Token => "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    };
+    let login_pipe = measure::login_pipe(&mut command, variable)?;
+    let files = storage.temporary()?;
+    let mut process = Process::spawn(command, files, storage)?;
+    if let Err(error) = measure::write_login(login_pipe, login).await {
+        process.close().await;
+        return Err(error);
+    }
+    let provider = Claude::new(opening, kind, Prompts { directory: None });
+    Ok(Session::launch(process, Box::new(provider)))
+}
+
+fn configure_command(
+    command: &mut Command,
+    directory: &Path,
+    storage: &Storage,
+    choice: &AgentChoice,
+    conversation: Option<&Conversation>,
+) -> Result<(), AgentError> {
     command
         .current_dir(directory)
         .env("CLAUDE_CONFIG_DIR", storage.home("claude")?)
@@ -67,8 +134,6 @@ pub(crate) async fn start(
         .env("DISABLE_AUTOUPDATER", "1")
         .env("CLAUDE_CODE_STARTUP_FAILURE_RESULTS", "1")
         .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
-        .env("ANTHROPIC_CONFIG_DIR", &profile)
-        .env("ANTHROPIC_PROFILE", "turn")
         .args([
             "--input-format",
             "stream-json",
@@ -90,27 +155,14 @@ pub(crate) async fn start(
         .arg(
             json!({"fastMode": choice.fast, "ultracode": choice.effort == Effort::Ultra})
                 .to_string(),
-        )
-        .arg("--mcp-config")
-        .arg(mcp_file);
-    if request.credential.login_kind == LoginKind::Token
-        || request.credential.prompt_cache_ttl == Some(PromptCacheTtl::OneHour)
-    {
-        command.env("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h");
-    }
+        );
     if let Some(effort) = effort(choice.effort) {
         command.args(["--effort", effort]);
     }
-    if let Some(conversation) = &request.conversation {
+    if let Some(conversation) = conversation {
         command.arg("--resume").arg(&conversation.reference);
     }
-    if let Some(directory) = &request.skill_directory {
-        command.arg("--add-dir").arg(directory);
-    }
-    environment::record_agent_environment(&mut command, &request.runner_mcp)?;
-    let process = Process::spawn(command, files, storage)?;
-    let provider = Claude::new(request, prompts);
-    Ok(Session::launch(process, Box::new(provider)))
+    Ok(())
 }
 
 pub(super) fn effort(effort: Effort) -> Option<&'static str> {

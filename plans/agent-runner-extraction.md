@@ -567,8 +567,9 @@ depends on `runner-core`.
 ### Provider features
 
 - The `boat` Cargo feature holds the restore marker poll and the re-watch.
-  Each path is a setting with the Boat default. Reason: the user put Boat
-  behaviour behind a feature on 27 November 2026.
+  The marker path is `boat.restore_marker` and defaults to
+  `/run/agent-runner/restore-ended`. Reason: the user put Boat behaviour
+  behind a feature on 27 November 2026.
 - My call: the env file `/run/ascii-secrets/env.sh` is not Boat-only. The
   Worker writes it on E2B too, and the launcher reads it, not the runner. So
   the runner takes an optional env file setting, with no default. Reason:
@@ -577,6 +578,11 @@ depends on `runner-core`.
   the `mcpServers` shape, such as `~/.claude.json`. It serves the computer
   tools of both providers, so no `e2b` feature is needed. Reason: Conductive
   reads both entries with one reader.
+- Milestone 16 call, 28 November 2026: mark the Codex working directory
+  and its ancestors untrusted for project configuration. A session flag
+  merges the reserved server table with the project table, which leaves
+  project-supplied fields in place. The private Codex home holds the
+  runner's entry. Codex still discovers `AGENTS.md`.
 
 ### Agent programs
 
@@ -587,6 +593,12 @@ depends on `runner-core`.
   Decision 2 removes.
 - My call: the updater never replaces the sidecar. Reason: the sidecar runs
   outside the trust boundary of the agents, under another owner.
+- Milestone 16 call, 28 November 2026: expose `measure` in `live` builds
+  only. Start the selected pinned program in a temporary workspace and
+  send one prompt directly to its provider. Read the developer login
+  from a file or pipe. Record the operator's resume and placement labels
+  with the time from CLI entry to the first text. Reason: the sample
+  isolates agent startup from the runner, gateway, and project hooks.
 
 ### Linux self-update
 
@@ -850,13 +862,16 @@ Depends on: 6
 
 Depends on: 8, 9, 12
 
-- [ ] Add the `boat` feature: the restore marker, the env file, and the
-      computer MCP entry (F27).
-- [ ] Add the generic MCP entry reader for the computer tools of both
-      providers.
-- [ ] Add `agent-runner measure` for the first agent start (F29).
-- [ ] Add a deployment doc with an example systemd unit and its
-      out-of-memory settings (F28).
+- [x] Poll `boat.restore_marker` and rebuild the file watches after restore
+      in `boat` builds (F27).
+- [x] Support an optional `agents.env_file` with no default and one JSON
+      `mcpServers` reader for both providers' computer tools, independent of
+      the restore feature.
+- [x] Add `agent-runner measure` for the first agent start after a resume.
+      Read a developer login from a file or pipe and gate the live test
+      behind `live` and `#[ignore]` (F29).
+- [x] Document runner and sidecar systemd units, their out-of-memory
+      settings, service accounts, and self-update isolation (F28).
 
 ## Milestone 17: Verification, commit, review, and pull request
 

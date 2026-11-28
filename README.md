@@ -35,9 +35,10 @@ The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-agents` to run Claude and Codex. `agent-runner mcp` serves
 approved secret runs and backend tools. `runner-sidecar` serves the
 credential gateway for Claude, Codex, and GitHub. `runner-files` supplies
-file and optional reports. `runner-stats` supplies resource measurements
-on Linux and macOS. `runner-update` supports signed Linux releases. The
-docs below state each crate's requirements.
+file and optional reports, with restore-aware watches in `boat` builds.
+`runner-stats` supplies resource measurements on Linux and macOS.
+`runner-update` supports signed Linux releases. `agent-runner measure`
+times the first reply after a host resume in `live` builds.
 
 ## Crates
 
@@ -66,7 +67,7 @@ the transport. It never depends on `runner-core`.
 | `agent-runner mcp` | The stdio MCP server that each agent process starts. It serves secret runs and backend tools. |
 | `agent-runner git-credential` | The Git credential helper of each agent process. |
 | `agent-runner update check --config <file>`, `agent-runner update apply --config <file>` | Stage a newer signed release, and make it active. |
-| `agent-runner measure` | Times the first agent start with a login that a developer gives. |
+| `agent-runner measure` | Times the first agent start after a host resume. See [first-start measurement](crates/runner-cli/README.md#first-start-measurement). |
 | `agent-runner-sidecar` | Runs the credential sidecar. |
 
 ## Supported platforms
@@ -98,6 +99,7 @@ Windows is not supported.
   skills, and the org skills.
 - [Updates](docs/updates.md): the signed manifest, the keys of the build,
   the refusals, the rollback, and the off switch.
+- [Deployment](docs/deployment.md) shows systemd units and host isolation.
 
 ## Provenance
 

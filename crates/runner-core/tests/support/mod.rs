@@ -108,6 +108,7 @@ impl Host {
             connection: Default::default(),
             agents: Default::default(),
             files: Default::default(),
+            boat: Default::default(),
             stats: StatsSettings {
                 interval_seconds: 0,
             },

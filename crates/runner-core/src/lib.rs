@@ -38,8 +38,8 @@ pub use services::{
     ReportRequest, Reporter, Services, StatsReader, SystemClock, TurnFiles,
 };
 pub use settings::{
-    AgentProgram, AgentSettings, ConnectionSettings, FileSettings, Gate, RootSettings,
-    RunnerSettings, Settings, TransportKind, UpdateSettings,
+    AgentProgram, AgentSettings, ConnectionSettings, FileSettings, Gate, RestoreSettings,
+    RootSettings, RunnerSettings, Settings, TransportKind, UpdateSettings,
 };
 
 pub use update::{CheckOutcome, SwapError, UpdateError, Updater};

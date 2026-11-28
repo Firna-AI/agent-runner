@@ -61,6 +61,31 @@ Set `connection.transport` to `websocket` with `url` and `token_file`, or
 to `unix` with `socket`, to use a listening backend. `websocket` is the
 default transport.
 
+## First-start measurement
+
+Build the developer binary below and run it once after each real host
+resume. Supply the pinned agent program's path through `[agents.claude]` or
+`[agents.codex]` in the settings file.
+
+```bash
+cargo build --locked -p runner-cli --features live
+agent-runner measure --config runner.toml --agent claude --model claude-haiku-4-5 \
+  --placement home --resume-id boot-01 --login-file /path/to/private-login
+```
+
+Use `--placement home` for an installation inside the home directory or
+`--placement system` for an installation outside it. Give each resume its
+own `--resume-id`. The login file holds one API key by default. Set
+`--login-kind token` for a Claude subscription token. Omit `--login-file`
+to read the login from a pipe or redirected standard input. The command
+uses a fresh temporary workspace and sends one prompt directly to the
+provider. Keep this developer binary outside a runner deployment.
+
+The command prints one JSON line with `firstProviderEventMs`,
+`firstTextMs`, and `totalMs`, measured from CLI entry. The sample includes
+the program version probe. It records the placement, resume label,
+agent, and model.
+
 ## Development
 
 ```bash
@@ -73,6 +98,7 @@ cargo test --locked -p runner-cli
 - [Connector](src/connection.rs) selects and opens the configured transport.
 - [Git credential command](src/git_credential.rs) connects the helper to
   the private runner socket and the runner to the sidecar.
+- [Measure command](src/measure.rs) emits a timing record from one live reply.
 - [Update commands](src/update.rs) compose the signed release service.
 
 ### Related Docs

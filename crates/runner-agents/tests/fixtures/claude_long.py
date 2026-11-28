@@ -48,6 +48,8 @@ if mode == "startup-error":
 
 send("system", subtype="init")
 if mode in ("mcp-registration", "git-credentials"):
+    if mode == "mcp-registration":
+        assert os.environ["FIXTURE_FLAG"] == "with spaces"
     config = sys.argv[sys.argv.index("--mcp-config") + 1]
     pathlib.Path("mcp-config-path").write_text(config)
     pathlib.Path("runner-mcp-env.json").write_text(json.dumps({

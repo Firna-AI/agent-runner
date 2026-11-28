@@ -6,8 +6,8 @@ use runner_core::AgentError;
 use runner_core::protocol::sensitive::SensitiveString;
 use serde_json::json;
 
+use super::config::{Login, gateway_uri};
 use super::events::Events;
-use super::launch::{Login, gateway_uri};
 use super::rpc::{Fault, Rpc};
 use super::wire::requests::{
     AskForApproval, ClientInfo, InitializeCapabilities, InitializeParams, LoginAccountParams,

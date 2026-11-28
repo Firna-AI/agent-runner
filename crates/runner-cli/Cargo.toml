@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [features]
 boat = ["runner-files/boat"]
+live = ["runner-agents/live", "dep:serde_json", "dep:thiserror"]
 org-skills = ["runner-agents/org-skills", "runner-files/org-skills"]
 
 [dependencies]
@@ -22,7 +23,9 @@ runner-sidecar.workspace = true
 runner-stats.workspace = true
 runner-transport.workspace = true
 runner-update.workspace = true
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "fs", "io-std", "io-util"] }
+serde_json = { version = "1.0.154", optional = true }
+thiserror = { version = "2.0.21", optional = true }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "fs", "io-std", "io-util", "time"] }
 toml = "1.2.3"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
 

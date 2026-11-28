@@ -2,20 +2,21 @@
 
 use std::path::PathBuf;
 
-use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::ids::MessageId;
+use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{AgentChoice, Effort};
 use runner_core::{
-    AgentError, AgentEvent, AgentInput, AgentStart, Conversation, InputDisposition, async_trait,
+    AgentError, AgentEvent, AgentInput, Conversation, InputDisposition, async_trait,
 };
 use uuid::Uuid;
 
+use crate::opening::Opening;
 use crate::process::Pipe;
 use crate::prompt::{Part, Prompt, Prompts};
 use crate::session::{Output, Provider, Request, Requests};
 
+use super::config::Login;
 use super::events::Events;
-use super::launch::Login;
 use super::root::Input;
 use super::rpc::{Fault, Rpc};
 use super::threads::Setup;
@@ -32,21 +33,22 @@ pub(super) struct Codex {
 
 impl Codex {
     pub(super) fn new(
-        request: AgentStart,
+        opening: Opening,
         login: Login,
+        api_key: Option<SensitiveString>,
         directory: PathBuf,
         prompts: Prompts,
     ) -> Self {
         Self {
             setup: Setup {
-                token: (login.kind() == LoginKind::ApiKey).then_some(request.credential.token),
+                token: api_key,
                 login,
                 directory,
-                instructions: request.instructions,
-                conversation: request.conversation.map(|saved| saved.reference),
+                instructions: opening.instructions,
+                conversation: opening.conversation.map(|saved| saved.reference),
             },
-            choice: request.choice,
-            initial: Some(request.initial),
+            choice: opening.choice,
+            initial: Some(opening.initial),
             prompts,
             events: Events::default(),
         }

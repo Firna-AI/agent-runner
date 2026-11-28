@@ -104,6 +104,8 @@ respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
 turn("turn/started", thread_id, "turn-one", "inProgress")
 read_input(first, thread_id, "turn-one")
 if mode in ("mcp-registration", "git-credentials"):
+    if mode == "mcp-registration":
+        assert os.environ["FIXTURE_FLAG"] == "with spaces"
     pathlib.Path("codex-launch-options.json").write_text(json.dumps(sys.argv[1:-1]))
     pathlib.Path("runner-mcp-env.json").write_text(json.dumps({
         key: os.environ[key] for key in ("AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY") if key in os.environ

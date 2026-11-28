@@ -20,6 +20,9 @@ fields, correlates refreshes, and assigns report revisions. Set
 `files.context_folder` to prepare `.context/` in the first root. Set
 `files.attachments_dir` to override the attachment store location.
 
+With the `boat` feature, the service reattaches the native watches when
+the [restore marker](../../docs/files-and-stats.md#the-boat-feature) appears.
+
 `ports.enabled` enables Linux listening-port reports. `skills.enabled`
 enables skill reports, reads, and Codex skill inputs. With `org-skills`, an
 anonymous checkout provides sanitized skill copies for the agent drivers.

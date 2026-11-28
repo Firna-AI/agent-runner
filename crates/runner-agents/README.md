@@ -24,10 +24,12 @@ Codex App Server API-key login, or a private Codex ChatGPT login file.
 The driver uses the turn's gateway. Claude uses stream-json and Codex
 uses the App Server over stdio.
 
-An optional `agents.env_file` accepts literal `NAME=value` lines with
+The optional `agents.env_file` accepts literal `NAME=value` lines with
 optional `export` and matching quotes. Provider and runner keys are
-filtered from inherited and file-based environment additions. Each
-driver registers the private `agent-runner` MCP server from
+filtered from inherited and file-based environment additions. Set
+`agents.mcp_file` to a JSON file with an `mcpServers` object and list the
+entries to load in `agents.mcp_entries`. Both drivers read these settings.
+Each driver registers the private `agent-runner` MCP server from
 `AgentStart::runner_mcp` and records the process environment for approved
 commands. Codex runs with a private home and disables project-local Codex
 config, hooks, and exec policies. The reserved MCP entry and credential

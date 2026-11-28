@@ -156,13 +156,17 @@ settings with their TOML keys, such as `ports.enabled`.
 | Gate | Kind | Default | Doc |
 | --- | --- | --- | --- |
 | `boat` | Cargo feature | Off | [Files and stats](files-and-stats.md#the-boat-feature) |
+| `boat.restore_marker` | Setting | `/run/agent-runner/restore-ended` | [Files and stats](files-and-stats.md#the-boat-feature) |
 | `org-skills` | Cargo feature | Off | [Optional reports](optional-reports.md#org-skills) |
+| `live` | Developer Cargo feature for local builds | Off | [First-start measurement](../crates/runner-cli/README.md#first-start-measurement) |
+| `agents.env_file` | Setting | Unset | [Agent setup](../crates/runner-agents/README.md#what-this-crate-does) |
+| `agents.mcp_file` and `agents.mcp_entries` | Settings | Unset and empty | [Agent setup](../crates/runner-agents/README.md#what-this-crate-does) |
 | `files.context_folder` | Setting | Off | [Files and stats](files-and-stats.md#the-context-folder) |
 | `ports.enabled` | Setting | Off | [Optional reports](optional-reports.md#listening-ports) |
 | `skills.enabled` | Setting | Off | [Optional reports](optional-reports.md#skills) |
 | `update.enabled` | Setting | On | [Updates](updates.md#the-off-switch) |
 
-- A Cargo feature changes the build. The release of each feature set is
+- A Cargo feature changes the build. Each release feature set is
   a separate build, as [Updates](updates.md#releases) says.
 - A runtime setting turns on code that each build holds. The `hello` of
   the runner announces each feature that changes the messages, as

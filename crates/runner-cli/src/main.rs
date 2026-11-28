@@ -2,12 +2,16 @@
 
 mod connection;
 mod git_credential;
+#[cfg(feature = "live")]
+mod measure;
 mod update;
 
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+#[cfg(feature = "live")]
+use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use runner_agents::Driver;
@@ -22,6 +26,8 @@ use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::connection::ConfiguredConnector;
+#[cfg(feature = "live")]
+use crate::measure::MeasureArgs;
 use crate::update::UpdateArgs;
 
 #[derive(Parser)]
@@ -52,9 +58,14 @@ enum Command {
     },
     /// Check for or apply a signed release.
     Update(UpdateArgs),
+    /// Measure the first agent reply after a host resume.
+    #[cfg(feature = "live")]
+    Measure(MeasureArgs),
 }
 
 fn main() -> ExitCode {
+    #[cfg(feature = "live")]
+    let started = Instant::now();
     let cli = Cli::parse();
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -70,6 +81,8 @@ fn main() -> ExitCode {
             exit(runtime.block_on(git_credential::run(&operation)))
         }
         Command::Update(args) => exit(runtime.block_on(update::execute(args))),
+        #[cfg(feature = "live")]
+        Command::Measure(args) => exit(runtime.block_on(measure::execute(args, started))),
     };
     runtime.shutdown_background();
     exit

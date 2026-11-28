@@ -106,15 +106,15 @@ async fn assert_registration(agent: Agent, dir: &TempDir) {
     let mcp_file = root.join("configured-servers.json");
     fs::write(
         &mcp_file,
-        r#"{"mcpServers":{"agent-runner":{"command":"untrusted"}}}"#,
+        r#"{"mcpServers":{"agent-runner":{"command":"untrusted"},"computer":{"command":"fixture-computer","args":["stdio"]}}}"#,
     )
     .unwrap();
     settings.agents.mcp_file = Some(mcp_file);
-    settings.agents.mcp_entries = vec![RunnerMcp::NAME.into()];
+    settings.agents.mcp_entries = vec![RunnerMcp::NAME.into(), "computer".into()];
     let env_file = root.join("environment");
     fs::write(
         &env_file,
-        "AGENT_RUNNER_SOCKET=wrong\nAGENT_RUNNER_KEY=wrong\n",
+        "AGENT_RUNNER_SOCKET=wrong\nAGENT_RUNNER_KEY=wrong\nexport FIXTURE_FLAG='with spaces'\n",
     )
     .unwrap();
     settings.agents.env_file = Some(env_file);
@@ -128,6 +128,14 @@ async fn assert_registration(agent: Agent, dir: &TempDir) {
     while !matches!(event(&*session).await, AgentEvent::Idle) {}
 
     let config = read_config(root, agent);
+    assert_eq!(
+        config.mcp_servers.get("computer"),
+        Some(&McpServer::Stdio {
+            command: "fixture-computer".into(),
+            args: vec![SensitiveString::new("stdio")],
+            env: BTreeMap::new(),
+        })
+    );
     assert_eq!(
         config.mcp_servers.get(RunnerMcp::NAME),
         Some(&McpServer::Stdio {

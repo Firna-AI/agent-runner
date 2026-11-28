@@ -31,6 +31,8 @@ pub(super) struct Trial {
     pub(super) version: Version,
     pub(super) previous: Version,
     pub(super) id: Uuid,
+    #[serde(default)]
+    pub(super) attempted: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -72,6 +74,10 @@ impl Install {
 
     pub(super) fn staged_path(&self) -> PathBuf {
         self.root.join("staged")
+    }
+
+    pub(super) fn status_path(&self) -> PathBuf {
+        self.root.join("status")
     }
 
     pub(super) fn staging(&self) -> Result<Directory, Error> {
@@ -118,18 +124,28 @@ impl Install {
         Ok(trial.filter(|trial| trial.version == *current))
     }
 
-    pub(super) fn start_trial(&self, version: Version, previous: Version) -> Result<(), Error> {
+    pub(super) fn start_trial(
+        &self,
+        version: Version,
+        previous: Version,
+        attempted: bool,
+    ) -> Result<(), Error> {
         let trial = Trial {
             version,
             previous,
             id: Uuid::new_v4(),
+            attempted,
         };
-        write_json(&self.root, TRIAL_FILE, &trial)?;
+        self.save_trial(&trial)?;
         self.activate(&trial.version)
     }
 
+    pub(super) fn save_trial(&self, trial: &Trial) -> Result<(), Error> {
+        write_json(&self.root, TRIAL_FILE, trial)
+    }
+
     pub(super) fn last_welcome(&self) -> Result<Option<Welcome>, Error> {
-        self.staging()?.json(WELCOME_FILE, CONTROL_LIMIT)
+        Directory::open(&self.status_path())?.json(WELCOME_FILE, CONTROL_LIMIT)
     }
 
     pub(super) fn record_welcome(
@@ -143,7 +159,7 @@ impl Install {
         }
         let confirmed = self.trial(running)?.map(|trial| trial.id);
         write_json(
-            &self.staged_path(),
+            &self.status_path(),
             WELCOME_FILE,
             &Welcome {
                 accepted,
@@ -173,8 +189,8 @@ impl Install {
         Directory::open(&self.root)?.sync()
     }
 
-    pub(super) fn newest(&self, current: &Version) -> Result<Option<Version>, Error> {
-        let mut newest: Option<Version> = None;
+    pub(super) fn staged_versions(&self, current: &Version) -> Result<Vec<Version>, Error> {
+        let mut versions = Vec::new();
         let stage = self.staging()?;
         for entry in fs::read_dir(self.staged_path()).or(Err(Error::Store))? {
             let name = entry.or(Err(Error::Store))?.file_name();
@@ -182,13 +198,13 @@ impl Install {
                 continue;
             };
             if version.cmp_precedence(current) == Ordering::Greater
-                && newest.as_ref().is_none_or(|other| version > *other)
                 && !self.failed(&version)?
-                && stage.child(&version.to_string())?.is_some()
+                && stage.child(&version.to_string()).ok().flatten().is_some()
             {
-                newest = Some(version);
+                versions.push(version);
             }
         }
-        Ok(newest)
+        versions.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(versions)
     }
 }

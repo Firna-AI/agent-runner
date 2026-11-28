@@ -481,14 +481,21 @@ depends on `runner-core`.
   can change during apply and a crash must leave a complete release active.
 - My call, 28 November 2026: an install-owner control copy handles rollback
   before dispatching to a newer confirmed build's verifier. Reason: recovery
-  must work after an exec failure and apply must follow key rotation.
+  must work after an exec failure and apply must follow key rotation. The
+  supervisor marks an actual launch with `update apply --startup`. Reason:
+  repeated manual activation leaves the first startup attempt available.
 - My call, 28 November 2026: the runner persists the accepted protocol list
-  with the receipt for its trial. A first check without a recorded `welcome`
-  can inspect the manifest and stages only after a valid `welcome`. Reason:
-  startup stays independent of downloads and apply needs the last list.
+  with the receipt for its trial in a separate status directory. Reason:
+  verification treats staging as untrusted and needs the last protocol list.
+  A check can inspect the manifest before the first `welcome` and stage it
+  after the backend confirms its supported versions.
 - My call, 28 November 2026: the core waits for admitted commands and active
   turns to finish before attempting an idle swap. It polls for staging after
-  the idle interval so a separate `update check` can trigger the swap.
+  the idle interval so a separate `update check` can trigger the swap. The
+  idle swap needs a reconnectable transport. Inherited stdio applies its
+  staged release at the next host start.
+- My call, 28 November 2026: update commands use a separate ordered queue and
+  count toward idle work. Reason: reports continue during part downloads.
 
 ## Milestone 1: Documentation and protocol
 

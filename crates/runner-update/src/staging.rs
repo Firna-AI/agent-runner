@@ -76,7 +76,7 @@ pub(super) fn copy_verified(
     part: &Part,
 ) -> Result<(), Error> {
     let name = part.name.file();
-    let source = source.file(name)?.ok_or(Error::Part)?;
+    let source = source.file(name).or(Err(Error::Part))?.ok_or(Error::Part)?;
     let mut file = target.create(name)?;
     copy_part(source, &mut file, part)?;
     executable(&file)

@@ -29,9 +29,10 @@ Use a trusted copy of the first build to set up an installation. As the
 install owner, put a copy of `agent-runner` at `control/agent-runner` and
 another at `releases/<version>/agent-runner` below the install root. Make
 `current` a relative symlink to `releases/<version>`. Give the runner user
-write access to the `staged` directory. Give the install owner read access
-to that directory and keep `control`, `releases`, and `current` writable
-only by the install owner.
+write access to `staged` and `status`. Give the install owner read access
+to both directories. Keep `control`, `releases`, and `current` writable
+only by the install owner. Isolate `status` from agent processes. The
+install owner relies on `status` for the runner's handshake records.
 
 ```toml
 [update]
@@ -42,28 +43,36 @@ confirm_seconds = 600
 ```
 
 Use one install root per runner. The runner records accepted protocol
-versions and trial confirmations in `staged/welcome.json`. The first
-compatible `welcome` supplies the information needed to stage a release.
+versions and trial confirmations in `status/welcome.json`. This file
+belongs to the same trust boundary as runner state. The first compatible
+`welcome` supplies the information needed to stage a release.
 
 ```bash
 agent-runner update check --config /etc/agent-runner/runner.toml
 ```
 
 Configure the supervisor to run the following commands in order on Linux.
-Use the install owner for `update apply` and the runner user for `run`.
+Use the install owner for `update apply --startup` and the runner user
+for `run`.
 A refusal to apply a staged release leaves `current` available for start.
 Restart failed runs so the next apply can restore the previous release.
 
 ```bash
-/opt/agent-runner/control/agent-runner update apply --config /etc/agent-runner/runner.toml
+/opt/agent-runner/control/agent-runner update apply --startup --config /etc/agent-runner/runner.toml
 /opt/agent-runner/current/agent-runner run --config /etc/agent-runner/runner.toml
 ```
 
-The fixed control copy can restore a release even when the active runner
-cannot launch. For idle swaps with a separate install owner, allow the
-runner user to invoke the exact `update apply` command above through
+A manual `update apply --config <file>` activates a release. The
+supervisor's `--startup` records the attempt before it starts the active
+executable. The fixed control copy can restore the predecessor after a
+failed launch.
+
+For an idle swap with a separate install owner, allow the runner user to
+invoke the exact `update apply --startup` command above through
 non-interactive `sudo`. Keep the control copy and settings file under the
-install owner's control.
+install owner's control. Inherited stdio keeps staged releases for the
+next host start because one pair of inherited descriptors serves one
+connection.
 
 ## Development
 

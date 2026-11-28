@@ -15,7 +15,7 @@ use crate::link::{Inbound, Negotiated};
 use super::intake::Intake;
 use super::reports::{ReportJob, run_jobs};
 use super::turn::{TurnWorker, stopped};
-use super::update::ReportQueue;
+use super::update::{ServiceJobs, run_checks};
 use super::{Shared, Shutdown};
 
 pub(super) struct Engine {
@@ -48,10 +48,20 @@ impl Engine {
         mut stop: watch::Receiver<bool>,
     ) -> Result<(), Error> {
         let (queue, work) = mpsc::unbounded_channel();
+        let (checks, update_work) = mpsc::unbounded_channel();
         let (pending, mut activity) = watch::channel(0);
-        let jobs = ReportQueue { queue, pending };
+        let jobs = ServiceJobs {
+            queue,
+            checks,
+            pending,
+        };
         self.jobs
             .spawn(run_jobs(self.shared.clone(), work, jobs.pending.clone()));
+        self.jobs.spawn(run_checks(
+            self.shared.clone(),
+            update_work,
+            jobs.pending.clone(),
+        ));
         let result = self
             .drive(&mut inbox, shutdown, &mut stop, &jobs, &mut activity)
             .await;
@@ -79,7 +89,7 @@ impl Engine {
         inbox: &mut mpsc::UnboundedReceiver<Inbound>,
         shutdown: &mut Shutdown,
         stop: &mut watch::Receiver<bool>,
-        jobs: &ReportQueue,
+        jobs: &ServiceJobs,
         activity: &mut watch::Receiver<usize>,
     ) -> Result<(), Error> {
         loop {

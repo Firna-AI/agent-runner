@@ -39,7 +39,7 @@ use crate::state::{Change, Journal};
 
 use self::engine::Engine;
 use self::priority::Commands;
-use self::update::UpdateRun;
+use self::update::{UpdateRun, shutdown_for_updates};
 
 /// A host's signal to stop active turns and flush their durable ends.
 pub type Shutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -119,7 +119,7 @@ impl Runner for Runtime {
             update,
         });
         let hello = shared.hello(release).await?;
-        let mut shutdown = shutdown;
+        let (stop_updates, mut shutdown) = shutdown_for_updates(shutdown);
         let run = async {
             loop {
                 let result = {
@@ -157,12 +157,7 @@ impl Runner for Runtime {
                 }
             }
         };
-        tokio::select! {
-            biased;
-            result = shared.update_deadline() => result,
-            result = run => shared.update.finish(result),
-            result = shared.periodic_updates() => result,
-        }
+        shared.run_with_updates(run, stop_updates).await
     }
 }
 

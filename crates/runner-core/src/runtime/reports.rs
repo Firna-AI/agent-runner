@@ -19,7 +19,6 @@ pub(super) enum ReportJob {
     Initial(Arc<Negotiated>),
     Refresh(ReportRefresh, Arc<Negotiated>),
     Stats,
-    Update(CommandId),
     Extension(ExtensionCommand, Arc<Negotiated>),
 }
 
@@ -35,9 +34,6 @@ pub(super) async fn run_jobs(
                 shared.file_reports(negotiated, Some(command)).await?
             }
             ReportJob::Stats => shared.stats().await?,
-            ReportJob::Update(id) => {
-                shared.check_update(Some(id)).await?;
-            }
             ReportJob::Extension(command, negotiated) => {
                 shared.extension_command(&negotiated, command).await?
             }

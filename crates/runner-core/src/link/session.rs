@@ -107,7 +107,7 @@ impl Link {
         let through = welcome.confirmed_through;
         let accepted = welcome.accepted_protocol_versions.clone();
         let negotiated = Arc::new(Negotiated::new(&self.hello, welcome, dropped_tools)?);
-        self.shared.update_received_welcome();
+        self.shared.update_received_welcome(!shutdown_on_eof);
         backoff.reset();
         let rotated = self
             .shared

@@ -18,14 +18,14 @@ use super::end::End;
 use super::engine::Engine;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
-use super::update::ReportQueue;
+use super::update::ServiceJobs;
 
 impl Engine {
     pub(super) async fn command(
         &mut self,
         incoming: IncomingCommand,
         negotiated: Arc<Negotiated>,
-        jobs: &ReportQueue,
+        jobs: &ServiceJobs,
     ) -> Result<(), Error> {
         let command = match incoming {
             IncomingCommand::Valid(command) => *command,
@@ -111,7 +111,7 @@ impl Engine {
             BuiltinCommand::UpdateCheck(_)
                 if negotiated.capabilities.contains(&KnownCapability::Update) =>
             {
-                return jobs.send(ReportJob::Update(id));
+                return jobs.check(id);
             }
             _ => {
                 let id = filter.identity(id.as_str()).is_ok().then_some(id);

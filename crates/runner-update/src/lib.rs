@@ -22,7 +22,7 @@ mod staging;
 mod updater;
 
 #[cfg(target_os = "linux")]
-pub use activation::ApplyStatus;
+pub use activation::{ApplyMode, ApplyStatus};
 pub use error::Error;
 #[cfg(target_os = "linux")]
 pub use updater::{CheckStatus, ReleaseUpdater};

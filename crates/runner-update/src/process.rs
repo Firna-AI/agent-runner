@@ -31,7 +31,7 @@ impl ReleaseProcess for SystemProcess {
             command
         };
         let status = command
-            .args(["update", "apply", "--config"])
+            .args(["update", "apply", "--startup", "--config"])
             .arg(&self.0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

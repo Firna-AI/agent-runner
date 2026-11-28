@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 use url::Url;
 
 use crate::Error;
-use crate::activation::ApplyStatus;
+use crate::activation::{ApplyMode, ApplyStatus};
 use crate::install::Install;
 use crate::manifest::{Build, Name, embedded_keys};
 use crate::process::{ReleaseProcess, SystemProcess};
@@ -66,13 +66,13 @@ impl ReleaseUpdater {
     }
 
     /// Activate the newest eligible release without contacting the feed.
-    pub async fn apply(&self) -> Result<ApplyStatus, Error> {
+    pub async fn apply(&self, mode: ApplyMode) -> Result<ApplyStatus, Error> {
         if !self.available() {
             return Err(Error::Disabled);
         }
         let install = self.install.clone();
         let build = self.build.clone();
-        blocking(move || install.apply(&build)).await
+        blocking(move || install.apply(&build, mode)).await
     }
 
     /// Return paths to the installed agent parts of this build, when present.

@@ -17,8 +17,9 @@ durable turn state from a local host or test backend.
 
 `agent-runner update check --config <file>` stages a signed release on
 Linux. `agent-runner update apply --config <file>` activates it as the
-install owner or restores the previous release after a failed start.
-The [updater README](../runner-update/README.md#quick-start) shows how to
+install owner. A supervisor adds `--startup` to record a launch attempt
+and restore the predecessor after a failed start. The
+[updater README](../runner-update/README.md#quick-start) shows how to
 configure the install root and supervisor.
 
 The binary prints its name and package version with `--version`.

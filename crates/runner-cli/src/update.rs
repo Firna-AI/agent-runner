@@ -17,7 +17,7 @@ use runner_core::protocol::handshake::Release;
 #[cfg(target_os = "linux")]
 use runner_core::{Services, Settings, Updater};
 #[cfg(target_os = "linux")]
-use runner_update::{ApplyStatus, CheckStatus, ReleaseUpdater};
+use runner_update::{ApplyMode, ApplyStatus, CheckStatus, ReleaseUpdater};
 
 #[cfg(target_os = "linux")]
 use crate::{load_settings, release};
@@ -38,6 +38,9 @@ enum Operation {
     },
     /// Apply a staged release or restore the previous release after a failed start.
     Apply {
+        /// Prepare a supervised startup attempt.
+        #[arg(long)]
+        startup: bool,
         /// Path to the runner's TOML settings file.
         #[arg(long)]
         config: PathBuf,
@@ -68,27 +71,43 @@ pub(crate) fn configure(
 #[cfg(target_os = "linux")]
 pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
     let (config, apply) = match args.operation {
-        Operation::Check { config } => (config, false),
-        Operation::Apply { config } => (config, true),
+        Operation::Check { config } => (config, None),
+        Operation::Apply { config, startup } => (
+            config,
+            Some(if startup {
+                ApplyMode::Startup
+            } else {
+                ApplyMode::Manual
+            }),
+        ),
     };
     let settings = load_settings(&config).await.or(Err(Error::Configuration))?;
     let updater = ReleaseUpdater::configured(&settings.update, release(), config.clone())?
         .filter(Updater::available)
         .ok_or(Error::Disabled)?;
-    if apply {
-        match updater.apply().await? {
+    if let Some(mode) = apply {
+        let status = match updater.apply(mode).await {
+            Err(error) if mode == ApplyMode::Startup && error.refused() => {
+                eprintln!("{error}");
+                return Ok(());
+            }
+            result => result?,
+        };
+        match status {
             ApplyStatus::Activated => println!("Activated the staged release."),
-            ApplyStatus::Unchanged => println!("No newer staged release."),
+            ApplyStatus::Unchanged => println!("Keeping the current release."),
             ApplyStatus::RolledBack => println!("Restored the previous release."),
             ApplyStatus::UseCurrent(executable) => {
                 let running = std::env::current_exe().or(Err(Error::Process))?;
                 if executable.canonicalize().or(Err(Error::Process))? == running {
                     return Err(Error::Build);
                 }
-                let _error = Command::new(executable)
-                    .args(["update", "apply", "--config"])
-                    .arg(config)
-                    .exec();
+                let mut command = Command::new(executable);
+                command.args(["update", "apply"]);
+                if mode == ApplyMode::Startup {
+                    command.arg("--startup");
+                }
+                let _error = command.arg("--config").arg(config).exec();
                 return Err(Error::Process);
             }
         }
@@ -106,7 +125,7 @@ pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
-    let (Operation::Check { config } | Operation::Apply { config }) = args.operation;
+    let (Operation::Check { config } | Operation::Apply { config, .. }) = args.operation;
     let _ = config;
     Err(Error::Disabled)
 }

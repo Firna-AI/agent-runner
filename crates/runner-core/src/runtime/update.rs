@@ -1,6 +1,7 @@
 //! Schedule update checks and coordinate trial starts and idle swaps.
 
-use std::future::pending;
+use std::future::{Future, pending};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ const STAGED_POLL: Duration = Duration::from_secs(5);
 pub(super) struct UpdateRun {
     pub(super) enabled: bool,
     trial: bool,
+    reconnectable: AtomicBool,
     welcome: watch::Sender<WelcomePhase>,
     swap_requested: AtomicBool,
     swap_attempted: AtomicBool,
@@ -46,6 +48,7 @@ impl UpdateRun {
         Ok(Self {
             enabled,
             trial,
+            reconnectable: AtomicBool::new(false),
             welcome: watch::Sender::new(WelcomePhase::Waiting),
             swap_requested: AtomicBool::new(false),
             swap_attempted: AtomicBool::new(false),
@@ -71,7 +74,10 @@ impl UpdateRun {
 }
 
 impl Shared {
-    pub(crate) fn update_received_welcome(&self) {
+    pub(crate) fn update_received_welcome(&self, reconnectable: bool) {
+        self.update
+            .reconnectable
+            .store(reconnectable, Ordering::Relaxed);
         self.update.welcome.send_if_modified(|phase| {
             if *phase == WelcomePhase::Waiting {
                 *phase = WelcomePhase::Received;
@@ -151,13 +157,10 @@ impl Shared {
         }
     }
 
-    pub(super) async fn check_update(&self, id: Option<CommandId>) -> Result<CheckOutcome, Error> {
+    async fn check_update(&self, id: CommandId) -> Result<(), Error> {
         match self.services.updater.check_release().await {
-            Ok(result) => Ok(result),
-            Err(error) => {
-                self.update_warning(error, id).await?;
-                Ok(CheckOutcome::Complete)
-            }
+            Ok(_) => Ok(()),
+            Err(error) => self.update_warning(error, Some(id)).await,
         }
     }
 
@@ -166,6 +169,9 @@ impl Shared {
             return pending().await;
         }
         self.update.first_welcome(WelcomePhase::Recorded).await;
+        if !self.update.reconnectable.load(Ordering::Relaxed) {
+            return pending().await;
+        }
         self.services.clock.sleep(IDLE_TIME).await;
         let mut warned = false;
         loop {
@@ -211,15 +217,69 @@ impl Shared {
     }
 }
 
-/// Counts queued and running report commands until their work is complete.
-pub(super) struct ReportQueue {
+pub(super) fn shutdown_for_updates(shutdown: Shutdown) -> (watch::Sender<bool>, Shutdown) {
+    let (stop, mut stopped) = watch::channel(false);
+    let combined = Box::pin(async move {
+        tokio::select! {
+            _ = shutdown => {},
+            _ = stopped.wait_for(|&stop| stop) => {},
+        }
+    });
+    (stop, combined)
+}
+
+impl Shared {
+    pub(super) async fn run_with_updates(
+        &self,
+        run: impl Future<Output = Result<(), Error>>,
+        stop: watch::Sender<bool>,
+    ) -> Result<(), Error> {
+        let updates = async {
+            tokio::select! {
+                biased;
+                result = self.update_deadline() => result,
+                result = self.periodic_updates() => result,
+            }
+        };
+        tokio::pin!(run);
+        tokio::select! {
+            biased;
+            result = updates => {
+                stop.send_replace(true);
+                result.and(run.await)
+            }
+            result = &mut run => self.update.finish(result),
+        }
+    }
+}
+
+/// Counts queued and running service commands until their work is complete.
+pub(super) struct ServiceJobs {
     pub(super) queue: mpsc::UnboundedSender<ReportJob>,
+    pub(super) checks: mpsc::UnboundedSender<CommandId>,
     pub(super) pending: watch::Sender<usize>,
 }
 
-impl ReportQueue {
+impl ServiceJobs {
     pub(super) fn send(&self, job: ReportJob) -> Result<(), Error> {
         self.pending.send_modify(|count| *count += 1);
         self.queue.send(job).or(Err(Error::Task))
     }
+
+    pub(super) fn check(&self, id: CommandId) -> Result<(), Error> {
+        self.pending.send_modify(|count| *count += 1);
+        self.checks.send(id).or(Err(Error::Task))
+    }
+}
+
+pub(super) async fn run_checks(
+    shared: Arc<Shared>,
+    mut checks: mpsc::UnboundedReceiver<CommandId>,
+    pending: watch::Sender<usize>,
+) -> Result<(), Error> {
+    while let Some(id) = checks.recv().await {
+        shared.check_update(id).await?;
+        pending.send_modify(|count| *count -= 1);
+    }
+    Ok(())
 }

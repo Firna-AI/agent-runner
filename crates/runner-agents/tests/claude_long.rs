@@ -1,0 +1,113 @@
+//! Steering, background waits, child runs and continuation on one Claude pipe.
+
+mod support;
+
+use std::path::Path;
+
+use runner_agents::Driver;
+use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::ids::MessageId;
+use runner_core::protocol::turns::{Agent, Effort, UserMessage};
+use runner_core::{
+    AgentDriver, AgentError, AgentEvent, AgentInput, AgentSession, ChildEvent, InputDisposition,
+    ReplyOutput,
+};
+
+use support::{bounded, event, fixture, request, settings};
+
+async fn start(dir: &Path, temp: &tempfile::TempDir, model: &str) -> Box<dyn AgentSession> {
+    let mut settings = settings(temp);
+    settings.agents.claude.path = Some(fixture(
+        &dir.join("claude"),
+        include_str!("fixtures/claude_long.py"),
+    ));
+    let driver = Driver::discover(&settings).await.unwrap();
+    let mut request = request(&settings, Agent::Claude, LoginKind::ApiKey);
+    request.choice.model = model.into();
+    bounded(driver.start(request)).await.unwrap()
+}
+
+#[tokio::test]
+async fn claude_steers_a_reply_and_waits_for_fresh_idle_after_background_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path(), &dir, "long").await;
+    assert!(matches!(
+        event(&*session).await,
+        AgentEvent::Conversation(_)
+    ));
+    assert!(matches!(
+        event(&*session).await,
+        AgentEvent::Output(ReplyOutput::Thinking)
+    ));
+    let mut choice = request(&settings(&dir), Agent::Claude, LoginKind::ApiKey).choice;
+    choice.model = "changed".into();
+    choice.effort = Effort::None;
+    choice.fast = false;
+    assert_eq!(bounded(session.settings(&choice)).await, Ok(()));
+    let input = AgentInput {
+        message: Some(UserMessage {
+            id: MessageId::new("steered").unwrap(),
+            text: "Next input.".into(),
+        }),
+        attachments: Vec::new(),
+        notices: Vec::new(),
+    };
+    assert_eq!(
+        bounded(session.input(&input)).await,
+        Ok(InputDisposition::Accepted)
+    );
+    let mut seen = Vec::new();
+    loop {
+        match event(&*session).await {
+            AgentEvent::Output(ReplyOutput::Completed { text, answers, .. }) => {
+                let ids = answers.iter().map(|id| id.as_str()).collect::<Vec<_>>();
+                seen.push(format!("{text}:{}", ids.join(",")));
+            }
+            AgentEvent::Child(ChildEvent::Started {
+                choice,
+                description,
+                ..
+            }) => {
+                seen.push(format!("{}:{}", choice.model, description.unwrap()));
+            }
+            AgentEvent::Child(ChildEvent::Output {
+                output: ReplyOutput::Completed { text, .. },
+                ..
+            }) => seen.push(text),
+            AgentEvent::Child(ChildEvent::Exited { error, .. }) => {
+                seen.push(format!("child:{error:?}"))
+            }
+            AgentEvent::Idle => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            "changed:Inspect files",
+            "Child reply",
+            "child:None",
+            "Combined reply:first-message,steered",
+            "Wake-up reply:",
+        ]
+    );
+    bounded(session.interrupt()).await.unwrap();
+    bounded(session.close()).await;
+}
+
+#[tokio::test]
+async fn claude_retries_one_dropped_reply_with_a_hidden_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path(), &dir, "drop").await;
+    let outcome = loop {
+        match bounded(session.next()).await {
+            Ok(Some(AgentEvent::Idle)) => panic!("Claude became idle before the continuation"),
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("Claude closed without a failure"),
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(outcome, AgentError::AnswerDropped);
+    assert!(dir.path().join("continuation-seen").is_file());
+    bounded(session.close()).await;
+}

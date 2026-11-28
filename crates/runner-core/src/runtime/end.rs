@@ -39,6 +39,10 @@ impl Failure {
     fn description(self) -> (&'static str, &'static str) {
         match self {
             Self::Agent(AgentError::Failed) => ("agent_failed", "The agent process failed."),
+            Self::Agent(AgentError::AnswerDropped) => (
+                "answer_dropped",
+                "The model answer dropped again after continuing.",
+            ),
             Self::Agent(AgentError::ResumeFailed) => (
                 "resume_failed",
                 "The saved conversation could not be resumed.",

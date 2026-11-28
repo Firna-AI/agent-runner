@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
+use runner_agents::Driver;
 use runner_core::protocol::handshake::Release;
 use runner_core::{Error, FileDisk, Runner, Runtime, Services, Settings, Shutdown};
 use tokio::signal::unix::{SignalKind, signal};
@@ -26,7 +27,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the configured runner with the in-process agent.
+    /// Run the configured runner with the installed agent programs.
     Run {
         /// Path to the runner's TOML settings file.
         #[arg(long = "config")]
@@ -61,9 +62,16 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     let settings: Settings = toml::from_str(&source).or(Err(Error::Settings("TOML")))?;
     settings.validate()?;
     let shutdown = shutdown()?;
-    let services = Services::default();
-    let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
+    let services = Services {
+        driver: Arc::new(
+            Driver::discover(&settings)
+                .await
+                .or(Err(Error::Settings("agents")))?,
+        ),
+        ..Services::default()
+    };
+    let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let runner: Box<dyn Runner> = Box::new(Runtime::new(
         settings,
         release(),

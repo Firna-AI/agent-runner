@@ -1,35 +1,88 @@
 # runner-agents
 
-This crate supplies Claude and Codex drivers to the runner.
+This crate implements the agent driver of `runner-core` for Claude Code
+and Codex. Embed it in a runner that has the agent programs installed.
 
 ## Responsibilities
 
-- Start agent processes, parse their streams, and manage controls,
-  credentials, and MCP settings.
+- Discover supported programs and start one process per runner turn.
+- Deliver instructions, messages, app notes, and MCP settings.
+- Keep gateway credentials private and remove them after process exit.
+- Translate provider replies, tool updates, and subagent runs to core events.
 
 ## What This Crate Does
 
-The library builds with no public API. The optional `org-skills`
-feature reserves the org skills gate.
+`Driver::discover` reads the program paths from `runner_core::Settings`.
+It offers each configured program whose version matches the pin. Set
+`agents.claude.path` to Claude Code 2.1.318 and `agents.codex.path` to Codex
+0.170.0. Omit a path to disable that agent. The first runner root is the
+working directory. Private conversation data and temporary process files
+live beside the state file, in a directory with an `.agents` suffix.
+
+The driver supplies each turn token through a private Claude profile, a
+Codex App Server API-key login, or a private Codex ChatGPT login file.
+The driver uses the turn's gateway. Claude uses stream-json and Codex
+uses the App Server over stdio.
+
+An optional `agents.env_file` accepts literal `NAME=value` lines with
+optional `export` and matching quotes. Provider and runner keys are
+filtered from inherited and file-based environment additions. The core
+can supply its private socket server as the reserved `agent-runner`
+stdio entry in the trusted `AgentStart` request.
 
 ## Quick Start
 
 ```bash
 cargo check --locked -p runner-agents
-```
-
-## Development
-
-```bash
 cargo test --locked -p runner-agents
 ```
 
+Assign `Arc::new(Driver::discover(&settings).await?)` to
+`runner_core::Services::driver` before constructing the runtime.
+
+## Development
+
+### Checking a new agent program version
+
+1. Download the candidate Claude Agent SDK or Codex npm package to a
+   temporary directory. Run the platform binary's `--version` and update
+   the corresponding pin in the driver.
+2. For Claude, compare the candidate SDK declarations and stream-json
+   implementation to the initialize, input, settings, and Stop-hook
+   frames. Check UUID echoes, text block boundaries, and task notices.
+3. For Codex, generate the App Server JSON schema with the candidate
+   binary. Regenerate the Rust fields and review the diff.
+
+```bash
+schema_dir=$(mktemp -d)
+"$AGENT_RUNNER_LIVE_CODEX" app-server generate-json-schema --out "$schema_dir"
+python3 crates/runner-agents/tools/generate_codex.py "$schema_dir"
+```
+
+4. Update the fixture frames where the provider changed the protocol.
+   Run the default process tests. Then set `AGENT_RUNNER_LIVE_CLAUDE` and
+   `AGENT_RUNNER_LIVE_CODEX` to the candidate binary paths and run the
+   two ignored tests. They send fixture turn tokens to a loopback gateway.
+
+```bash
+cargo test --locked -p runner-agents
+cargo test --locked -p runner-agents --features live -- --ignored
+```
+
+5. Check Claude prompt-cache behavior and dropped-answer recovery against a
+   local response capture. Confirm Codex login, resume, and provider
+   forks for both login kinds before accepting the new version.
+
 ### Key Code
 
-- [src/lib.rs](src/lib.rs) is the library root.
+- [Driver](src/driver.rs) checks version pins and selects the program.
+- [Claude](src/claude/) handles stream-json and the Claude profile.
+- [Codex](src/codex/) handles App Server traffic, logins, and thread forks.
+- [Session](src/session.rs) serializes provider I/O and closes the process.
 
 ### Related Docs
 
 - [Architecture](../../docs/architecture.md#crates)
 - [Turns and agents](../../docs/turns-and-agents.md)
+- [Credential sidecar](../../docs/credential-sidecar.md#the-runner-side)
 - [Optional reports](../../docs/optional-reports.md#org-skills)

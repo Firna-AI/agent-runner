@@ -1,0 +1,140 @@
+//! Claude stream-json flags and the gateway profile pair.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use runner_core::protocol::credentials::{LoginKind, PromptCacheTtl};
+use runner_core::protocol::turns::{Effort, McpServer};
+use runner_core::{AgentError, AgentSession, AgentStart};
+use serde_json::{Value, json};
+
+use crate::environment;
+use crate::process::Process;
+use crate::program::Program;
+use crate::prompt::Prompts;
+use crate::session::Session;
+use crate::storage::{self, Storage};
+
+use super::session::Claude;
+
+pub(crate) const VERSION: &str = "2.1.318";
+
+pub(crate) async fn start(
+    program: &Program,
+    directory: &Path,
+    storage: Arc<Storage>,
+    prompts: Prompts,
+    mut request: AgentStart,
+) -> Result<Box<dyn AgentSession>, AgentError> {
+    let mut command = program.command();
+    environment::configure(
+        &mut command,
+        &request.settings,
+        request.commit_author.as_ref(),
+    )
+    .await?;
+    let servers =
+        environment::servers(&request.settings, std::mem::take(&mut request.mcp_servers)).await;
+    environment::runner_socket(&mut command, &servers);
+    let files = storage.temporary()?;
+    let profile = files.path().join("profile");
+    storage::private_dir(&profile)?;
+    let configs = profile.join("configs");
+    let credentials = profile.join("credentials");
+    storage::private_dir(&configs)?;
+    storage::private_dir(&credentials)?;
+    storage::json(
+        &configs.join("turn.json"),
+        &json!({
+            "base_url": request.credential.gateway_url,
+            "authentication": { "type": "user_oauth" },
+        }),
+    )?;
+    storage::json(
+        &credentials.join("turn.json"),
+        &json!({
+            "access_token": request.credential.token,
+        }),
+    )?;
+    let mcp_file = files.path().join("mcp.json");
+    storage::json(&mcp_file, &json!({"mcpServers": mcp_config(servers)}))?;
+
+    let choice = &request.choice;
+    command
+        .current_dir(directory)
+        .env("CLAUDE_CONFIG_DIR", storage.home("claude")?)
+        .env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("CLAUDE_CODE_STARTUP_FAILURE_RESULTS", "1")
+        .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
+        .env("ANTHROPIC_CONFIG_DIR", &profile)
+        .env("ANTHROPIC_PROFILE", "turn")
+        .args([
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--await-initialize",
+            "--include-partial-messages",
+            "--permission-mode",
+            "bypassPermissions",
+            "--allow-dangerously-skip-permissions",
+            "--setting-sources",
+            "project",
+            "--strict-mcp-config",
+            "--model",
+            &choice.model,
+        ])
+        .arg("--settings")
+        .arg(
+            json!({"fastMode": choice.fast, "ultracode": choice.effort == Effort::Ultra})
+                .to_string(),
+        )
+        .arg("--mcp-config")
+        .arg(mcp_file);
+    if request.credential.login_kind == LoginKind::Token
+        || request.credential.prompt_cache_ttl == Some(PromptCacheTtl::OneHour)
+    {
+        command.env("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h");
+    }
+    if let Some(effort) = effort(choice.effort) {
+        command.args(["--effort", effort]);
+    }
+    if let Some(conversation) = &request.conversation {
+        command.arg("--resume").arg(&conversation.reference);
+    }
+    let process = Process::spawn(command, files, storage)?;
+    let provider = Claude::new(request, prompts);
+    Ok(Session::launch(process, Box::new(provider)))
+}
+
+pub(super) fn effort(effort: Effort) -> Option<&'static str> {
+    Some(match effort {
+        Effort::None => return None,
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+        Effort::Xhigh => "xhigh",
+        Effort::Max | Effort::Ultra => "max",
+    })
+}
+
+fn mcp_config(servers: BTreeMap<String, McpServer>) -> BTreeMap<String, Value> {
+    servers
+        .into_iter()
+        .map(|(name, server)| {
+            let config = match server {
+                McpServer::Stdio { command, args, env } => json!({
+                    "type": "stdio", "command": command, "args": args, "env": env,
+                }),
+                McpServer::Http { url, headers } => json!({
+                    "type": "http", "url": url, "headers": headers,
+                }),
+            };
+            (name, config)
+        })
+        .collect()
+}

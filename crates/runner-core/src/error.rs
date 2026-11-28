@@ -25,6 +25,9 @@ pub enum AgentError {
     /// The agent process could not start or failed during the turn.
     #[error("[runner-core] agent process failed")]
     Failed,
+    /// A Claude answer dropped again after the driver's continuation.
+    #[error("[runner-core] the answer dropped again")]
+    AnswerDropped,
     /// The saved conversation could not be resumed or forked.
     #[error("[runner-core] could not resume the saved conversation")]
     ResumeFailed,

@@ -1,0 +1,159 @@
+//! Environment and MCP settings for the child programs.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsStr;
+
+use runner_core::protocol::turns::{CommitAuthor, McpServer};
+use runner_core::{AgentError, AgentSettings};
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::{fs, process::Command};
+
+const AUTHOR: [(&str, &str); 2] = [
+    ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL"),
+    ("GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"),
+];
+
+pub(crate) fn inherit(command: &mut Command) {
+    command
+        .env_clear()
+        .envs(env::vars_os().filter(|(name, _)| allowed(name)));
+}
+
+fn allowed(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    ![
+        "ANTHROPIC_",
+        "CLAUDE_",
+        "OPENAI_",
+        "CODEX_",
+        "AGENT_RUNNER_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+        && name != "CLAUDECODE"
+        && !AUTHOR
+            .iter()
+            .any(|(key, email)| name == *key || name == *email)
+}
+
+pub(crate) async fn configure(
+    command: &mut Command,
+    settings: &AgentSettings,
+    author: Option<&CommitAuthor>,
+) -> Result<(), AgentError> {
+    inherit(command);
+    if let Some(path) = &settings.env_file {
+        let source = fs::read_to_string(path).await.or(Err(AgentError::Failed))?;
+        command.envs(
+            source
+                .lines()
+                .filter_map(assignment)
+                .filter(|(key, _)| allowed(OsStr::new(key))),
+        );
+    }
+    if let Some(author) = author.filter(|author| author.is_valid()) {
+        for (name, email) in AUTHOR {
+            command.env(name, &author.name).env(email, &author.email);
+        }
+    }
+    Ok(())
+}
+
+fn assignment(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+    let (name, value) = line.split_once('=')?;
+    let name = name.trim_end();
+    let first = name.as_bytes().first()?;
+    if (!first.is_ascii_alphabetic() && *first != b'_')
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return None;
+    }
+    let value = value.trim();
+    let unquoted = value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .or_else(|| {
+            value
+                .strip_prefix('\'')
+                .and_then(|value| value.strip_suffix('\''))
+        });
+    Some((name, unquoted.unwrap_or(value)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpFile {
+    mcp_servers: BTreeMap<String, Value>,
+}
+
+pub(crate) async fn servers(
+    settings: &AgentSettings,
+    turn: BTreeMap<String, McpServer>,
+) -> BTreeMap<String, McpServer> {
+    let mut entries = BTreeMap::new();
+    if !settings.mcp_entries.is_empty() {
+        let file = match &settings.mcp_file {
+            Some(path) => fs::read(path)
+                .await
+                .ok()
+                .and_then(|data| serde_json::from_slice::<McpFile>(&data).ok()),
+            None => None,
+        };
+        for name in &settings.mcp_entries {
+            let entry = file.as_ref().and_then(|file| file.mcp_servers.get(name));
+            if let Some(server) = entry.and_then(read_mcp) {
+                entries.insert(name.clone(), server);
+            } else {
+                tracing::warn!(
+                    "[runner-agents/environment] a configured MCP entry is missing or invalid"
+                );
+            }
+        }
+    }
+    if entries.remove("agent-runner").is_some() {
+        tracing::warn!("[runner-agents/environment] the runner MCP server name is reserved");
+    }
+    entries.extend(turn);
+    entries
+}
+
+/// The core strips this reserved name from backend commands before it builds AgentStart.
+pub(crate) fn runner_socket(command: &mut Command, servers: &BTreeMap<String, McpServer>) {
+    if let Some(McpServer::Stdio { env, .. }) = servers.get("agent-runner") {
+        for name in ["AGENT_RUNNER_SOCKET", "AGENT_RUNNER_KEY"] {
+            if let Some(value) = env.get(name) {
+                command.env(name, value.expose());
+            }
+        }
+    }
+}
+
+fn read_mcp(entry: &Value) -> Option<McpServer> {
+    let mut entry = entry.as_object()?.clone();
+    if entry
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| !matches!(kind, "stdio" | "http"))
+    {
+        return None;
+    }
+    if entry.contains_key("command") {
+        entry
+            .entry("args")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        entry
+            .entry("env")
+            .or_insert_with(|| Value::Object(Default::default()));
+    } else if entry.contains_key("url") {
+        entry
+            .entry("headers")
+            .or_insert_with(|| Value::Object(Default::default()));
+    }
+    serde_json::from_value(Value::Object(entry)).ok()
+}

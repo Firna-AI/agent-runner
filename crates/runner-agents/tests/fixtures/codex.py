@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Codex App Server v2 requests, replies, and notifications from stdio."""
+
+import base64
+import json
+import os
+import pathlib
+import stat
+import sys
+
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.170.0")
+    sys.exit(0)
+
+assert sys.argv[1:] == ["app-server"]
+home = pathlib.Path(os.environ["CODEX_HOME"])
+assert stat.S_IMODE(home.stat().st_mode) == 0o700
+assert home.joinpath("sessions").is_symlink()
+assert home.joinpath("archived_sessions").is_symlink()
+assert "OPENAI_API_KEY" not in os.environ
+assert "fixture-turn-token" not in os.environ.values()
+assert "http://127.0.0.1:9/gateway" not in os.environ.values()
+config = home.joinpath("config.toml")
+assert stat.S_IMODE(config.stat().st_mode) == 0o600
+config_text = config.read_text()
+assert "fixture-turn-token" not in config_text
+auth = home.joinpath("auth.json")
+token_login = auth.exists()
+if token_login:
+    assert stat.S_IMODE(auth.stat().st_mode) == 0o600
+    login = json.loads(auth.read_text())
+    assert login["auth_mode"] == "chatgpt"
+    assert login["tokens"]["access_token"] == "fixture-turn-token"
+    assert login["tokens"]["account_id"] == "public-account-id"
+    claim_segment = login["tokens"]["id_token"].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(claim_segment + "=" * (-len(claim_segment) % 4)))
+    assert claims["email"] == "fixture@example.test"
+    assert claims["https://api.openai.com/auth"]["chatgpt_account_id"] == "public-account-id"
+    assert '"http://127.0.0.1:9/gateway/backend-api"' in config_text
+    assert 'cli_auth_credentials_store = "file"' in config_text
+else:
+    assert '"http://127.0.0.1:9/gateway"' in config_text
+    assert 'cli_auth_credentials_store = "ephemeral"' in config_text
+pathlib.Path("codex-home-path").write_text(str(home))
+
+def send(frame):
+    print(json.dumps(frame), flush=True)
+
+def request(method):
+    frame = json.loads(sys.stdin.readline())
+    assert frame["method"] == method, frame
+    return frame
+
+def respond(frame, **result):
+    send({"id": frame["id"], "result": result})
+
+def notify(method, **params):
+    send({"method": method, "params": params})
+
+def turn(method, thread_id, turn_id, status):
+    notify(method, threadId=thread_id, turn={"id": turn_id, "status": status, "items": []})
+
+def item(method, thread_id, turn_id, **item):
+    notify(method, threadId=thread_id, turnId=turn_id, item=item,
+           startedAtMs=1, completedAtMs=2)
+
+def read_input(frame, thread, turn_id):
+    client = frame["params"]["clientUserMessageId"]
+    item("item/completed", thread, turn_id, type="userMessage", id=client, clientId=client,
+         content=frame["params"]["input"])
+
+initialize = request("initialize")
+assert initialize["params"]["capabilities"]["experimentalApi"]
+respond(initialize, userAgent="codex", codexHome=str(home), platformFamily="unix", platformOs="linux")
+request("initialized")
+notify("remoteControl/status/changed", status="disabled")
+if token_login:
+    respond(request("account/read"), account=None, requiresOpenaiAuth=True)
+    respond(request("configRequirements/read"), requirements={"chatgptBaseUrl": "http://127.0.0.1:9/gateway/backend-api/"})
+    read = request("thread/read")
+    assert read["params"] == {"threadId": "old-thread", "includeTurns": False}
+    respond(read, thread={"id": "old-thread", "modelProvider": "runner_gateway"})
+    thread = request("thread/fork")
+    assert thread["params"]["threadId"] == "old-thread"
+    assert thread["params"]["modelProvider"] == "openai"
+    thread_id = "forked-thread"
+else:
+    login = request("account/login/start")
+    assert login["params"] == {"type": "apiKey", "apiKey": "fixture-turn-token"}
+    respond(login, type="apiKey")
+    thread = request("thread/start")
+    assert thread["params"]["modelProvider"] == "runner_gateway"
+    thread_id = "root-thread"
+assert thread["params"]["developerInstructions"] == "Keep the project instructions."
+assert thread["params"]["approvalPolicy"] == "never"
+assert thread["params"]["sandbox"] == "danger-full-access"
+respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["modelProvider"]})
+first = request("turn/start")
+assert first["params"]["model"] in ("model-test", "late-steer")
+assert first["params"]["effort"] == "ultra"
+assert first["params"]["serviceTierForTurn"] == "priority"
+respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
+turn("turn/started", thread_id, "turn-one", "inProgress")
+read_input(first, thread_id, "turn-one")
+if token_login:
+    turn("turn/completed", thread_id, "turn-one", "completed")
+else:
+    notify("item/agentMessage/delta", threadId=thread_id, turnId="turn-one", itemId="main-answer", delta="Hi")
+    steer = request("turn/steer")
+    assert steer["params"]["threadId"] == thread_id and steer["params"]["expectedTurnId"] == "turn-one"
+    assert steer["params"]["input"][0]["text"] == "One more."
+    if first["params"]["model"] == "late-steer":
+        turn("turn/completed", thread_id, "turn-one", "completed")
+        send({"id": steer["id"], "error": {"code": -32600, "message": "no active turn"}})
+        later = request("turn/start")
+        assert later["params"]["clientUserMessageId"] == steer["params"]["clientUserMessageId"]
+        respond(later, turn={"id": "next-reply", "status": "inProgress", "items": []})
+        read_input(later, thread_id, "next-reply")
+        item("item/completed", thread_id, "next-reply", type="agentMessage", id="later-answer", text="Retried input")
+        turn("turn/completed", thread_id, "next-reply", "completed")
+        sys.stdin.read()
+        sys.exit(0)
+    respond(steer, turnId="turn-one")
+    read_input(steer, thread_id, "turn-one")
+    notify("thread/started", thread={"id": "subagent", "modelProvider": "runner_gateway",
+           "parentThreadId": thread_id, "preview": "Inspect code", "model": "model-child"})
+    turn("turn/started", "subagent", "sub-turn", "inProgress")
+    item("item/completed", "subagent", "sub-turn", type="agentMessage", id="sub-answer", text="Child says hi")
+    turn("turn/completed", "subagent", "sub-turn", "completed")
+    item("item/completed", thread_id, "turn-one", type="agentMessage", id="main-answer", text="Hi there")
+    interrupt = request("turn/interrupt")
+    assert interrupt["params"] == {"threadId": thread_id, "turnId": "turn-one"}
+    respond(interrupt)
+    turn("turn/completed", thread_id, "turn-one", "interrupted")
+    later = request("turn/start")
+    assert later["params"]["model"] == "changed"
+    assert later["params"]["serviceTierForTurn"] == "default"
+    respond(later, turn={"id": "next-reply", "status": "inProgress", "items": []})
+    read_input(later, thread_id, "next-reply")
+    item("item/completed", thread_id, "next-reply", type="agentMessage", id="later-answer", text="Updated choice")
+    turn("turn/completed", thread_id, "next-reply", "completed")
+sys.stdin.read()

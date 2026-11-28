@@ -18,7 +18,7 @@ use super::end::End;
 use super::engine::Engine;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
-use super::update::ServiceJobs;
+use super::update_jobs::ServiceJobs;
 
 impl Engine {
     pub(super) async fn command(

@@ -484,6 +484,7 @@ depends on `runner-core`.
   must work after an exec failure and apply must follow key rotation. The
   supervisor marks an actual launch with `update apply --startup`. Reason:
   repeated manual activation leaves the first startup attempt available.
+  A disabled verifier leaves the active release available for startup.
 - My call, 28 November 2026: the runner persists the accepted protocol list
   with the receipt for its trial in a separate status directory. Reason:
   verification treats staging as untrusted and needs the last protocol list.
@@ -491,8 +492,9 @@ depends on `runner-core`.
   after the backend confirms its supported versions.
 - My call, 28 November 2026: the core waits for admitted commands and active
   turns to finish before attempting an idle swap. It polls for staging after
-  the idle interval so a separate `update check` can trigger the swap. The
-  idle swap needs a reconnectable transport. Inherited stdio applies its
+  the idle interval so a separate `update check` can trigger the swap.
+  A new `welcome` blocks activation until its accepted versions are saved.
+  The idle swap needs a reconnectable transport. Inherited stdio applies its
   staged release at the next host start.
 - My call, 28 November 2026: update commands use a separate ordered queue and
   count toward idle work. Reason: reports continue during part downloads.

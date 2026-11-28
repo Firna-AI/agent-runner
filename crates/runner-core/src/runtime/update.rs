@@ -1,19 +1,17 @@
 //! Schedule update checks and coordinate trial starts and idle swaps.
 
 use std::future::{Future, pending};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use runner_protocol::handshake::ProtocolVersion;
 use runner_protocol::ids::CommandId;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 use crate::error::Error;
 use crate::settings::Settings;
 use crate::update::{CheckOutcome, SwapError, UpdateError, Updater};
 
-use super::reports::ReportJob;
 use super::{Shared, Shutdown};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(600);
@@ -24,6 +22,7 @@ pub(super) struct UpdateRun {
     pub(super) enabled: bool,
     trial: bool,
     reconnectable: AtomicBool,
+    confirmed: AtomicBool,
     welcome: watch::Sender<WelcomePhase>,
     swap_requested: AtomicBool,
     swap_attempted: AtomicBool,
@@ -49,6 +48,7 @@ impl UpdateRun {
             enabled,
             trial,
             reconnectable: AtomicBool::new(false),
+            confirmed: AtomicBool::new(false),
             welcome: watch::Sender::new(WelcomePhase::Waiting),
             swap_requested: AtomicBool::new(false),
             swap_attempted: AtomicBool::new(false),
@@ -62,10 +62,15 @@ impl UpdateRun {
 
     pub(super) fn finish(&self, result: Result<(), Error>) -> Result<(), Error> {
         result?;
-        if self.trial && *self.welcome.borrow() != WelcomePhase::Recorded {
+        if self.trial && !self.confirmed.load(Ordering::Relaxed) {
             return Err(Error::UpdateStartup);
         }
         Ok(())
+    }
+
+    fn can_swap(&self) -> bool {
+        self.reconnectable.load(Ordering::Relaxed)
+            && *self.welcome.borrow() == WelcomePhase::Recorded
     }
 
     pub(super) fn request_swap(&self) {
@@ -78,25 +83,17 @@ impl Shared {
         self.update
             .reconnectable
             .store(reconnectable, Ordering::Relaxed);
-        self.update.welcome.send_if_modified(|phase| {
-            if *phase == WelcomePhase::Waiting {
-                *phase = WelcomePhase::Received;
-                return true;
-            }
-            false
-        });
+        self.update.welcome.send_replace(WelcomePhase::Received);
     }
 
     pub(crate) async fn update_welcome(&self, accepted: &[ProtocolVersion]) -> Result<(), Error> {
         if self.update.enabled || self.update.trial {
             match self.services.updater.welcome(accepted).await {
                 Ok(()) => {
+                    self.update.confirmed.store(true, Ordering::Relaxed);
                     self.update.welcome.send_replace(WelcomePhase::Recorded);
                 }
-                Err(_)
-                    if self.update.trial
-                        && *self.update.welcome.borrow() != WelcomePhase::Recorded =>
-                {
+                Err(_) if self.update.trial && !self.update.confirmed.load(Ordering::Relaxed) => {
                     return Err(Error::UpdateStartup);
                 }
                 Err(error) => self.update_warning(error, None).await?,
@@ -157,7 +154,7 @@ impl Shared {
         }
     }
 
-    async fn check_update(&self, id: CommandId) -> Result<(), Error> {
+    pub(super) async fn check_update(&self, id: CommandId) -> Result<(), Error> {
         match self.services.updater.check_release().await {
             Ok(_) => Ok(()),
             Err(error) => self.update_warning(error, Some(id)).await,
@@ -175,8 +172,13 @@ impl Shared {
         self.services.clock.sleep(IDLE_TIME).await;
         let mut warned = false;
         loop {
+            self.update.first_welcome(WelcomePhase::Recorded).await;
+            if !self.update.reconnectable.load(Ordering::Relaxed) {
+                return pending().await;
+            }
             match self.services.updater.staged().await {
-                Ok(true) => return Ok(()),
+                Ok(true) if self.update.can_swap() => return Ok(()),
+                Ok(true) => continue,
                 Ok(false) => warned = false,
                 Err(error) if !warned => {
                     self.update_warning(error, None).await?;
@@ -191,6 +193,9 @@ impl Shared {
     pub(super) async fn swap_after_drain(&self, shutdown: &mut Shutdown) -> Result<bool, Error> {
         if !self.update.swap_requested.swap(false, Ordering::Relaxed) {
             return Ok(false);
+        }
+        if !self.update.can_swap() {
+            return Ok(true);
         }
         self.update.swap_attempted.store(true, Ordering::Relaxed);
         tokio::select! {
@@ -251,35 +256,4 @@ impl Shared {
             result = &mut run => self.update.finish(result),
         }
     }
-}
-
-/// Counts queued and running service commands until their work is complete.
-pub(super) struct ServiceJobs {
-    pub(super) queue: mpsc::UnboundedSender<ReportJob>,
-    pub(super) checks: mpsc::UnboundedSender<CommandId>,
-    pub(super) pending: watch::Sender<usize>,
-}
-
-impl ServiceJobs {
-    pub(super) fn send(&self, job: ReportJob) -> Result<(), Error> {
-        self.pending.send_modify(|count| *count += 1);
-        self.queue.send(job).or(Err(Error::Task))
-    }
-
-    pub(super) fn check(&self, id: CommandId) -> Result<(), Error> {
-        self.pending.send_modify(|count| *count += 1);
-        self.checks.send(id).or(Err(Error::Task))
-    }
-}
-
-pub(super) async fn run_checks(
-    shared: Arc<Shared>,
-    mut checks: mpsc::UnboundedReceiver<CommandId>,
-    pending: watch::Sender<usize>,
-) -> Result<(), Error> {
-    while let Some(id) = checks.recv().await {
-        shared.check_update(id).await?;
-        pending.send_modify(|count| *count -= 1);
-    }
-    Ok(())
 }

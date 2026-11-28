@@ -82,9 +82,15 @@ pub(crate) async fn execute(args: UpdateArgs) -> Result<(), Error> {
         ),
     };
     let settings = load_settings(&config).await.or(Err(Error::Configuration))?;
-    let updater = ReleaseUpdater::configured(&settings.update, release(), config.clone())?
+    let Some(updater) = ReleaseUpdater::configured(&settings.update, release(), config.clone())?
         .filter(Updater::available)
-        .ok_or(Error::Disabled)?;
+    else {
+        if apply == Some(ApplyMode::Startup) {
+            eprintln!("{}", Error::Disabled);
+            return Ok(());
+        }
+        return Err(Error::Disabled);
+    };
     if let Some(mode) = apply {
         let status = match updater.apply(mode).await {
             Err(error) if mode == ApplyMode::Startup && error.refused() => {

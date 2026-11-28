@@ -1,6 +1,7 @@
 //! Update commands and trial starts at the runner connection boundary.
 
 mod idle;
+mod reconnect;
 
 use std::convert::Infallible;
 use std::future::pending;
@@ -77,6 +78,7 @@ struct ManualClock(mpsc::UnboundedSender<Timer>);
 struct Timer {
     seconds: u64,
     fire: oneshot::Sender<()>,
+    observed: oneshot::Receiver<()>,
 }
 
 #[async_trait]
@@ -87,21 +89,28 @@ impl Clock for ManualClock {
 
     async fn sleep(&self, duration: Duration) {
         let (fire, elapsed) = oneshot::channel();
+        let (tell_test, observed) = oneshot::channel();
         let _ = self.0.send(Timer {
             seconds: duration.as_secs(),
             fire,
+            observed,
         });
         if elapsed.await.is_err() {
             pending::<()>().await;
         }
+        let _ = tell_test.send(());
     }
 }
 
 async fn timer(timers: &mut mpsc::UnboundedReceiver<Timer>, seconds: u64) -> oneshot::Sender<()> {
+    take_timer(timers, seconds).await.fire
+}
+
+async fn take_timer(timers: &mut mpsc::UnboundedReceiver<Timer>, seconds: u64) -> Timer {
     loop {
         let timer = bounded(timers.recv()).await.unwrap();
         if timer.seconds == seconds && !timer.fire.is_closed() {
-            return timer.fire;
+            return timer;
         }
     }
 }

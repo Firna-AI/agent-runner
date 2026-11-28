@@ -13,6 +13,7 @@ mod reports;
 mod steering;
 mod turn;
 mod update;
+mod update_jobs;
 
 use std::collections::BTreeSet;
 use std::future::Future;

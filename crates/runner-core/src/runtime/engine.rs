@@ -15,7 +15,7 @@ use crate::link::{Inbound, Negotiated};
 use super::intake::Intake;
 use super::reports::{ReportJob, run_jobs};
 use super::turn::{TurnWorker, stopped};
-use super::update::{ServiceJobs, run_checks};
+use super::update_jobs::{ServiceJobs, run_checks};
 use super::{Shared, Shutdown};
 
 pub(super) struct Engine {

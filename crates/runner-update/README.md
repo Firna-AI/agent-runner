@@ -54,7 +54,8 @@ agent-runner update check --config /etc/agent-runner/runner.toml
 Configure the supervisor to run the following commands in order on Linux.
 Use the install owner for `update apply --startup` and the runner user
 for `run`.
-A refusal to apply a staged release leaves `current` available for start.
+A staged-release refusal or a disabled verifier leaves `current`
+available for start.
 Restart failed runs so the next apply can restore the previous release.
 
 ```bash

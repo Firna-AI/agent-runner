@@ -104,7 +104,6 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         .ok()
         .map(|client| Arc::new(git_credential::Gateway(client)) as _);
     let services = Services {
-        files: Arc::new(Files::new(&settings)),
         git_credentials,
         stats: Arc::new(SystemStats::default()),
         ..Services::default()
@@ -120,6 +119,7 @@ async fn run(path: PathBuf) -> Result<(), Error> {
     let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
     let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
     let services = Services {
+        files: Arc::new(Files::new(&settings)),
         driver: Arc::new(
             Driver::discover(&settings)
                 .await

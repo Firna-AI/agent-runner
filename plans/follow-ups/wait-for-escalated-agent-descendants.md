@@ -22,5 +22,6 @@
 - **Related:**
   - [`contain-approved-command-descendants.md`](contain-approved-command-descendants.md) covers approved secret commands and descendants that leave their process group. This item covers waiting for descendants of the agent that stay in its group.
   - [`stop-drops-detached-turn-saves.md`](stop-drops-detached-turn-saves.md) changes supervision around the same session close and turn end.
+  - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its options change the close contract, `AgentClose` and `Session::close`, that option A here extends with a cleanup deadline.
 - **Recommendation:** A. It closes the gap in the existing Unix shutdown path on both supported platforms.
 - **Action:** Fix after merge, apply A, because the driver can extend its existing escalation without adding a host containment requirement.

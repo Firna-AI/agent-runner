@@ -41,5 +41,6 @@
 - **Previous examples:** None found in this repository. Conductive already follows the rule of D, in `docs/protocol/lost-workspace-updates.md` at commit `e3a55a956cc4ac78c3ceefcf4eb90dd2d3811292`. There, a stored complete report of a kind ends its repair, also a failed one. Conductive also answers an unreadable refresh with `files.unavailable`.
 - **Related:**
   - `plans/follow-ups/unrelated-fields-hide-refused-turn-ends.md`: same code. Its `WireHints` read also supplies the report hint and the `refreshCommandId` that `Reports::refuse` uses. So a refused report that fails to decode can open no repair.
+  - `plans/follow-ups/declined-capability-commands-have-no-rule.md`: same code. That item decides the answer to a declined refresh. `send_repair` already skips a declined kind, so the repairs of this item never get that answer.
 - **Recommendation:** D. It gives every report kind one recovery rule with no wire change, as Conductive does. Under D, the next good scan also ends a repair that a `files.unavailable` answer holds, because that scan sends full reports. E is an optional addition to D, which frees the file repairs at once. The first recommendation was B.
 - **Action:** ask the user, because D adds a rule to `docs/refusals.md`, and it changes the repair match that a design call of 28 November 2026 chose.

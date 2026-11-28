@@ -20,5 +20,7 @@
 - **Left out:** A timeout delays cancellation and adds a reply deadline.
 - **Wider fix:** None. The shared runner transport already has independent reads and writes. This case needs supervision of I/O in the MCP proxy.
 - **Previous examples:** `0e30b63` shares inherited pipe and socket handling in `crates/runner-transport/src/stdio.rs`.
+- **Related:**
+  - `plans/follow-ups/git-reply-test-bypasses-the-close-barrier.md`: same shutdown path. When the proxy closes its socket connection, `serve_peer` at `crates/runner-core/src/secrets/socket.rs:94` cancels the request, while the request holds the work guard that that item tests.
 - **Recommendation:** A. It acts on input closure and cancellation notifications while a reply is blocked.
 - **Action:** Fix after merge, apply A, because blocked stdout during input closure is an unusual client state.

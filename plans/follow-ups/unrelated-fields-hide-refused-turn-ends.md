@@ -28,5 +28,6 @@
 - **Previous examples:** Commit `fe36282` added coverage for a refused end that still closes its turn, in `crates/runner-receiver/tests/cases/turns.rs`. Commit `a17f0f0` added the repeated-key cases, in `crates/runner-receiver/tests/cases/turn_ends.rs` and `crates/runner-receiver/tests/cases/report_refusals.rs`.
 - **Related:**
   - `plans/follow-ups/repairs-end-only-on-matching-replies.md`: same code. The `WireHints` read supplies the report hint that opens a repair, and that item decides when such a repair ends.
+  - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same pattern. The runner reads the hints of a malformed `turn` with one struct, so a repeated unrelated key hides its failed end. Option B of both items reads each hint alone.
 - **Recommendation:** B. It protects the whole refusal path, also for an event whose payload fails to decode.
 - **Action:** fix after merge, apply B, because B also changes how the receiver reads malformed events that already reach it.

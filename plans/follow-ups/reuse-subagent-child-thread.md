@@ -23,5 +23,6 @@
   - [`files-unavailable-cases-omit-stops.md`](files-unavailable-cases-omit-stops.md) covers file reporting on child ends in the same lifecycle code.
   - [`ended-turn-records-grow-for-ever.md`](ended-turn-records-grow-for-ever.md) covers retention of child thread and turn records.
   - [`register-codex-org-skill-roots.md`](register-codex-org-skill-roots.md) extends the same Codex process fixture for thread setup.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same file. Its option A runs `codex.py` in place, with no copy, so a change of the fixture here must not depend on its own file name or folder.
 - **Recommendation:** A. The core can keep its parent ordering and exactly-once end checks while it distinguishes a subagent from its runs.
 - **Action:** Fix after merge, apply A, because it requires coordinated changes to driver events, core state, and backend-facing lifecycle tests.

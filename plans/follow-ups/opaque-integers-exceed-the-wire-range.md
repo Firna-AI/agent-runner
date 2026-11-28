@@ -1,0 +1,36 @@
+# Opaque integers exceed the wire range
+
+- **Severity:** Medium. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 142 of round 3. The round 3 check kept B. It placed the check where opaque objects are built and decoded, not in `codec::encode`, and it limited the rejection to integers outside the range.
+- **Location:** `docs/protocol.md:16`, the integer range. `crates/runner-protocol/src/sensitive.rs:31` to `:46`, `JsonObject`, its derived `Deserialize`, and `JsonObject::new` at `:38`. `crates/runner-protocol/src/extensions.rs:94` and `:129`, `ExtensionCommand` and `ExtensionEvent`, with their `new` functions at `:106` and `:139`. `crates/runner-protocol/src/backend_tools.rs:17` and `:48`, `BackendTool::input_schema` and `ToolCall::input`. `crates/runner-protocol/src/wire.rs:8`, `MAX_SAFE_INTEGER`. `crates/runner-protocol/src/codec.rs:128`, `encode`. `crates/runner-core/src/secrets/rpc.rs:47` and `:64`, the `initialize` capabilities and the tool arguments that the runner server decodes. `crates/runner-core/src/secrets/wire.rs:29`, the backend tool input of a socket request. `crates/runner-core/src/filter/fields.rs:16` and `:137`, and `crates/runner-core/src/secrets/service.rs:64`, the callers of `JsonObject::new`.
+- **Reason:** Option B rejects opaque messages that the codec accepts now, and the user decides each new rejection at the boundary.
+
+- **Terms:**
+  - **Opaque object:** a `JsonObject`, a JSON object whose schema an adopter or a tool author owns. Extension fields, backend tool schemas, and backend tool arguments use it.
+  - **Safe integer:** an integer from -(2^53 - 1) to 2^53 - 1. A JavaScript number holds each of them exactly.
+  - **Runner server:** the `agent-runner mcp` server of each agent process, as `docs/architecture.md:221` defines it. It relays tool calls of the agent to the runner over a private socket.
+- **Background:**
+  - `docs/protocol.md:16` says that integers are JSON numbers from -(2^53 - 1) to 2^53 - 1. So Rust and JavaScript peers read the same value.
+  - The typed numbers `Count`, `PositiveCount`, and `Timestamp` in `crates/runner-protocol/src/wire.rs` refuse a value outside that range. `MAX_SAFE_INTEGER` at `:8` holds the limit.
+  - `JsonObject` wraps a `serde_json` map with a derived `Deserialize`. `JsonObject::new` takes any map. Neither of them checks numbers.
+  - The workspace uses `serde_json` with the features `std` and `raw_value`, and without `arbitrary_precision`. So `serde_json` holds an integer in the `i64` or the `u64` range exactly, and a larger integer literal as an `f64`.
+  - A JavaScript number reads `9007199254740993` as `9007199254740992`.
+  - The runner server decodes into a `JsonObject` the `capabilities` of the MCP `initialize` request and the arguments of each backend tool call, at `crates/runner-core/src/secrets/rpc.rs:47` and `:64`. A socket request carries the backend tool input as a `JsonObject` too, at `crates/runner-core/src/secrets/wire.rs:29`.
+  - `JsonObject::new` returns `Self`. The output filter calls it at `crates/runner-core/src/filter/fields.rs:16` and `:137`, and the tool list calls it at `crates/runner-core/src/secrets/service.rs:64`.
+- **Problem:** Opaque objects carry integers outside the safe range in both directions, although typed fields refuse them. A probe at commit `de68691` decoded `{"type":"ext.acme.op","commandId":"c2","big":9007199254740993}` with `codec::decode`, and `codec::encode` wrote `9007199254740993` back unchanged.
+- **Impact if no action:** A JavaScript backend can read another identifier or tool argument than the one that the Rust side encoded. No error shows the change.
+- **Root question:** How do both peers keep the exact value of each integer in adopter-defined fields?
+- **Options:**
+  - **A.** Limit the range rule of the protocol to the built-in fields. Require each adopter to state how its opaque fields carry exact integers. Existing opaque messages keep their current encoding. Effort: Small.
+  - **B.** Apply the documented range to opaque objects at their shared boundary. Check each number where a `JsonObject` is built, in `JsonObject::new`, and where one is decoded, in its `Deserialize`. Reject only a number that `serde_json` holds as an integer outside the safe range. Adopter fields that need larger exact integers use decimal strings. `JsonObject::new` then returns a `Result`, which changes the public API of `runner-protocol` and its three callers. An MCP `initialize` or a tool call of the agent whose JSON holds such an integer then fails when the runner server decodes it. Effort: Medium.
+  - **C.** Define a lossless form for large integers in opaque fields. Give both peers matching encoders and decoders. This adds a wire convention. Effort: Large.
+- **Left out:**
+  - Rounding or clipping the number changes the value that the sender supplied.
+  - A check in `codec::encode` runs only when a message is encoded. An unsafe object then exists until that point, and the paths that decode or encode a `JsonObject` outside the codec, such as the runner server, stay open. The check of B at the type is better on every point.
+- **Wider fix:** B. Every opaque object then passes one check, so extension and backend tool payloads cannot carry an unsafe integer in either direction.
+- **Previous examples:** The typed numbers of `crates/runner-protocol/src/wire.rs` apply the same range to the built-in fields. None found for opaque fields.
+- **Related:**
+  - `plans/follow-ups/lone-surrogate-fails-backend-messages.md`: same boundary question. Both items decide what the runner does with valid JSON that the two peers read differently. B here fails a whole message for one value, and B there repairs the value.
+- **Recommendation:** B. It keeps the documented guarantee for every field, and adopters can still carry larger exact integers as text.
+- **Action:** ask the user, because B rejects opaque messages that the current codec accepts, and each new rejection at the boundary needs the user.

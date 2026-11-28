@@ -32,5 +32,6 @@
 - **Previous examples:** `docs/secrets.md:156` records the same effect for the secret values of a run, as an accepted risk.
 - **Related:**
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. D lowers the number of registered values, and the work of the matcher of that item grows with each registered value.
+  - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same code. That item makes a malformed turn run the identity check of `Shared::screen_turn` on its message ID, so a short masked value can drop that ID too.
 - **Recommendation:** D. A minimum of 8 characters removes the failure of the example with no wire change. E best protects the codebase, because the backend then names each secret.
 - **Action:** ask the user, because D adds a rule to `docs/secrets.md` for which values the filter masks, and no requirement covers MCP values now.

@@ -38,5 +38,6 @@
 - **Related:**
   - `plans/follow-ups/lower-backend-cursor-traps-reconnects.md`: same code. Option F here and option B there both need one rotation that carries unconfirmed events into a new stream.
   - `plans/follow-ups/stdio-cannot-rotate-the-stream.md`: work that waits for the answer. Option F starts a new stream, and a stdio host can take a new stream only as that item decides.
+  - `plans/follow-ups/declined-capability-commands-have-no-rule.md`: same doc section. Both items change the rules under "Capabilities" in `docs/protocol.md` for a feature that the `welcome` declines. This item covers events, and that item covers commands.
 - **Recommendation:** E. It keeps the number and the order of every turn event, and it sends no payload of a declined feature. The first recommendation was C. D gives the strongest isolation across features.
 - **Action:** ask the user, because the replay rule and the feature rules of `docs/protocol.md` conflict for a numbered event, and E changes the replay rule.

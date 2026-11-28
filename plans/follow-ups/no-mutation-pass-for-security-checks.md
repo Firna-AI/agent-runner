@@ -29,5 +29,7 @@
 - **Related:**
   - `plans/follow-ups/duplicate-authorization-rule-has-no-doc.md`: same code. A pass over `upgrade.rs` would also report the untested refusal of two `Authorization` headers.
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. The pass covers `filter/text.rs`, the matcher that option B of that item replaces.
+  - `plans/follow-ups/no-lint-stops-accept-any-tls-verifiers.md`: same kind of choice. Both items propose a check for a whole class of security defects, which the user reserves.
+  - `plans/follow-ups/wss-dialer-has-no-certificate-test.md`: same purpose. This pass finds untested security checks in `runner-transport`, but it does not cover `tls.rs`, so that item adds its test by hand.
 - **Recommendation:** D. It finds the current gaps at the cost of one run, with no new tool or run time in the gate. E best protects the codebase, because it also catches a check that a later change adds without a test.
 - **Action:** ask the user, because D and E trade a one-time audit against a standing gate step, and E adds a gate, which the user reserves.

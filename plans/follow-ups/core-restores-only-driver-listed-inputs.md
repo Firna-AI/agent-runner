@@ -1,0 +1,37 @@
+# Core restores only the inputs drivers list
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** Yes.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, option C of review finding 339 of round 3, the wider fix that the round 3 check gave. Commit `61f4e77` applied option B of that finding. Option E is new in this item.
+- **Location:** `crates/runner-core/src/agent.rs:37`, `AgentSession::input`, `:46`, `AgentSession::interrupt`, and `:59` to `:64`, `AgentClose`. `crates/runner-core/src/runtime/steering.rs:48`, `Inputs::accepted`, and `:117` to `:131`, the interrupt branch of `Inputs::steer`. `crates/runner-core/src/runtime/steering/receipts.rs:15`, `Inputs::consumed`, `:53`, `Inputs::accept_offer`, and `:71`, `Inputs::restore`. `crates/runner-core/src/runtime/turn.rs:151` to `:154`, the restore after the close. `crates/runner-core/src/runtime/intake.rs:130`, `Intake::finish`. `crates/runner-agents/src/claude/inputs.rs:18` and `crates/runner-agents/src/codex/root.rs:19`, the `unconsumed` list of each driver. `crates/runner-agents/src/session.rs:184` and `:212`, `interrupt` and `close` of the process session.
+- **Reason:** Both drivers list their unconsumed input since commit `61f4e77`, and the wider rule changes how each driver and core share the ownership of input.
+
+- **Terms:**
+  - **Accepted input:** an input that the driver took with `InputDisposition::Accepted`. Core then keeps it in `Inputs::accepted` until the agent consumes it or the driver returns it.
+  - **Consumption report:** the `AgentEvent::InputConsumed` that a driver sends when the agent takes an input into its conversation.
+  - **Retained message:** a message that the agent still holds in its own queue after an interrupt. The agent answers it later.
+- **Background:**
+  - `docs/turns-and-agents.md:90` says that after `interrupt`, each waiting message of the turn goes to the agent, in order.
+  - The contract of `AgentSession::input` requires a consumption report for each input that the agent consumes.
+  - `AgentSession::interrupt` returns the IDs of the retained messages and the commands of accepted inputs that the driver returns unconsumed. `AgentClose` returns the queued events and the unconsumed commands.
+  - Each driver keeps its own `unconsumed` list, in `claude/inputs.rs` and in `codex/root.rs`. The process session merges them in `interrupt` and in `close`.
+  - `Inputs::restore` puts back in the queue only the commands that the driver lists. It runs after an interrupt and after the close.
+  - `Inputs::accept_offer` marks the message of an accepted input as delivered, and it adds the message ID to `Inputs::messages`. `Inputs::acknowledge` then saves that ID in the open turn through `save_receipt`. At the end, `Intake::finish` sends `turn_not_running` only for the messages that were never delivered.
+  - `Inputs::consumed` removes each consumed input from `Inputs::accepted`.
+  - The tests `interrupt_reoffers_restored_messages_before_deferred_messages` and `stop_warns_once_for_a_message_the_agent_accepted_but_did_not_consume` cover inputs that the fake driver lists.
+- **Problem:** Core trusts each driver to list each accepted input that the agent did not consume. An accepted input that a driver neither reports as consumed nor lists stays in `Inputs::accepted` until the turn ends. The end then names its message in `userMessageIds`, and the backend gets no `turn_not_running` for it.
+- **Impact if no action:** A new driver, or a change of a provider, can lose a user message with no reply and no warning, while the end claims the message.
+- **Root question:** How does each accepted input that the agent did not consume get back to the queue, whatever the driver lists?
+- **Options:**
+  - **C.** Let core decide from its own records. After an interrupt, requeue each accepted input that the driver neither reported as consumed nor lists among the retained messages. After the close, requeue each accepted input that the driver did not report as consumed. Because `Inputs::consumed` already removes consumed inputs, `Inputs::accepted` then holds exactly the inputs to requeue, after the queued close events are applied. The `unconsumed` lists then become redundant. A driver that misses a consumption report then makes the agent see an input twice, in place of losing it. Effort: Medium.
+  - **E.** Give each accepted input a ticket that the driver must settle as consumed, retained, or returned. A ticket that the driver drops unsettled returns its input to core. This changes the session contract of both drivers and of the fake drivers. Effort: Large.
+- **Left out:**
+  - Changing nothing leaves each loss to the care of each driver, which fails the goal.
+  - A replay inside the Codex driver of the inputs that Codex cleared after an abort covers only Codex. The applied fix already returns those inputs to core.
+- **Wider fix:** C. Core then needs from a driver only the consumption reports that the contract already requires.
+- **Previous examples:** Commit `cfecb78` kept the messages that Claude still holds after an interrupt. Commit `61f4e77` restored the unconsumed inputs that each driver lists.
+- **Related:**
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Its finalizer runs the restore after the close, so both items change the close path of `TurnWorker::run`.
+  - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A adds a cleanup deadline to `AgentClose` and `Session::close`, the close contract that C and E change.
+- **Recommendation:** C. It needs only the consumption reports that the contract already requires, and it removes the lists that each driver must keep correct.
+- **Action:** fix after merge, apply C, because the applied fix restores each input that the two drivers list today, and C changes how each driver and core share the ownership of input.

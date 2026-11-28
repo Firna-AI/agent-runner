@@ -22,5 +22,6 @@
 - **Related:**
   - [`repeated-port-and-skill-keys-pass-the-cut.md`](repeated-port-and-skill-keys-pass-the-cut.md) covers duplicate report entries and cites the current org-skill precedence rule.
   - [`reuse-subagent-child-thread.md`](reuse-subagent-child-thread.md) extends the same Codex process fixture for child notifications.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same file. Its option A runs `codex.py` in place, with no copy, so a change of the fixture here must not depend on its own file name or folder.
 - **Recommendation:** A. App Server can register the captured view through its own protocol, and the original skill paths can stay stable for the turn.
 - **Action:** Fix after merge, apply A, because the handoff crosses the file service, core, and the Codex driver.

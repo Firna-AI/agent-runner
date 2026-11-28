@@ -1,0 +1,35 @@
+# Each release copies its unchanged parts
+
+- **Severity:** Medium. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review findings 437 and 438 of round 3. The round 3 check of 438 named hard links of unchanged parts as option D and deferred them. The round 3 final calls listed them as 437/438 D. Commit `1216a5e` applied the retention of 438 and the startup rule of 437. Option C is option C of 438. Option E is new in this item.
+- **Location:** `crates/runner-update/src/activation.rs:124`, `Install::install_candidate`, with the copy of each part at `:133` to `:135`. `crates/runner-update/src/staging.rs:73`, `copy_verified`, and `:58`, `reuse`. `crates/runner-update/src/files.rs:175`, `copy_part`, and `:197`, `executable`. `crates/runner-update/src/check.rs:185`, `Sources::copy`. `crates/runner-update/src/retention.rs:15` and `:25`, `collect_installed` and `collect_staged`, with the only call of `collect_staged` at `crates/runner-update/src/check.rs:29`. `crates/runner-update/src/install.rs:78` and `:90`, the `staged` and `releases` folders. `docs/updates.md:28`, `:102` to `:117`, and `:129`.
+- **Reason:** Retention already bounds the number of kept releases, and a link needs a copy fallback and tests of rollback across releases.
+
+- **Terms:**
+  - **Part:** one program of a release, such as `agent-runner`, `claude`, or `codex`, with a signed size and SHA-256 digest in the manifest.
+  - **Install owner:** the user that owns the install folder of the `update.root` setting and runs `agent-runner update apply`.
+  - **Staged release:** a complete download under `staged/<version>/` of the install folder, which the runner user writes.
+  - **Hard link:** a second directory entry for the same file on the same file system, so that both names share the bytes.
+- **Background:**
+  - A release holds the `agent-runner` program, and it can also hold the `claude` and `codex` programs, as `docs/updates.md:28` says. A release of the runner alone leaves the other parts unchanged.
+  - A check stages a new release under `staged/<version>/`. `Sources::copy` copies each part whose digest matches the current release from `releases/<current>/`, and the check downloads the others.
+  - Apply runs as the install owner. `Install::install_candidate` copies each part from the staged release into a new folder under `releases/` with `copy_verified`. That copy checks the digest again and sets the mode `0755`.
+  - `docs/updates.md:112` to `:114` require the second check, because a process of the agent user can change a staged file after the first check.
+  - `collect_installed` keeps only the current release and its rollback target, and apply runs it before it copies. `collect_staged` removes staged releases at or below `current`, but only a check runs it.
+  - So during an apply, an unchanged part has four copies: in the current release, in its rollback target, in the new release, and in the staged release. Each other staged release above `current` adds one more copy.
+  - Since commit `1216a5e`, a startup apply that fails to copy keeps the current release and logs a warning.
+- **Problem:** Each installed release holds a full copy of each part, also of a part that did not change. Each apply also needs free space for every part of the new release.
+- **Impact if no action:** The bundled programs take three or four times their size on disk. On a full disk an apply fails, and the runner keeps an old release, also when only the small runner part changed.
+- **Root question:** How can kept releases share the parts that did not change between them?
+- **Options:**
+  - **C.** Store each verified part once, by its digest, in a folder of the install owner. Make each release folder link to its parts, and collect each part that no kept release uses. This also shares a part that returns to an older digest. It changes the install layout. Effort: Large.
+  - **D.** When the install owner assembles a release, hard-link each part whose digest matches the same part of the current release under `releases/<current>/`, in place of the copy from staging. Check the digest of the current file before the link. Copy from staging when the link fails, for example across file systems. Never link a release file to a staged file. It needs the copy fallback, a test that the kept releases share their unchanged parts, and a rollback test after the older release is removed. Effort: Medium.
+  - **E.** Do D, and also stage only the changed parts. Apply then links the unchanged parts from the current release. This also saves the staged copy, but apply must refuse the staged release when `current` changed after the check. Effort: Medium.
+- **Left out:**
+  - A link between a staged file and a release file shares one file across the owner boundary. A process of the agent user could then change an installed part, and `docs/updates.md:129` requires an install folder that agent processes cannot write.
+  - Changing nothing keeps the copies, which fails the goal. Retention already stops the growth from release to release.
+- **Wider fix:** D. The install folder keeps only the current release and its rollback target, so a link to the current release removes almost every copy that C removes. C adds only a part that returns to an older digest.
+- **Previous examples:** `Sources::copy` already reuses an unchanged part of the current release when it stages, so a check downloads only the changed parts, as `docs/updates.md:102` says.
+- **Recommendation:** D. It removes the copy of each unchanged part in the install folder, with no change of the layout or of staging.
+- **Action:** fix after merge, apply D, because retention already bounds the kept releases, and the links need a copy fallback and tests of rollback.

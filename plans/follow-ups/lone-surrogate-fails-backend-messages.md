@@ -1,0 +1,43 @@
+# A lone surrogate fails a whole backend message
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, a new problem that the round 3 check of review finding 137 found. Commit `0ff4d4e` fixed that finding for agent output and for the runner server. Options A and B are those of the round 3 final calls. The `welcome` case and option C are new in this item.
+- **Location:** `crates/runner-core/src/link/session.rs:163`, the `welcome` decode in `Link::handshake`. `crates/runner-core/src/link/session.rs:178` and `:197`, the command decode in `Link::read`. `crates/runner-core/src/link/command.rs:43`, `IncomingCommand::from_frame`, with the hint read of a malformed turn at `:65`. `crates/runner-core/src/link/session.rs:59` to `:71`, the reconnect choice of `Link::run`, with `recoverable` at `:284`. `crates/runner-cli/src/connection.rs:59` to `:68`, `shutdown_on_eof` of stdio and of a Unix socket. `crates/runner-transport/src/frame.rs:17` and `:28`, `Frame::new` and `Frame::decode`. `crates/runner-protocol/src/json.rs:9`, `repair_lone_surrogates`. `crates/runner-protocol/src/codec.rs:141`, `decode_json`. `crates/runner-protocol/src/_tests_/codec_tests.rs:82`, in `requires_one_object_and_valid_utf8`. `docs/protocol.md:13`, `:229` to `:233`, and `:305` to `:306`.
+- **Reason:** Each option adds a protocol rule for input that `docs/protocol.md` does not cover, and the user reviews each new requirement.
+
+- **Terms:**
+  - **Lone surrogate escape:** a JSON escape such as `\ud83d` for one half of a UTF-16 pair, with no matching half. JSON allows it, but a Rust `String` cannot hold it.
+  - **U+FFFD:** the Unicode replacement character, which marks a character that could not be read.
+  - **Agent pipe:** the shared reader of JSON lines from the Claude and Codex processes, in `crates/runner-agents/src/process.rs`.
+  - **Runner server:** the `agent-runner mcp` server of each agent process, which relays its tool calls to the runner over a private socket.
+- **Background:**
+  - A JavaScript string can hold a lone surrogate, for example after a cut in the middle of an emoji. `JSON.stringify` writes it as a lone surrogate escape.
+  - `serde_json` refuses a lone surrogate escape in each string that it decodes.
+  - A Rust backend that uses `runner-receiver` never sends a lone surrogate escape, because a Rust `String` cannot hold one. Only a backend that writes its own JSON can send one.
+  - `repair_lone_surrogates` replaces each lone surrogate escape with the six-byte escape `\ufffd`, which has the same length. It keeps valid pairs and all other bytes. The agent pipe and the runner server call it before they decode JSON.
+  - `docs/protocol.md:305` to `:306` name only agent output and requests to the runner server for the repair. The doc says nothing about messages from the backend.
+  - `docs/protocol.md:229` to `:233` say that a command that the runner cannot read changes nothing, and that the runner sends `runner.warning` with `invalid_command`. A `turn` with a usable `threadId` and `turnId` gets `turn.failed` in place of the warning.
+  - A malformed command other than a `turn` gets its warning without its `commandId`, because `IncomingCommand::Invalid` carries no ID.
+  - A failed `welcome` decode is a transport error, which `recoverable` accepts. Over WebSocket or a Unix socket, the runner then logs a warning and connects again. Over stdio, `shutdown_on_eof` is set, so the runner exits with the error.
+  - `Link::read` decodes each frame with `Frame::decode`. `IncomingCommand::from_frame` then reads the bytes of the same `Frame` again for the hints of a malformed turn.
+  - The codec test `requires_one_object_and_valid_utf8` asserts that a `stats.read` with the `commandId` `"\ud800"` fails with `InvalidJson`.
+- **Problem:** One lone surrogate escape in any string fails the whole message from the backend. A probe at commit `de68691` got `InvalidJson` from `codec::decode` for a `message` command whose text held `\ud83d`. It also got `InvalidJson` from `codec::decode_welcome` for a `welcome` with `\ud83d` in one tool description.
+- **Impact if no action:** A user message with a cut emoji fails its turn, or it changes nothing and gets a warning that the backend cannot match to its command. A tool description with a cut emoji fails each `welcome`, so a WebSocket or Unix socket runner connects again for ever, and a stdio runner exits.
+- **Root question:** How should the runner read a lone surrogate escape in a message from the backend?
+- **Options:**
+  - **A.** Keep the strict decode, and document it. State in `docs/protocol.md` that a message with a lone surrogate escape is unreadable, and that each backend sends only well-formed strings. Add a runner test for the documented answer. A JavaScript backend must then clean each string, for example with `String.prototype.toWellFormed`. Effort: Small.
+  - **B.** Repair each lone surrogate escape to U+FFFD in each message that the runner reads from the backend, before the decode. In `Link::handshake` and in `Link::read`, call `repair_lone_surrogates` once on the frame bytes, and build a repaired `Frame` with `Frame::new`. Give that frame to the typed decode and to `IncomingCommand::from_frame`, so that both see the same bytes. Extend `docs/protocol.md:305` to name messages from the backend. Add runner tests for a `message` command and a `welcome` with a lone surrogate escape. Keep the codec test, because `codec::decode` stays strict. Two IDs that differ only in a lone surrogate become one ID after the repair. Effort: Small.
+  - **C.** Repair lone surrogates only in free text, such as message text, note text, and tool descriptions. Keep the refusal for IDs and for each other field. This avoids the ID collision of B, but the repair must know the field of each string, so it cannot run on the raw bytes. Effort: Medium.
+- **Left out:**
+  - A check in `runner-receiver` does not help, because a Rust backend cannot send a lone surrogate.
+  - A repair inside `codec::decode` also changes how the receiver reads runner events, which never hold a lone surrogate. The read path of the runner is enough.
+- **Wider fix:** B. The runner then reads all its JSON input from the agent, the runner server, and the backend under one rule, with one helper.
+- **Previous examples:** Commit `0ff4d4e` added `repair_lone_surrogates` and the repair of agent output and of runner server requests.
+- **Related:**
+  - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same code. A lone surrogate in a `turn` makes it a malformed turn, and that item restores the message ID of a malformed turn. B removes this cause of malformed turns.
+  - `plans/follow-ups/opaque-integers-exceed-the-wire-range.md`: same boundary question. Both items decide what the runner does with valid JSON that the two peers read differently.
+  - `plans/follow-ups/stalled-save-buffers-commands-without-limit.md`: same code. Its options change how `Link::read` hands each decoded command to the engine, and B changes the bytes that `Link::read` decodes.
+  - `plans/follow-ups/stdio-cannot-rotate-the-stream.md`: same code. The stdio exit after a failed `welcome` is the `shutdown_on_eof` path of `Link::run`, which that item changes.
+- **Recommendation:** B. A user's text keeps each readable character, all input follows one rule, and the change reuses the existing helper. C protects only against a collision of IDs that differ only in a lone surrogate.
+- **Action:** ask the user, because each option adds a requirement to `docs/protocol.md` for input that the doc does not cover, and the user reviews each new requirement.

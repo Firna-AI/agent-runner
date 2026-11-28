@@ -1,0 +1,40 @@
+# Codex fixture discovery fails now and then
+
+- **Severity:** Medium. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, seen once in an isolated gate run of the round 3 fix session for the protocol, transport, receiver, and CLI connection findings, and once in the gate of the round 4 fix session.
+- **Location:** `crates/runner-agents/tests/codex.rs:55`, `codex_steers_the_running_turn_with_api_key_login`. `crates/runner-agents/tests/codex.rs:26`, `configured`, with the discovery assertion at `:33` to `:40`. `crates/runner-agents/tests/runner_mcp.rs:42`, `codex_project_cannot_override_the_reserved_server_or_git_environment`, with the failed `unwrap` at `:64`. `crates/runner-agents/tests/support/mod.rs:21`, `fixture`. `crates/runner-agents/src/program.rs:21`, `Program::probe`. `crates/runner-agents/src/driver.rs:24`, `Driver::discover`, and `:66`, `Driver::start`. `crates/runner-agents/tests/fixtures/codex.py`, `claude_long.py`, and `claude_turn.py`. `crates/runner-cli/tests/measure.rs:96` to `:99`, and `crates/runner-files/tests/skills.rs:143` to `:148`, the same pattern in two other crates.
+- **Reason:** Each failure passed on rerun, and the fix must first reproduce the flake and see its cause.
+
+- **Terms:**
+  - **Fixture program:** a script that a test writes to a temporary folder and runs as a program, such as the `claude` or the `codex` program.
+  - **Busy-file error:** `ETXTBSY`, which `execve` returns on Linux when a process still holds the file open for writing.
+- **Background:**
+  - `configured` writes `tests/fixtures/codex.py` as the program `codex` with `fixture`, which calls `fs::write` and then sets the mode `0700`. It then calls `Driver::discover` and asserts that the offers are `[Codex]`.
+  - `Driver::discover` runs `Program::probe` for each program. `Program::probe` runs the program with `--version` under a limit of 5 seconds. It drops the program for any spawn error, a timeout, or a wrong version, and it keeps no reason.
+  - `Driver::start` returns `AgentError::Unavailable` when discovery dropped the program, at `driver.rs:67` and `:74`.
+  - The tests of one test binary run in parallel threads. Each test writes its own fixture program and starts processes.
+  - Seven `fixture` calls in `claude.rs`, `claude_long.rs`, `codex.rs`, `file_inputs.rs`, and `runner_mcp.rs` write a fixture program before they run it. The checked-in fixtures have the Git mode `100644`.
+  - `crates/runner-cli/tests/measure.rs` writes the checked-in `measure_claude.py` or `measure_codex.py` the same way. `codex_listing_uses_the_app_server_result_when_available` in `crates/runner-files/tests/skills.rs` writes a shell script with data of the test and runs it.
+  - The drivers keep their state under the folder of the state file, and they write nothing next to the program file.
+  - Another test thread can start a process while `fixture` still holds the new file open for writing. The new child keeps a copy of that descriptor until its own `execve`. An `execve` of the fixture in that window gets the busy-file error.
+- **Problem:**
+  - The first failure came in an isolated run of `cargo xtask check` on the tree of commit `e3ec9ec` with uncommitted protocol fixes. The text was `panicked at crates/runner-agents/tests/codex.rs:27:5: assertion 'left == right' failed, left: [], right: [Codex]`. Line 27 was then the discovery assertion of `configured`. The test binary ran in 0.07 seconds, so the probe did not reach its limit.
+  - The second failure came in the gate of the round 4 fixes, on 28 November 2026. `codex_project_cannot_override_the_reserved_server_or_git_environment` panicked at `crates/runner-agents/tests/runner_mcp.rs:64:56` with ``called `Result::unwrap()` on an `Err` value: Unavailable``, so discovery had dropped the Codex fixture again.
+  - Each rerun with `cargo test -p runner-agents --test <target> <test name>` passed. The suspected source is the busy-file error, which ends the probe at once.
+- **Impact if no action:** The gate fails now and then with no product defect, and each rerun can hide a real failure of discovery.
+- **Root question:** How can tests run a fixture program with no race against the processes of parallel tests?
+- **Options:**
+  - **A.** Run the checked-in fixture programs in place. Give `claude_long.py`, `claude_turn.py`, `codex.py`, `measure_claude.py`, and `measure_codex.py` the Git mode `100755`, and point the settings at their paths under `CARGO_MANIFEST_DIR`. Check in the stub of `skills.rs` too, and give it the data of the test in a plain file. No test then writes a program before it runs it. The fixtures must not depend on their own file name or folder, and Git must keep the mode. Effort: Small.
+  - **B.** Write each fixture program once for each test binary, before any test starts a process, through a custom test harness with `harness = false`. This keeps the temporary copies, but it changes how seven test targets run. Effort: Medium.
+- **Left out:**
+  - A retry of the probe or of the spawn after the busy-file error is a retry, which the flaky-test rule of the `testing` skill forbids. It also changes product code for a race of the tests.
+  - A longer probe limit does not help, because the first failure came in less than 0.07 seconds.
+  - A lock around each fixture write cannot cover the process starts inside the driver, so it does not close the race.
+- **Wider fix:** A. No test of the three crates then writes an executable file, so the race cannot come back in these tests.
+- **Previous examples:** `crates/runner-cli/tests/measure.rs` and `crates/runner-files/tests/skills.rs` use the same write-then-run pattern, with no failure seen yet.
+- **Related:**
+  - `plans/follow-ups/register-codex-org-skill-roots.md`: same file. Its fix extends `crates/runner-agents/tests/fixtures/codex.py`, which A runs in place.
+  - `plans/follow-ups/reuse-subagent-child-thread.md`: same file. Its fix also extends `codex.py`.
+- **Recommendation:** A. It removes the write before the run, which is the suspected source, and it keeps every assertion.
+- **Action:** fix after merge, apply A, because the fixing branch must first reproduce the flake and see the busy-file error, for example with `strace -f -e trace=execve`, and a flake that does not reproduce goes to the user.

@@ -21,8 +21,8 @@ runner-files.workspace = true
 runner-stats.workspace = true
 runner-transport.workspace = true
 runner-update.workspace = true
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "fs", "io-std", "io-util", "net"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "fs", "io-util"] }
 toml = "1.2.3"
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["process", "time"] }
+tokio = { version = "1.54.1", features = ["net", "process", "time"] }

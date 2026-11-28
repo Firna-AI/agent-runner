@@ -1,6 +1,6 @@
-//! Newline-framed runner connections over inherited pipes.
+//! Newline-framed runner connections over inherited standard streams.
 
-use std::fs::File;
+use std::fs::{File, FileType};
 use std::io::{self, Stdout, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::{fs::FileTypeExt, net};
@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 use crate::frame::Transport;
 use crate::line::LineTransport;
 
+type Input = Box<dyn AsyncRead + Send + Unpin>;
 type Output = Box<dyn AsyncWrite + Send + Unpin>;
 
 /// Attach a transport to explicit input and output pipes.
@@ -34,27 +35,49 @@ pub fn attach(
 ///
 /// # Panics
 ///
-/// Registering piped or socket stdout inside a Tokio runtime requires I/O
-/// to be enabled on that runtime.
+/// Registering inherited pipes or sockets inside a Tokio runtime requires
+/// I/O to be enabled on that runtime.
 pub fn process() -> Box<dyn Transport> {
+    let input = pipe_or_socket_input(io::stdin().as_fd()).unwrap_or_else(|| Box::new(stdin()));
     let stdout = io::stdout();
-    let output = pipe_or_socket(stdout.as_fd()).unwrap_or_else(|| Box::new(DirectStdout(stdout)));
-    Box::new(LineTransport::new(Box::new(stdin()), output))
+    let output =
+        pipe_or_socket_output(stdout.as_fd()).unwrap_or_else(|| Box::new(DirectStdout(stdout)));
+    Box::new(LineTransport::new(input, output))
 }
 
-fn pipe_or_socket(fd: BorrowedFd<'_>) -> Option<Output> {
-    Handle::try_current().ok()?;
-    let file = File::from(fd.try_clone_to_owned().ok()?);
-    let kind = file.metadata().ok()?.file_type();
+fn pipe_or_socket_input(fd: BorrowedFd<'_>) -> Option<Input> {
+    let (file, kind) = inherited_descriptor(fd)?;
     if kind.is_fifo() {
-        Some(Box::new(pipe::Sender::from_file(file).ok()?))
+        Some(Box::new(pipe::Receiver::from_file(file).ok()?))
     } else if kind.is_socket() {
-        let stream = net::UnixStream::from(OwnedFd::from(file));
-        stream.set_nonblocking(true).ok()?;
-        Some(Box::new(UnixStream::from_std(stream).ok()?))
+        Some(Box::new(socket(file)?))
     } else {
         None
     }
+}
+
+fn pipe_or_socket_output(fd: BorrowedFd<'_>) -> Option<Output> {
+    let (file, kind) = inherited_descriptor(fd)?;
+    if kind.is_fifo() {
+        Some(Box::new(pipe::Sender::from_file(file).ok()?))
+    } else if kind.is_socket() {
+        Some(Box::new(socket(file)?))
+    } else {
+        None
+    }
+}
+
+fn inherited_descriptor(fd: BorrowedFd<'_>) -> Option<(File, FileType)> {
+    Handle::try_current().ok()?;
+    let file = File::from(fd.try_clone_to_owned().ok()?);
+    let kind = file.metadata().ok()?.file_type();
+    Some((file, kind))
+}
+
+fn socket(file: File) -> Option<UnixStream> {
+    let stream = net::UnixStream::from(OwnedFd::from(file));
+    stream.set_nonblocking(true).ok()?;
+    UnixStream::from_std(stream).ok()
 }
 
 /// Complete writes and flushes without queuing them on a blocking worker.

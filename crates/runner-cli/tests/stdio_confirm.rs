@@ -1,4 +1,4 @@
-//! A host can confirm each complete JSON line from the running CLI.
+//! Immediate confirmations through the running CLI's shared stdio transport.
 
 use std::os::fd::OwnedFd;
 use std::os::unix::net;

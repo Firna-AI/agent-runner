@@ -2,7 +2,6 @@
 
 use std::future::pending;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use runner_protocol::codec::{self, Message};
 use runner_protocol::handshake::{Hello, Welcome};
@@ -35,6 +34,12 @@ enum Exit {
     Rotate,
     Eof,
     Drained,
+}
+
+#[derive(Clone, Copy)]
+struct ConfirmProgress {
+    requested: Count,
+    sent: Count,
 }
 
 impl Link {
@@ -119,9 +124,12 @@ impl Link {
             *recovered = true;
         }
 
-        let (confirms, pending) = watch::channel(through);
-        let highest_sent = AtomicU64::new(through.get());
-        let applied = self.apply_confirms(&negotiated, pending);
+        let (progress, pending) = watch::channel(ConfirmProgress {
+            requested: through,
+            sent: through,
+        });
+        let sent = progress.clone();
+        let applied = self.apply_confirms(&negotiated, through, pending);
         tokio::pin!(applied);
         let result = {
             let transport = transport;
@@ -129,9 +137,9 @@ impl Link {
             let _ = self.engine.send(Inbound::Welcome(negotiated.clone()));
             tokio::select! {
                 biased;
-                result = self.write(&*transport, &scope.0, through, &highest_sent, &mut drain) => result,
+                result = self.write(&*transport, &scope.0, through, sent, &mut drain) => result,
                 result = &mut applied => return result.and(Err(Error::Task)),
-                result = self.read(&*transport, &scope.0, &highest_sent, confirms, shutdown_on_eof) => result,
+                result = self.read(&*transport, &scope.0, progress, shutdown_on_eof) => result,
             }
         };
         applied.await?;
@@ -152,22 +160,19 @@ impl Link {
         &self,
         transport: &dyn Transport,
         negotiated: &Arc<Negotiated>,
-        highest_sent: &AtomicU64,
-        confirms: watch::Sender<Count>,
+        progress: watch::Sender<ConfirmProgress>,
         shutdown_on_eof: bool,
     ) -> Result<Exit, Error> {
         while let Some(frame) = transport.receive().await? {
             match frame.decode() {
                 Ok(Message::Confirm(confirm)) => {
                     let through = confirm.through_event_number;
-                    if confirm.stream_id != negotiated.stream
-                        || through.get() > highest_sent.load(Ordering::Acquire)
-                    {
+                    if confirm.stream_id != negotiated.stream {
                         return Err(Error::Confirm);
                     }
-                    confirms.send_if_modified(|latest| {
-                        if through > *latest {
-                            *latest = through;
+                    progress.send_if_modified(|current| {
+                        if through > current.requested {
+                            current.requested = through;
                             true
                         } else {
                             false
@@ -194,14 +199,22 @@ impl Link {
     async fn apply_confirms(
         &self,
         negotiated: &Negotiated,
-        mut confirms: watch::Receiver<Count>,
+        welcome_through: Count,
+        mut progress: watch::Receiver<ConfirmProgress>,
     ) -> Result<(), Error> {
-        while confirms.changed().await.is_ok() {
-            let through = *confirms.borrow_and_update();
-            self.shared
-                .journal
-                .confirm(negotiated.stream.clone(), through)
-                .await?;
+        let mut validated = welcome_through;
+        let mut applied = welcome_through;
+        while progress.changed().await.is_ok() {
+            let ConfirmProgress { requested, sent } = *progress.borrow_and_update();
+            let through = requested.min(sent);
+            if requested > validated || through > applied {
+                self.shared
+                    .journal
+                    .confirm(negotiated.stream.clone(), requested, sent)
+                    .await?;
+                validated = requested;
+                applied = through;
+            }
         }
         Ok(())
     }
@@ -211,7 +224,7 @@ impl Link {
         transport: &dyn Transport,
         negotiated: &Negotiated,
         mut sent: Count,
-        highest_sent: &AtomicU64,
+        progress: watch::Sender<ConfirmProgress>,
         drain: &mut watch::Receiver<bool>,
     ) -> Result<Exit, Error> {
         let mut changed = self.shared.journal.watch();
@@ -224,7 +237,7 @@ impl Link {
                 let number = event.header.event_number.get();
                 transport.send(&Message::Event(event)).await?;
                 sent = Count::new(number)?;
-                highest_sent.store(number, Ordering::Release);
+                progress.send_modify(|current| current.sent = sent);
             }
             if *drain.borrow() {
                 return Ok(Exit::Drained);

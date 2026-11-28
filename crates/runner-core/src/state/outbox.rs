@@ -41,12 +41,18 @@ impl Journal {
         .await
     }
 
-    pub(crate) async fn confirm(&self, stream: StreamId, through: Count) -> Result<(), Error> {
+    /// Validate the full confirmation and retire the events this connection sent.
+    pub(crate) async fn confirm(
+        &self,
+        stream: StreamId,
+        requested: Count,
+        sent: Count,
+    ) -> Result<(), Error> {
         self.edit(move |state| {
-            if state.stream_id != stream {
+            if state.stream_id != stream || requested > state.last_event {
                 return Err(Error::Confirm);
             }
-            if state.confirm(through)? {
+            if state.confirm(requested.min(sent))? {
                 Ok(Change::Save(()))
             } else {
                 Ok(Change::Skip(()))

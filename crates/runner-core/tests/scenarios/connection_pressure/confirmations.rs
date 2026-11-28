@@ -1,110 +1,108 @@
 //! Check confirmation admission and coalescing across an in-flight save.
 
-use std::future::pending;
+mod stdio;
+mod support;
+
 use std::sync::Arc;
 
-use runner_core::protocol::codec::{self, Message};
-use runner_core::protocol::envelope::Confirm;
-use runner_core::protocol::ids::StreamId;
-use runner_core::protocol::wire::Count;
-use runner_core::transport::error::Error as TransportError;
-use runner_core::transport::{Frame, Transport};
+use runner_core::protocol::codec::Message;
 use runner_core::{Disk, DiskError, Error, MemoryDisk, Services, async_trait};
-use tokio::sync::{Mutex, Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc};
 
-use crate::support::{Host, bounded, read, welcome};
+use crate::support::{Host, bounded, read};
 
-struct TestTransport {
-    incoming: Mutex<mpsc::UnboundedReceiver<Frame>>,
-    outgoing: mpsc::UnboundedSender<Message>,
-    received: Arc<Semaphore>,
-    blocked: Option<Arc<Semaphore>>,
-}
+use self::support::{PausedSend, Peer, watched_disk};
 
-#[async_trait]
-impl Transport for TestTransport {
-    async fn send(&self, message: &Message) -> Result<(), TransportError> {
-        if let Some(blocked) = &self.blocked
-            && matches!(message, Message::Event(_))
-        {
-            blocked.add_permits(1);
-            return pending().await;
-        }
-        self.outgoing
-            .send(message.clone())
-            .or(Err(TransportError::WriteUnusable))
-    }
+#[tokio::test]
+async fn a_held_confirmation_retires_the_event_only_after_its_send_returns() {
+    let (disk, mut saved) = watched_disk();
+    let host = Host::spawn(disk, Services::default());
+    let pause = PausedSend::new();
+    let mut peer = Peer::attach(&host, Some(pause.clone()), true);
+    let stream = peer.handshake().await;
+    bounded(pause.started.acquire()).await.unwrap().forget();
+    peer.confirm(&stream, 1);
+    peer.confirm(&stream, 0);
+    assert!(
+        peer.read_through(3).await,
+        "the peer stopped reading before the first send returned"
+    );
+    let position = *saved.borrow();
+    assert!(position.last_event >= 1);
+    assert_eq!(position.confirmed, 0);
 
-    async fn receive(&self) -> Result<Option<Frame>, TransportError> {
-        let frame = self.incoming.lock().await.recv().await;
-        if frame.is_some() {
-            self.received.add_permits(1);
-        }
-        Ok(frame)
-    }
-}
-
-struct Peer {
-    send: mpsc::UnboundedSender<Frame>,
-    receive: mpsc::UnboundedReceiver<Message>,
-    received: Arc<Semaphore>,
-}
-
-impl Peer {
-    fn attach(host: &Host, blocked: Option<Arc<Semaphore>>, shutdown_on_eof: bool) -> Self {
-        let (send, incoming) = mpsc::unbounded_channel();
-        let (outgoing, receive) = mpsc::unbounded_channel();
-        let received = Arc::new(Semaphore::new(0));
-        host.attach(
-            Box::new(TestTransport {
-                incoming: Mutex::new(incoming),
-                outgoing,
-                received: received.clone(),
-                blocked,
-            }),
-            shutdown_on_eof,
-        );
-        Self {
-            send,
-            receive,
-            received,
-        }
-    }
-
-    async fn handshake(&mut self) -> StreamId {
-        let Some(Message::Hello(hello)) = bounded(self.receive.recv()).await else {
-            panic!("expected hello");
-        };
-        self.send(welcome(&hello, 0));
-        hello.stream_id
-    }
-
-    fn confirm(&self, stream_id: &StreamId, number: u64) {
-        self.send(Message::Confirm(Confirm {
-            stream_id: stream_id.clone(),
-            through_event_number: Count::new(number).unwrap(),
-        }));
-    }
-
-    fn send(&self, message: Message) {
-        self.send
-            .send(Frame::new(codec::encode(&message).unwrap()).unwrap())
-            .unwrap();
-    }
+    pause.release.add_permits(1);
+    assert!(
+        matches!(bounded(peer.receive.recv()).await, Some(Message::Event(event))
+        if event.header.event_number.get() == 1)
+    );
+    let confirmed = bounded(saved.wait_for(|state| state.confirmed > 0))
+        .await
+        .unwrap()
+        .confirmed;
+    assert_eq!(confirmed, 1);
+    pause.release.add_permits(3);
+    host.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_confirmation_cannot_acknowledge_a_saved_but_unsent_event() {
-    let host = Host::spawn(Arc::new(MemoryDisk::default()), Services::default());
-    let entered = Arc::new(Semaphore::new(0));
-    let mut peer = Peer::attach(&host, Some(entered.clone()), true);
+async fn a_confirmation_beyond_the_last_saved_event_closes_the_connection() {
+    let (disk, saved) = watched_disk();
+    let host = Host::spawn(disk, Services::default());
+    let pause = PausedSend::new();
+    let mut peer = Peer::attach(&host, Some(pause.clone()), true);
     let stream = peer.handshake().await;
-    bounded(entered.acquire()).await.unwrap().forget();
-    peer.confirm(&stream, 1);
-    drop(peer.send);
-    host.allow_reconnect();
+    bounded(pause.started.acquire()).await.unwrap().forget();
+    peer.confirm(&stream, 100);
+    assert_eq!(bounded(peer.receive.recv()).await, None);
     let result = host.result().await;
     assert!(matches!(result, Err(Error::Confirm)), "{result:?}");
+    assert_eq!(saved.borrow().confirmed, 0);
+}
+
+#[tokio::test]
+async fn a_reconnect_holds_the_shared_cursor_until_it_resends_each_event() {
+    let (disk, mut saved) = watched_disk();
+    let host = Host::spawn(disk, Services::default());
+
+    let mut old = Peer::attach(&host, None, false);
+    let stream = old.handshake().await;
+    let first = bounded(old.receive.recv()).await.unwrap();
+    let second = bounded(old.receive.recv()).await.unwrap();
+    assert!(matches!(&second, Message::Event(event) if event.header.event_number.get() == 2));
+    drop(old.send);
+    host.allow_reconnect();
+
+    let pause = PausedSend::new();
+    let mut reconnect = Peer::attach(&host, Some(pause.clone()), true);
+    assert_eq!(reconnect.handshake().await, stream);
+    reconnect.confirm(&stream, 2);
+    reconnect.confirm(&stream, 1);
+    assert!(
+        reconnect.read_through(3).await,
+        "the replacement rejected the cursor shared with the old connection"
+    );
+    assert_eq!(saved.borrow().confirmed, 0);
+    pause.release.add_permits(1);
+    assert_eq!(bounded(reconnect.receive.recv()).await, Some(first));
+    assert_eq!(
+        bounded(saved.wait_for(|state| state.confirmed != 0))
+            .await
+            .unwrap()
+            .confirmed,
+        1
+    );
+    pause.release.add_permits(1);
+    assert_eq!(bounded(reconnect.receive.recv()).await, Some(second));
+    assert_eq!(
+        bounded(saved.wait_for(|state| state.confirmed >= 2))
+            .await
+            .unwrap()
+            .confirmed,
+        2
+    );
+    pause.release.add_permits(6);
+    host.shutdown().await;
 }
 
 struct ConfirmSaves {

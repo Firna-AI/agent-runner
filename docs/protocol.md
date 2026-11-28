@@ -154,11 +154,14 @@ The runner sends each event in an envelope:
 
 - The runner saves each event in the state file before it sends it. A
   failed save sends nothing.
-- The backend sends `confirm` with `streamId` and `throughEventNumber`: the
-  highest number that it stored with no gap. The runner then removes each
-  event through that number from the outbox.
-- A `confirm` above both `confirmedThrough` in `welcome` and the highest
-  event number sent on that connection closes the connection.
+- The backend sends `confirm` with `streamId` and `throughEventNumber`.
+  The number is the highest it stored with no gap.
+- The runner keeps the highest confirmation for the connection. It
+  removes confirmed events up to the greater of `confirmedThrough` in
+  `welcome` and the highest event whose send completed on the connection.
+  As later sends complete, it applies the rest of the confirmation.
+- A confirmation for a different stream or above the last saved event
+  number closes the connection.
 - After each `welcome`, the runner removes each event through
   `confirmedThrough`. It then sends each later event in number order, with
   its first number and payload.

@@ -20,10 +20,7 @@ use crate::state::Change;
 
 use super::process::ApprovedRun;
 use super::registry::{Decision, Session};
-use super::wire::{
-    BackendReply, Operation, SecretInput, SecretReply, SocketReply, SocketRequest, ToolError,
-    WithoutRun,
-};
+use super::wire::{BackendReply, SecretInput, SecretReply, ToolError, WithoutRun};
 
 const APPROVAL_MS: i64 = 90_000;
 
@@ -51,31 +48,7 @@ impl Shared {
         Ok(true)
     }
 
-    pub(super) async fn local_tool(&self, request: SocketRequest) -> SocketReply {
-        self.handle_tool(request)
-            .await
-            .unwrap_or_else(SocketReply::Error)
-    }
-
-    async fn handle_tool(&self, request: SocketRequest) -> Result<SocketReply, ToolError> {
-        let session = self.tools.authenticate(&request.key)?;
-        let _work = session.work.read().await;
-        if session.is_ended() {
-            return Err(ToolError::Unauthorized);
-        }
-        match request.operation {
-            Operation::List => self.tool_list(&session).map(SocketReply::Tools),
-            Operation::Secret { input } => {
-                self.secret(&session, input).await.map(SocketReply::Secret)
-            }
-            Operation::Backend { name, input } => self
-                .backend_tool(&session, name, input)
-                .await
-                .map(SocketReply::Backend),
-        }
-    }
-
-    fn tool_list(&self, session: &Session) -> Result<Vec<BackendTool>, ToolError> {
+    pub(super) fn tool_list(&self, session: &Session) -> Result<Vec<BackendTool>, ToolError> {
         let filter = &self.services.filter;
         let mut tools = Vec::new();
         for tool in session.tools.iter() {
@@ -104,7 +77,7 @@ impl Shared {
         Ok(tools)
     }
 
-    async fn secret(
+    pub(super) async fn secret(
         &self,
         session: &Arc<Session>,
         input: SecretInput,
@@ -214,7 +187,7 @@ impl Shared {
         }
     }
 
-    async fn backend_tool(
+    pub(super) async fn backend_tool(
         &self,
         session: &Arc<Session>,
         name: BackendToolName,

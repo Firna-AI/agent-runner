@@ -439,6 +439,13 @@ depends on `runner-core`.
 - My call, 28 November 2026: use `POST /v1/git/credential` with the turn
   bearer and respond with a JSON token. Use HTTP 204 for a token without a
   GitHub login claim. The helper uses the runner server's process key.
+- The Git helper uses the same socket client as the runner server tools.
+  The driver gets ordered Git settings from `AgentStart` for turns with
+  a Git credential URL. The helper command uses the configured runner
+  executable.
+- My call, 28 November 2026: hold the authenticated session's work guard
+  through the Git credential reply. Closing the turn cancels the lookup
+  or socket write before publishing the terminal event.
 
 ### Secrets
 
@@ -690,7 +697,7 @@ Depends on: 6
       `docs/credential-sidecar.md`. Branch:
       `calummoore/sidecar-credential-gateway-knml`.
 - [ ] Add the token revoke that Decision 9 chooses.
-- [ ] Add the GitHub credential helper, in the sidecar (F19 Side). Branch:
+- [x] Add the GitHub credential helper, in the sidecar (F19 Side). Branch:
       `calummoore/sidecar-credential-gateway-knml`.
 
 ## Milestone 11: Secrets

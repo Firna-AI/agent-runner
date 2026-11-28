@@ -3,6 +3,7 @@
 mod budgets;
 mod closing;
 mod connection_pressure;
+mod git_credentials;
 mod lifecycle;
 mod link;
 mod output;

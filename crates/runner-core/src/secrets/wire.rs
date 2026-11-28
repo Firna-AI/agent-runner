@@ -20,6 +20,7 @@ pub(super) struct SocketRequest {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub(super) enum Operation {
     List,
+    GitCredential,
     Secret {
         input: SecretInput,
     },
@@ -55,6 +56,7 @@ pub(super) enum SocketReply {
     Tools(Vec<BackendTool>),
     Secret(SecretReply),
     Backend(BackendReply),
+    GitCredential(Option<SensitiveString>),
     Error(ToolError),
 }
 

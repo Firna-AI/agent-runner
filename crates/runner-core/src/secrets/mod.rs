@@ -3,6 +3,7 @@
 mod capture;
 mod config;
 mod framing;
+mod git_credential;
 mod mcp;
 mod pending;
 mod process;

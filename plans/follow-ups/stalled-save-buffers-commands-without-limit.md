@@ -30,6 +30,6 @@
 - **Previous examples:** The report job queue and the queue of each turn worker have been unbounded since commit `7f67c8d`. That commit bounded the first command inbox at 32 entries, and commit `fe36282` bounded the notification queue of the receiver.
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. The test `stop_closes_the_agent_through_a_blocked_confirm_and_full_inbox_without_a_second_receipt` blocks a receipt save while Stop arrives, which is the setup of the defect of that item.
-  - `plans/follow-ups/lone-surrogate-fails-backend-messages.md`: same code. Its option B repairs the bytes that `Link::read` decodes, and the options here change how `Link::read` hands each command to the engine.
+  - `Link::read` repairs lone surrogate escapes before decoding backend frames. Keep this input rule from `docs/protocol.md` when changing how commands reach the engine.
 - **Recommendation:** B. It bounds queued work and keeps Stop on the existing connection.
 - **Action:** ask the user, because the backend needs a new rule for when it may send commands and how it handles a full queue.

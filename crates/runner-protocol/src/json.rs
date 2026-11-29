@@ -1,4 +1,4 @@
-//! JSON string handling for input from agent processes.
+//! JSON string handling for runner input.
 
 use std::borrow::Cow;
 

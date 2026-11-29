@@ -1,13 +1,15 @@
 //! Reconnect, process confirmations, and send only committed envelopes.
 
+use std::borrow::Cow;
 use std::future::pending;
 use std::sync::Arc;
 
 use runner_protocol::codec::{self, Message};
 use runner_protocol::handshake::{Hello, Welcome};
+use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::wire::Count;
-use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
+use runner_transport::{Frame, Transport};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::Error;
@@ -159,7 +161,7 @@ impl Link {
 
     async fn handshake(&self, transport: &dyn Transport) -> Result<(Welcome, bool), Error> {
         transport.send(&Message::Hello(self.hello.clone())).await?;
-        let frame = transport.receive().await?.ok_or(Error::Disconnected)?;
+        let frame = repair_frame(transport.receive().await?.ok_or(Error::Disconnected)?)?;
         match codec::decode_welcome(frame.as_bytes()) {
             Ok(Some(welcome)) => Ok(welcome.into_accepted()),
             Ok(None) => Err(Error::Welcome),
@@ -175,6 +177,7 @@ impl Link {
         shutdown_on_eof: bool,
     ) -> Result<Exit, Error> {
         while let Some(frame) = transport.receive().await? {
+            let frame = repair_frame(frame)?;
             match frame.decode() {
                 Ok(Message::Confirm(confirm)) => {
                     let through = confirm.through_event_number;
@@ -274,6 +277,13 @@ impl Link {
                 _ = drained(drain) => {},
             }
         }
+    }
+}
+
+fn repair_frame(frame: Frame) -> Result<Frame, runner_transport::error::Error> {
+    match repair_lone_surrogates(frame.as_bytes()) {
+        Cow::Borrowed(_) => Ok(frame),
+        Cow::Owned(bytes) => Frame::new(bytes),
     }
 }
 

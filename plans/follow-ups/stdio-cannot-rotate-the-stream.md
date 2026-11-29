@@ -31,6 +31,5 @@
 - **Related:**
   - `plans/follow-ups/lower-backend-cursor-traps-reconnects.md`: work that waits for the answer. Its option B starts a fresh stream, which needs the answer of this item on stdio.
   - `plans/follow-ups/withheld-optional-event-blocks-later-events.md`: work that waits for the answer. Its option F starts a new stream, which needs the answer of this item on stdio.
-  - `plans/follow-ups/lone-surrogate-fails-backend-messages.md`: same code. A `welcome` that fails to decode ends a stdio runner through the `shutdown_on_eof` path of `Link::run`, which option A here uses.
 - **Recommendation:** A. It keeps the fresh-connection rule and uses the existing receiver. B best supports a host that must keep the same process alive.
 - **Action:** ask the user, because the protocol promises a fresh handshake but does not say whether a stdio host relaunches or supports an in-pipe reset.

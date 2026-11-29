@@ -31,6 +31,6 @@
 - **Wider fix:** B. Every opaque object then passes one check, so extension and backend tool payloads cannot carry an unsafe integer in either direction.
 - **Previous examples:** The typed numbers of `crates/runner-protocol/src/wire.rs` apply the same range to the built-in fields. None found for opaque fields.
 - **Related:**
-  - `plans/follow-ups/lone-surrogate-fails-backend-messages.md`: same boundary question. Both items decide what the runner does with valid JSON that the two peers read differently. B here fails a whole message for one value, and B there repairs the value.
+  - `docs/protocol.md` specifies another JSON boundary rule. The runner repairs lone surrogate escapes in backend frames before decoding them.
 - **Recommendation:** B. It keeps the documented guarantee for every field, and adopters can still carry larger exact integers as text.
 - **Action:** ask the user, because B rejects opaque messages that the current codec accepts, and each new rejection at the boundary needs the user.

@@ -14,7 +14,8 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt;
 
 use crate::support::{
-    Call, Host, ScriptedDriver, bounded, event, read, ready, send, send_line, turn, welcome,
+    Call, Host, ScriptedDriver, begin_stdio, bounded, builtin, event, read, ready, send, send_line,
+    send_raw, turn, welcome,
 };
 
 #[tokio::test]
@@ -148,11 +149,12 @@ async fn welcome_drops_invalid_tools_and_warns_once_before_the_agent_uses_the_va
     let mut reply = serde_json::to_value(welcome(&hello, 0)).unwrap();
     reply["tools"] = json!([
         {"name":"bad name", "description":"private offer", "inputSchema":{}},
-        {"name":"lookup", "description":"Find a record.", "inputSchema":{}},
+        {"name":"lookup", "description":"Find a record. SURROGATE", "inputSchema":{}},
         {"name":"run_with_secrets", "description":"Reserved.", "inputSchema":{}},
         {"name":"bad/schema", "description":"private offer", "inputSchema":{}}
     ]);
-    send_line(&mut writer, reply.to_string().as_bytes()).await;
+    let wire = reply.to_string().replace("SURROGATE", r"\ud83d");
+    send_line(&mut writer, wire.as_bytes()).await;
     let warning = read(&*reader).await;
     assert!(
         matches!(&warning, Some(Message::Event(event))
@@ -179,6 +181,7 @@ async fn welcome_drops_invalid_tools_and_warns_once_before_the_agent_uses_the_va
             .collect::<Vec<_>>(),
         ["lookup"]
     );
+    assert_eq!(start.request.tools[0].description, "Find a record. �");
     let agent = start.connect();
     agent.event(AgentEvent::Idle);
     for _ in 0..2 {
@@ -187,6 +190,39 @@ async fn welcome_drops_invalid_tools_and_warns_once_before_the_agent_uses_the_va
     }
     writer.shutdown().await.unwrap();
     host.wait().await;
+}
+
+#[tokio::test]
+async fn a_backend_message_reaches_the_agent_with_its_lone_surrogate_replaced() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let (reader, mut writer) = begin_stdio(&host).await;
+    let turn = turn("thread", "repair");
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(turn.clone()))).await;
+    let mut agent = bounded(starts.recv()).await.unwrap().connect();
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+
+    send_line(&mut writer, br#"{"type":"message","commandId":"steer","threadId":"thread","turnId":"repair","message":{"id":"extra","text":"Look \ud83d here"}}"#).await;
+    let call = tokio::select! {
+        call = agent.call() => call,
+        event = builtin(&*reader) => panic!("expected a steered message, got {event:?}"),
+    };
+    let Call::Input(input, _) = call else {
+        panic!("expected agent input")
+    };
+    let message = input.message.unwrap();
+    assert_eq!(message.id.as_str(), "extra");
+    assert_eq!(message.text, "Look � here");
+    host.shutdown().await;
 }
 
 #[tokio::test]

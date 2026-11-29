@@ -302,8 +302,9 @@ If the runner cannot save the start of a turn, it sends `turn.failed` with
 - The runner cuts a detail only after the output filter. Reason: a cut
   before the filter can leave the start of a masked value, which the
   filter then cannot match.
-- The runner replaces each lone UTF-16 surrogate escape in agent output
-  and in requests to the runner server with U+FFFD before JSON decoding.
+- The runner replaces each lone UTF-16 surrogate escape with U+FFFD
+  before decoding agent output, requests to the runner server, and frames
+  from the backend.
 - A `tool.updated` that would pass the envelope limit goes as
   `tool.detail.part` events. Part 1 carries the `tool`, with a null
   `detail` and an `id` equal to `toolId`. Each part fits the envelope

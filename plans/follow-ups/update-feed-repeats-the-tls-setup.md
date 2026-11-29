@@ -33,7 +33,7 @@
 - **Wider fix:** A. Each hand-built client then calls one function, so a later change of the setup reaches both.
 - **Previous examples:** Commit `e1a3ada` made the CLI reuse the token loader of the transport. Commit `0e30b63` moved the separate stdio writer of the CLI to the shared transport.
 - **Related:**
-  - `plans/follow-ups/no-lint-stops-accept-any-tls-verifiers.md`: same code. That lint guards all three clients, and with one hand-built setup it guards one place for two of them.
+  - `clippy.toml` disallows the methods that bypass certificate and hostname verification across the workspace.
   - `plans/follow-ups/wss-dialer-has-no-certificate-test.md`: same code. With the shared function, the test of the `wss` dialer also covers the trust roots of the feed.
 - **Recommendation:** A. It removes the second copy with one public function and no change of the constructors.
 - **Action:** fix after merge, apply A, because both copies give the same trust roots today, and the fix adds a public function to `runner-transport`.

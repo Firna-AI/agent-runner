@@ -28,6 +28,7 @@ Use the shared `futex-ai/skills` for general engineering procedures.
 
 ## Repository rules
 
+- TLS clients must verify certificates against trusted roots and verify server hostnames.
 - Keep package names, identifiers, diagnostics, and error prefixes
   product-neutral. Exclude Conductive, Cloudflare, Durable Object, Worker,
   Boat, and E2B. The `boat` feature and its module are the exception.

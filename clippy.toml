@@ -1,0 +1,10 @@
+disallowed-methods = [
+    { path = "rustls::ConfigBuilder::dangerous", reason = "TLS clients must verify certificates against trusted roots and verify server hostnames" },
+    { path = "rustls::ClientConfig::dangerous", reason = "TLS clients must verify certificates against trusted roots and verify server hostnames" },
+    { path = "rustls::client::danger::DangerousClientConfigBuilder::with_custom_certificate_verifier", reason = "TLS clients must verify certificates against trusted roots and verify server hostnames" },
+    { path = "rustls::client::danger::DangerousClientConfig::set_certificate_verifier", reason = "TLS clients must verify certificates against trusted roots and verify server hostnames" },
+    { path = "reqwest::ClientBuilder::danger_accept_invalid_certs", reason = "TLS clients must verify certificates against trusted roots" },
+    { path = "reqwest::ClientBuilder::danger_accept_invalid_hostnames", reason = "TLS clients must verify server hostnames" },
+    { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_certs", reason = "TLS clients must verify certificates against trusted roots" },
+    { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_hostnames", reason = "TLS clients must verify server hostnames" },
+]

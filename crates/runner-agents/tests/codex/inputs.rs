@@ -10,7 +10,23 @@ use runner_core::{
     AgentDriver, AgentEvent, AgentInput, AgentSession, InputDisposition, ReplyOutput,
 };
 
-use super::{bounded, configured, event, input, request};
+use super::{bounded, configured, event, idle_notes, input, request};
+
+#[tokio::test]
+async fn codex_holds_notes_between_replies() {
+    for (mode, next_message) in [
+        ("idle-notes", false),
+        ("idle-notes", true),
+        ("idle-note-steer", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (driver, settings) = configured(&dir).await;
+        let mut request = request(&settings, Agent::Codex, LoginKind::ApiKey);
+        request.choice.model = mode.into();
+        let session = bounded(driver.start(request)).await.unwrap();
+        idle_notes::assert_held(&*session, next_message).await;
+    }
+}
 
 #[tokio::test]
 async fn codex_interrupt_returns_unconsumed_steering_in_order() {

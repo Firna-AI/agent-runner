@@ -58,20 +58,38 @@ impl Codex {
         input: AgentInput,
         output: &Output,
     ) -> Result<InputDisposition, AgentError> {
-        let root = &self.events.root;
-        if root.interrupting
-            || (root.active().is_some() && root.choice.as_ref() != Some(&self.choice))
+        let root = &mut self.events.root;
+        let active = root.active();
+        if input.message.is_none()
+            && (active.is_none() || !root.held.is_empty())
+            && let Some(id) = command_id
         {
+            root.hold_notices(id, input.notices);
+            return Ok(InputDisposition::Accepted);
+        }
+        if root.interrupting || (active.is_some() && root.choice.as_ref() != Some(&self.choice)) {
             return Ok(InputDisposition::Deferred);
         }
-        let prompt = Prompt::build(input)?;
+        let standalone = command_id
+            .as_ref()
+            .filter(|_| input.message.is_none())
+            .map(|id| (id.clone(), input.notices.clone()));
+        let prompt = Prompt::build(input, command_id, &root.held)?;
         let id = Uuid::new_v4().to_string();
-        let (input, wire) = prepare(prompt, id, command_id);
-        if let Some(turn_id) = self.events.root.active().map(str::to_owned) {
-            return self.steer(rpc, turn_id, input, wire, output).await;
+        let (input, wire) = prepare(prompt, id);
+        let disposition = if let Some(turn_id) = active.map(str::to_owned) {
+            self.steer(rpc, turn_id, input, wire, output).await?
+        } else {
+            self.start_turn(rpc, input, wire, output).await?;
+            InputDisposition::Accepted
+        };
+        if disposition == InputDisposition::Accepted {
+            self.events.root.held.clear();
+        } else if let Some((id, notices)) = standalone {
+            self.events.root.hold_notices(id, notices);
+            return Ok(InputDisposition::Accepted);
         }
-        self.start_turn(rpc, input, wire, output).await?;
-        Ok(InputDisposition::Accepted)
+        Ok(disposition)
     }
 
     async fn steer(
@@ -117,7 +135,7 @@ impl Codex {
                     .root
                     .rejected(&params.client_user_message_id)
                     .ok_or(AgentError::Failed)?;
-                if self.events.root.active().is_some() {
+                if input.message.is_none() || self.events.root.active().is_some() {
                     return Ok(InputDisposition::Deferred);
                 }
                 let mut wire = params.input;
@@ -232,7 +250,7 @@ impl Provider for Codex {
     }
 }
 
-fn prepare(prompt: Prompt, id: String, command_id: Option<CommandId>) -> (Input, Vec<UserInput>) {
+fn prepare(prompt: Prompt, id: String) -> (Input, Vec<UserInput>) {
     let wire = prompt
         .parts
         .into_iter()
@@ -253,9 +271,8 @@ fn prepare(prompt: Prompt, id: String, command_id: Option<CommandId>) -> (Input,
     (
         Input {
             id,
-            command_id,
             message: prompt.message,
-            notes: prompt.notes,
+            receipts: prompt.receipts,
             consumed: false,
         },
         wire,

@@ -128,11 +128,12 @@ respond(thread, thread={"id": thread_id, "modelProvider": thread["params"]["mode
 first = request("turn/start")
 mode = first["params"]["model"]
 assert mode in ("model-test", "late-steer", "error-before-end", "mcp-registration", "git-credentials", "file-inputs",
-                "input-ownership", "saved-conversation", "child-burst")
+                "input-ownership", "saved-conversation", "child-burst", "idle-notes", "idle-note-steer")
 assert first["params"]["threadId"] == thread_id
 assert first["params"]["effort"] == "ultra"
 assert first["params"]["serviceTierForTurn"] == "priority"
-respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
+if mode != "idle-notes":
+    respond(first, turn={"id": "turn-one", "status": "inProgress", "items": []})
 turn("turn/started", thread_id, "turn-one", "inProgress")
 read_input(first, thread_id, "turn-one")
 if mode in ("mcp-registration", "git-credentials"):
@@ -162,6 +163,27 @@ elif token_login:
 elif mode == "saved-conversation":
     item("item/completed", thread_id, "turn-one", type="agentMessage", id="saved-answer", text="Continued conversation")
     turn("turn/completed", thread_id, "turn-one", "completed")
+elif mode in ("idle-notes", "idle-note-steer"):
+    item("item/completed", thread_id, "turn-one", type="agentMessage", id="initial-reply", text="Initial reply.")
+    if mode == "idle-note-steer":
+        note = request("turn/steer")
+        assert [part["text"] for part in note["params"]["input"]] == ["App note: First"]
+        turn("turn/completed", thread_id, "turn-one", "completed")
+        refuse(note, "no active turn to steer")
+    else:
+        turn("turn/completed", thread_id, "turn-one", "completed")
+        respond(first, turn={"id": "turn-one", "status": "completed", "items": []})
+    line = sys.stdin.readline()
+    if line:
+        next_input = json.loads(line)
+        assert next_input["method"] == "turn/start"
+        assert [part["text"] for part in next_input["params"]["input"]] == [
+            "Next user message.", "App note: First", "App note: Second", "App note: With message",
+        ]
+        respond(next_input, turn={"id": "next-turn", "status": "inProgress", "items": []})
+        read_input(next_input, thread_id, "next-turn")
+        item("item/completed", thread_id, "next-turn", type="agentMessage", id="next-reply", text="Next reply.")
+        turn("turn/completed", thread_id, "next-turn", "completed")
 elif mode == "child-burst":
     turn("turn/started", "first-child", "first-turn", "inProgress")
     item("item/completed", "first-child", "first-turn", type="agentMessage", id="first-answer", text="First answer")

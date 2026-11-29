@@ -83,8 +83,11 @@ impl Inputs {
         state
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.queue.is_empty() && !self.waiting_for_agent_replies()
+    pub(super) fn close_if_no_message_waits(&self) -> Result<bool, Error> {
+        if self.waiting_for_agent_replies() {
+            return Ok(false);
+        }
+        self.intake.close_if_idle()
     }
 
     pub(super) fn waiting_for_agent_replies(&self) -> bool {
@@ -124,7 +127,7 @@ impl Inputs {
                     .into_iter()
                     .filter(|id| self.messages.contains(id))
                     .collect();
-                if !self.waiting_for_agent_replies() && self.intake.close_if_idle()? {
+                if self.close_if_no_message_waits()? {
                     return Ok(Some(End::Stopped));
                 }
                 return self.feed(shared, turn, session).await;

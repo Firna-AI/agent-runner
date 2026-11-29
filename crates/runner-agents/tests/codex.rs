@@ -2,6 +2,8 @@
 
 #[path = "codex/children.rs"]
 mod children;
+#[path = "support/idle_notes.rs"]
+mod idle_notes;
 #[path = "codex/inputs.rs"]
 mod inputs;
 #[path = "codex/restore.rs"]

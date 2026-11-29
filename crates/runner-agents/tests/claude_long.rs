@@ -1,5 +1,7 @@
 //! Steering, background waits, child runs and continuation on one Claude pipe.
 
+#[path = "support/idle_notes.rs"]
+mod idle_notes;
 mod support;
 
 use std::path::Path;
@@ -29,6 +31,15 @@ async fn start(dir: &Path, temp: &tempfile::TempDir, model: &str) -> Box<dyn Age
         text: "An unread note.".into(),
     });
     bounded(driver.start(request)).await.unwrap()
+}
+
+#[tokio::test]
+async fn claude_holds_notes_between_replies() {
+    for next_message in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let session = start(dir.path(), &dir, "idle-notes").await;
+        idle_notes::assert_held(&*session, next_message).await;
+    }
 }
 
 #[tokio::test]

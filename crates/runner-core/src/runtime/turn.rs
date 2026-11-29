@@ -260,7 +260,7 @@ impl Running {
                     .await?
             }
             AgentEvent::InputsAnswered(answers) => self.inputs.answered(&answers),
-            AgentEvent::Idle if self.inputs.is_empty() && self.intake.close_if_idle()? => {
+            AgentEvent::Idle if self.inputs.close_if_no_message_waits()? => {
                 return Ok(Some(End::Finished(None)));
             }
             AgentEvent::InputReady | AgentEvent::Idle => {

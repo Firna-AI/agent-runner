@@ -104,6 +104,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   for the agent. It is not a message of a person.
 - `notice` gives notes to the running turn that it names. It never starts
   a turn. A `notice` for a turn that is not running changes nothing.
+- App notes never start a reply or keep a turn open on their own. The
+  driver holds notes that arrive between replies and sends them with
+  the next user message. If the turn ends first, those notes stay unread.
 - The `notices` of a `turn` reach the agent in the prompt of its message,
   after the message.
 - The agent gets the notes of a thread in the order of the backend.

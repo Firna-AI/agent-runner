@@ -33,6 +33,7 @@ pub trait AgentDriver: Send + Sync {
 pub trait AgentSession: Send + Sync {
     /// Deliver input or indicate that it must wait for `InputReady` or `Idle`.
     /// The session must leave deferred input untouched.
+    /// Hold notes offered between replies for the next user input.
     /// Report consumption with `AgentEvent::InputConsumed` and the same command ID.
     async fn input(
         &self,
@@ -163,7 +164,7 @@ pub enum AgentEvent {
     InputsAnswered(Vec<MessageId>),
     /// Retry any deferred input in order.
     InputReady,
-    /// The session is idle and can finish if no input waits.
+    /// The session is idle and can finish if no user message waits.
     Idle,
     /// The provider completed the turn with an explicit end reason.
     Finished(TurnEndReason),

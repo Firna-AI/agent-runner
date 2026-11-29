@@ -12,6 +12,57 @@ use crate::support::{Call, control, event, send, stats};
 use super::{completed, message, start};
 
 #[tokio::test]
+async fn idle_finishes_when_only_a_deferred_note_is_waiting() {
+    let (host, mut backend, mut agent, command, mut starts) = start().await;
+    let note = Notice {
+        id: NoticeId::new("still-unread").unwrap(),
+        text: "Use this with the next message".into(),
+    };
+    agent.defer(true);
+    send(
+        &backend,
+        BuiltinCommand::Notice(NoticeCommand {
+            command_id: CommandId::new("deferred-note").unwrap(),
+            thread_id: command.thread_id.clone(),
+            turn_id: command.turn_id.clone(),
+            notices: vec![note.clone()],
+        }),
+    )
+    .await;
+    assert!(
+        matches!(agent.call().await, Call::Input(input, InputDisposition::Deferred)
+        if input.message.is_none() && input.notices == [note.clone()])
+    );
+    agent.event(AgentEvent::Output(completed(
+        "reply",
+        "Done",
+        vec![command.message.id.clone()],
+    )));
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::AssistantCompleted(reply)
+        if reply.text == "Done")
+    );
+
+    agent.defer(false);
+    agent.event(AgentEvent::Idle);
+    assert!(
+        matches!(agent.call().await, Call::Close),
+        "Idle offered the note as another input"
+    );
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end)
+        if end.state == TurnEndState::Finished && end.user_message_ids == [command.message.id])
+    );
+    let mut next = crate::support::turn(command.thread_id.as_str(), "next");
+    next.notices = Some(vec![note.clone()]);
+    send(&backend, BuiltinCommand::Turn(Box::new(next))).await;
+    let start = crate::support::bounded(starts.recv()).await.unwrap();
+    assert_eq!(start.request.initial.notices, [note]);
+    let _agent = start.connect();
+    host.shutdown().await;
+}
+
+#[tokio::test]
 async fn interrupt_stops_when_only_an_unconsumed_note_is_returned() {
     let (host, mut backend, mut agent, command, _) = start().await;
     let note_command = CommandId::new("note").unwrap();

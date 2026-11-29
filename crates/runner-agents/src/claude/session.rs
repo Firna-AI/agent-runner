@@ -4,7 +4,7 @@ use std::future::pending;
 use std::time::Duration;
 
 use runner_core::protocol::credentials::LoginKind;
-use runner_core::protocol::ids::{CommandId, MessageId};
+use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::turns::{AgentChoice, Effort};
 use runner_core::{AgentError, AgentInput, InputDisposition, async_trait};
 use serde_json::{Value, json};
@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 use crate::opening::Opening;
 use crate::process::Pipe;
-use crate::prompt::Prompt;
 use crate::session::{Output, Provider, Request, Requests};
 
 use super::background::Background;
@@ -117,55 +116,6 @@ impl Claude {
         } else {
             AgentError::Failed
         }
-    }
-
-    async fn input(
-        &mut self,
-        pipe: &mut Pipe,
-        command_id: Option<CommandId>,
-        input: AgentInput,
-        output: &Output,
-    ) -> Result<InputDisposition, AgentError> {
-        if self.interrupted || self.at_limit || !self.inputs.can_send() {
-            return Ok(InputDisposition::Deferred);
-        }
-        let prompt = Prompt::build(input)?;
-        let uuid = self.submit(pipe, &prompt.text()).await?;
-        self.background.input(prompt.message.is_some());
-        self.inputs.sent(
-            uuid,
-            command_id,
-            prompt.message.into_iter().collect(),
-            prompt.notes,
-        );
-        self.reported = false;
-        output.input_started();
-        Ok(InputDisposition::Accepted)
-    }
-
-    pub(super) async fn continue_reply(
-        &mut self,
-        pipe: &mut Pipe,
-        answers: Vec<MessageId>,
-    ) -> Result<(), AgentError> {
-        let uuid = self.submit(pipe, "The connection to the model dropped before your last response finished. Continue from where you stopped. Do not repeat work that is already done. Start your reply with one short sentence that says the connection dropped and that you are continuing.").await?;
-        self.inputs.sent(uuid, None, answers, Vec::new());
-        self.background.input(false);
-        Ok(())
-    }
-
-    async fn submit(&self, pipe: &mut Pipe, text: &str) -> Result<Uuid, AgentError> {
-        let uuid = Uuid::new_v4();
-        pipe.send(&json!({
-            "type": "user",
-            "uuid": uuid.to_string(),
-            "session_id": self.reference.as_deref().unwrap_or_default(),
-            "parent_tool_use_id": null,
-            "message": { "role": "user", "content": text },
-            "priority": "next",
-        }))
-        .await?;
-        Ok(uuid)
     }
 
     async fn settings(

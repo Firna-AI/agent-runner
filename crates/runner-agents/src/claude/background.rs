@@ -55,6 +55,10 @@ impl Background {
         self.waiting
     }
 
+    pub(super) fn reply_finished(&self) -> bool {
+        self.replied
+    }
+
     pub(super) fn idle(&self) -> bool {
         self.replied && !self.live() && (!self.observed || self.fresh_idle)
     }

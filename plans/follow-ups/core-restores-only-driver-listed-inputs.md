@@ -39,6 +39,6 @@
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Its finalizer runs the restore after the close, so both items change the close path of `TurnWorker::run`.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A adds a cleanup deadline to `AgentClose` and `Session::close`, the close contract that C and E change.
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same code. Its failure cleanup in `TurnWorker::run` includes the restore after the close at `turn.rs:151` to `:154`, which C changes.
-  - `plans/follow-ups/queued-note-starts-its-own-reply.md`: same code. Its option C adds the check "a user message waits" to the `Idle` finish. The record of C here holds the kind that the check reads, so either item can come first.
+  - `docs/turns-and-agents.md` describes the input rule approved on 29 November 2026. The core uses one check for waiting user messages at `Idle` and after interrupt. The drivers return unconsumed notes when they close.
 - **Recommendation:** C. It needs only the consumption reports that the contract already requires, and it removes the lists that each driver must keep correct.
 - **Action:** fix after merge, apply C, because the applied fixes restore each input that the two drivers list and stop note-only interrupts today, and C changes how each driver and core share the ownership of input.

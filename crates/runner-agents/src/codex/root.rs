@@ -2,18 +2,21 @@
 
 use std::collections::BTreeSet;
 
-use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
-use runner_core::protocol::turns::AgentChoice;
+use runner_core::protocol::ids::{CommandId, MessageId};
+use runner_core::protocol::turns::{AgentChoice, Notice};
 use runner_core::{AgentEvent, ReplyOutput};
 
-use super::wire::responses::Turn;
+use crate::prompt::{HeldNotices, Receipts};
 use crate::session::Output;
+
+use super::wire::responses::Turn;
 
 #[derive(Default)]
 pub(super) struct Root {
     pub(super) thread: String,
     pub(super) choice: Option<AgentChoice>,
     pub(super) interrupting: bool,
+    pub(super) held: HeldNotices,
     turn: Phase,
     inputs: Vec<Input>,
     unconsumed: Vec<CommandId>,
@@ -30,9 +33,8 @@ enum Phase {
 
 pub(super) struct Input {
     pub(super) id: String,
-    pub(super) command_id: Option<CommandId>,
     pub(super) message: Option<MessageId>,
-    pub(super) notes: Vec<NoticeId>,
+    pub(super) receipts: Receipts,
     pub(super) consumed: bool,
 }
 
@@ -73,25 +75,26 @@ impl Root {
         self.inputs.push(input);
     }
 
+    pub(super) fn hold_notices(&mut self, command: CommandId, notices: Vec<Notice>) {
+        self.held.hold(command, notices, &mut self.unconsumed);
+    }
+
     pub(super) fn accepted(&mut self, id: &str) {
         if let Some(input) = self
             .inputs
             .iter()
             .find(|input| input.id == id && !input.consumed)
-            && let Some(command) = &input.command_id
+            && let Some(command) = input.receipts.primary_command()
         {
             self.unconsumed.push(command.clone());
         }
     }
 
     pub(super) fn take_unconsumed(&mut self) -> Vec<CommandId> {
+        self.held.clear();
         let unconsumed = std::mem::take(&mut self.unconsumed);
-        self.inputs.retain(|input| {
-            input
-                .command_id
-                .as_ref()
-                .is_none_or(|id| !unconsumed.contains(id))
-        });
+        self.inputs
+            .retain(|input| !input.receipts.commands().any(|id| unconsumed.contains(id)));
         unconsumed
     }
 
@@ -110,15 +113,8 @@ impl Root {
             .find(|input| input.id == id && !input.consumed)
         {
             input.consumed = true;
-            if let Some(command) = &input.command_id {
-                self.unconsumed.retain(|id| id != command);
-            }
-            if input.command_id.is_some() || !input.notes.is_empty() {
-                output.send(AgentEvent::InputConsumed {
-                    command_id: input.command_id.clone(),
-                    notices: std::mem::take(&mut input.notes),
-                });
-            }
+            input.receipts.consume(&mut self.unconsumed, output);
+            self.held.remove_consumed(&self.unconsumed);
         }
     }
 

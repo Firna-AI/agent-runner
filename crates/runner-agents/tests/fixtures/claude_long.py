@@ -70,6 +70,18 @@ elif mode == "file-inputs":
     }))
     send("result", subtype="success", user_message_uuids=[first["uuid"], second["uuid"]])
     sys.stdin.read()
+elif mode == "idle-notes":
+    reply("initial-reply", "Initial reply.", user_message_uuid=first["uuid"])
+    send("result", subtype="success", user_message_uuid=first["uuid"])
+    line = sys.stdin.readline()
+    if line:
+        next_input = json.loads(line)
+        assert next_input["message"]["content"].splitlines() == [
+            "Next user message.", "App note: First", "App note: Second", "App note: With message",
+        ]
+        reply("next-reply", "Next reply.", user_message_uuid=next_input["uuid"])
+        send("result", subtype="success", user_message_uuid=next_input["uuid"])
+        sys.stdin.read()
 elif mode == "drop":
     send("result", subtype="error_during_execution", is_error=True,
          errors=["The connection dropped mid-response. The response above may be incomplete."],

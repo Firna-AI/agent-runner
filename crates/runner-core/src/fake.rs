@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use async_trait::async_trait;
 use runner_protocol::credentials::LoginKind;
 use runner_protocol::handshake::AgentOffer;
-use runner_protocol::ids::{CommandId, MessageId};
+use runner_protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_protocol::turns::{Agent, AgentChoice};
 use tokio::sync::Mutex;
 
@@ -41,9 +41,10 @@ impl AgentDriver for FakeDriver {
             login_kind: request.credential.login_kind,
         };
         session
-            .events
+            .state
             .lock()
             .await
+            .events
             .push_back(AgentEvent::Conversation(conversation));
         session.record_input(None, &request.initial).await;
         Ok(Box::new(session))
@@ -52,21 +53,41 @@ impl AgentDriver for FakeDriver {
 
 #[derive(Default)]
 struct FakeSession {
-    events: Mutex<VecDeque<AgentEvent>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    events: VecDeque<AgentEvent>,
+    held: Vec<(CommandId, Vec<NoticeId>)>,
 }
 
 impl FakeSession {
     async fn record_input(&self, command_id: Option<CommandId>, input: &AgentInput) {
-        let mut events = self.events.lock().await;
+        let mut state = self.state.lock().await;
+        let State { events, held } = &mut *state;
+        let notices: Vec<_> = input
+            .notices
+            .iter()
+            .map(|notice| notice.id.clone())
+            .collect();
+        if input.message.is_none()
+            && let Some(command) = command_id
+        {
+            held.push((command, notices));
+            return;
+        }
         events.retain(|event| !matches!(event, AgentEvent::Idle));
-        if command_id.is_some() || !input.notices.is_empty() {
+        for (command, notices) in held.drain(..) {
+            events.push_back(AgentEvent::InputConsumed {
+                command_id: Some(command),
+                notices,
+            });
+        }
+        if command_id.is_some() || !notices.is_empty() {
             events.push_back(AgentEvent::InputConsumed {
                 command_id,
-                notices: input
-                    .notices
-                    .iter()
-                    .map(|notice| notice.id.clone())
-                    .collect(),
+                notices,
             });
         }
         if let Some(message) = &input.message {
@@ -96,13 +117,17 @@ impl AgentSession for FakeSession {
     }
 
     async fn interrupt(&self) -> Result<(Vec<MessageId>, Vec<CommandId>), AgentError> {
-        self.events.lock().await.retain(|event| {
+        let mut state = self.state.lock().await;
+        state.events.retain(|event| {
             matches!(
                 event,
                 AgentEvent::Conversation(_) | AgentEvent::InputConsumed { .. }
             )
         });
-        Ok((Vec::new(), Vec::new()))
+        Ok((
+            Vec::new(),
+            state.held.drain(..).map(|(command, _)| command).collect(),
+        ))
     }
 
     async fn settings(&self, _choice: &AgentChoice) -> Result<(), AgentError> {
@@ -110,13 +135,14 @@ impl AgentSession for FakeSession {
     }
 
     async fn next(&self) -> Result<Option<AgentEvent>, AgentError> {
-        Ok(self.events.lock().await.pop_front())
+        Ok(self.state.lock().await.events.pop_front())
     }
 
     async fn close(&self) -> AgentClose {
+        let mut state = self.state.lock().await;
         AgentClose {
-            events: self.events.lock().await.drain(..).collect(),
-            unconsumed: Vec::new(),
+            events: state.events.drain(..).collect(),
+            unconsumed: state.held.drain(..).map(|(command, _)| command).collect(),
         }
     }
 }

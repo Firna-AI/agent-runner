@@ -309,6 +309,28 @@ November 2026.
 - **Action:** Ask the user, because this sets the security model of the
   logins.
 
+### Decisions of 29 November 2026
+
+The user answered three review items on 29 November 2026:
+
+- **Lone surrogates from the backend: B.** The runner repairs each lone
+  surrogate escape in a backend frame to U+FFFD before it decodes the
+  frame, with the helper that agents already use. Rejected: A, a strict
+  decode, because one cut emoji would fail a user's turn, or block every
+  connection when it sits in a tool description. Rejected: C, repair of
+  free text only, because it needs a rule for each field and guards only
+  against two IDs that differ by a lone surrogate.
+- **Accept-any TLS verifiers: C.** A workspace `clippy.toml` disallows the
+  rustls `dangerous` builders and the reqwest `danger_accept_invalid_*`
+  methods. Rejected: no check.
+- **A waiting app note: E.** A note never starts a reply of its own. Core
+  keeps a turn open only for a waiting user message, at an interrupt and at
+  the end of a reply. A driver holds a note that comes while no reply runs,
+  sends it with the next user input, and returns it unconsumed at close.
+  Rejected: C, which still gives a reply to a note that comes between the
+  end of a reply and its idle event. Rejected: D, an extra reply for each
+  such note.
+
 ## Design
 
 ### Crates

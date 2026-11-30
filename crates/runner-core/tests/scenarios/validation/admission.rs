@@ -39,7 +39,10 @@ async fn mcp_values_are_masked_from_eight_unicode_scalars() {
             McpServer::Stdio {
                 command: "fixture".to_owned(),
                 args: Vec::new(),
-                env: BTreeMap::from([("PYTHONUNBUFFERED".to_owned(), SensitiveString::new("1"))]),
+                env: BTreeMap::from([
+                    ("PYTHONUNBUFFERED".to_owned(), SensitiveString::new("1")),
+                    ("MCP_TOKEN".to_owned(), SensitiveString::new("mcp-env8")),
+                ]),
             },
         ),
         (
@@ -63,8 +66,8 @@ async fn mcp_values_are_masked_from_eight_unicode_scalars() {
     .await
     .expect("the MCP switch value permits admission");
     assert_eq!(
-        filter.text("1 αβγδεζη áéíóúüñç").unwrap(),
-        "1 αβγδεζη [redacted]"
+        filter.text("1 αβγδεζη áéíóúüñç mcp-env8").unwrap(),
+        "1 αβγδεζη [redacted] [redacted]"
     );
     let agent = start.connect();
     assert!(matches!(

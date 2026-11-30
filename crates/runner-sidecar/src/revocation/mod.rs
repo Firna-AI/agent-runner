@@ -7,11 +7,10 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufReader, ErrorKind};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use runner_protocol::wire::Timestamp;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
 
 use crate::clock::Clock;
 use crate::error::Error;
@@ -22,14 +21,21 @@ pub use self::client::{Client, Unavailable};
 
 pub(crate) const PATH: &str = "/v1/turn/revoke";
 
+#[derive(Clone)]
 pub(crate) struct DenyList {
-    records: Mutex<RevokedTokens>,
-    writer: Arc<Mutex<Writer>>,
+    live: Arc<Mutex<LiveRecords>>,
+    writer: Arc<tokio::sync::Mutex<Writer>>,
+}
+
+#[derive(Clone)]
+struct LiveRecords {
+    tokens: RevokedTokens,
+    revision: u64,
 }
 
 struct Writer {
     file: Box<dyn WriteRevocations>,
-    dirty: bool,
+    saved_revision: u64,
 }
 
 trait WriteRevocations: Send + Sync {
@@ -86,10 +92,13 @@ impl RevokedTokens {
 }
 
 impl DenyList {
-    fn new(records: RevokedTokens, file: Box<dyn WriteRevocations>, dirty: bool) -> Self {
+    fn new(tokens: RevokedTokens, file: Box<dyn WriteRevocations>, revision: u64) -> Self {
         Self {
-            records: Mutex::new(records),
-            writer: Arc::new(Mutex::new(Writer { file, dirty })),
+            live: Arc::new(Mutex::new(LiveRecords { tokens, revision })),
+            writer: Arc::new(tokio::sync::Mutex::new(Writer {
+                file,
+                saved_revision: 0,
+            })),
         }
     }
 
@@ -99,28 +108,39 @@ impl DenyList {
             .or(Err(Error::Revocations))?
     }
 
-    pub(crate) async fn permits(&self, token: &Verified, clock: &dyn Clock) -> bool {
-        let records = self.records.lock().await;
-        clock
-            .now()
-            .is_some_and(|now| records.permits_at(token, now))
+    pub(crate) fn permits(&self, token: &Verified, clock: &dyn Clock) -> bool {
+        self.live.lock().is_ok_and(|live| {
+            clock
+                .now()
+                .is_some_and(|now| live.tokens.permits_at(token, now))
+        })
     }
 
     /// Deny the token in memory before syncing it to disk.
-    /// The owned writer lock orders snapshots even if the caller disconnects mid-write.
+    /// The save task keeps running if the caller disconnects.
     pub(crate) async fn revoke(&self, token: Verified) -> Result<(), Error> {
-        let mut writer = self.writer.clone().lock_owned().await;
-        let snapshot = {
-            let mut records = self.records.lock().await;
-            writer.dirty |= records.revoke(token);
-            if !writer.dirty {
-                return Ok(());
+        let revision = {
+            let mut live = self.live.lock().or(Err(Error::Revocations))?;
+            if live.tokens.revoke(token) {
+                live.revision += 1;
             }
-            records.clone()
+            live.revision
         };
+        let list = self.clone();
+        tokio::spawn(async move { list.save(revision).await })
+            .await
+            .or(Err(Error::Revocations))?
+    }
+
+    async fn save(&self, revision: u64) -> Result<(), Error> {
+        let mut writer = self.writer.clone().lock_owned().await;
+        if writer.saved_revision >= revision {
+            return Ok(());
+        }
+        let snapshot = self.live.lock().or(Err(Error::Revocations))?.clone();
         tokio::task::spawn_blocking(move || {
-            writer.file.write(&snapshot)?;
-            writer.dirty = false;
+            writer.file.write(&snapshot.tokens)?;
+            writer.saved_revision = snapshot.revision;
             Ok(())
         })
         .await
@@ -141,11 +161,11 @@ impl RevocationFile {
             .or(Err(Error::Revocations))?;
         lock.try_lock().or(Err(Error::Revocations))?;
         let mut records = read_records(&path)?;
-        let dirty = records.prune(now);
+        let revision = u64::from(records.prune(now));
         Ok(DenyList::new(
             records,
             Box::new(Self { path, _lock: lock }),
-            dirty,
+            revision,
         ))
     }
 }

@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
+use std::slice;
 use std::sync::{Arc, Mutex, mpsc};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -14,7 +15,7 @@ use runner_protocol::credentials::LoginKind;
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
-use tokio::sync::Notify;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use unimock::{MockFn, Unimock, matching};
 
 use crate::clock::ClockMock;
@@ -42,51 +43,110 @@ fn a_signature_checked_before_expiry_cannot_authorize_after_pruning() {
 }
 
 #[tokio::test]
-async fn permits_checks_both_tokens_while_revocation_is_waiting_for_its_write() {
+async fn revoke_retries_a_failed_write_for_the_same_token() {
+    let now = Timestamp::from_millis(199).unwrap();
+    let expiry = Timestamp::from_millis(200).unwrap();
+    let token = verified("revoked", now, expiry);
+    let expected = BTreeMap::from([(token.fingerprint.clone(), expiry)]);
+    let attempts = Arc::new(Mutex::new(Vec::new()));
+    let list = DenyList::new(
+        RevokedTokens::default(),
+        Box::new(FailFirstWrite(attempts.clone())),
+        0,
+    );
+
+    assert!(matches!(list.revoke(token).await, Err(Error::Revocations)));
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        slice::from_ref(&expected)
+    );
+    list.revoke(verified("revoked", now, expiry)).await.unwrap();
+    assert_eq!(*attempts.lock().unwrap(), [expected.clone(), expected]);
+}
+
+struct FailFirstWrite(Arc<Mutex<Vec<BTreeMap<String, Timestamp>>>>);
+
+impl WriteRevocations for FailFirstWrite {
+    fn write(&self, records: &RevokedTokens) -> Result<(), Error> {
+        let mut attempts = self.0.lock().unwrap();
+        attempts.push(records.entries.clone());
+        if attempts.len() == 1 {
+            return Err(Error::Revocations);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn queued_revocation_denies_immediately_and_saves_after_disconnect() {
     let now = Timestamp::from_millis(199).unwrap();
     let expiry = Timestamp::from_millis(200).unwrap();
     let clock = Unimock::new(ClockMock::now.each_call(matching!()).returns(Some(now)));
-    let entered = Arc::new(Notify::new());
+    let (snapshots, mut writes) = unbounded_channel();
     let (release, released) = mpsc::channel();
     let list = DenyList::new(
         RevokedTokens::default(),
         Box::new(HeldWrite {
-            entered: entered.clone(),
+            snapshots,
             released: Mutex::new(released),
         }),
-        false,
+        0,
     );
     let revoked = verified("revoked", now, expiry);
+    let queued = verified("queued", now, expiry);
     let other = verified("other", now, expiry);
     let mut revoking = pin!(list.revoke(verified("revoked", now, expiry)));
     let mut context = Context::from_waker(Waker::noop());
     assert!(revoking.as_mut().poll(&mut context).is_pending());
-    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+    let first = tokio::time::timeout(Duration::from_secs(10), writes.recv())
         .await
-        .expect("revocation never reached the write");
+        .expect("revocation never reached the write")
+        .unwrap();
+    assert_eq!(
+        first,
+        BTreeMap::from([(revoked.fingerprint.clone(), expiry)])
+    );
 
     let pending_write = revoking.as_mut().poll(&mut context);
-    let permits_other = pin!(list.permits(&other, &clock)).poll(&mut context);
-    let permits_revoked = pin!(list.permits(&revoked, &clock)).poll(&mut context);
+    let permits_other = list.permits(&other, &clock);
+    let permits_revoked = list.permits(&revoked, &clock);
+    let permits_queued = {
+        let mut waiting = pin!(list.revoke(verified("queued", now, expiry)));
+        assert!(waiting.as_mut().poll(&mut context).is_pending());
+        list.permits(&queued, &clock)
+    };
     release.send(()).unwrap();
     assert!(pending_write.is_pending());
     revoking.await.unwrap();
-    assert_eq!(permits_other, Poll::Ready(true));
-    assert_eq!(permits_revoked, Poll::Ready(false));
+    assert!(permits_other);
+    assert!(!permits_revoked);
+    assert!(!permits_queued);
+
+    let second = tokio::time::timeout(Duration::from_secs(10), writes.recv())
+        .await
+        .expect("queued revocation never reached the write")
+        .unwrap();
+    assert_eq!(
+        second,
+        BTreeMap::from([(revoked.fingerprint, expiry), (queued.fingerprint, expiry)])
+    );
+    release.send(()).unwrap();
 }
 
 struct HeldWrite {
-    entered: Arc<Notify>,
+    snapshots: UnboundedSender<BTreeMap<String, Timestamp>>,
     released: Mutex<mpsc::Receiver<()>>,
 }
 
 impl WriteRevocations for HeldWrite {
-    fn write(&self, _: &RevokedTokens) -> Result<(), Error> {
-        self.entered.notify_one();
+    fn write(&self, records: &RevokedTokens) -> Result<(), Error> {
+        self.snapshots
+            .send(records.entries.clone())
+            .or(Err(Error::Revocations))?;
         self.released
             .lock()
             .unwrap()
-            .recv()
+            .recv_timeout(Duration::from_secs(10))
             .or(Err(Error::Revocations))
     }
 }

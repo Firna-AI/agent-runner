@@ -32,6 +32,7 @@
 - **Related:**
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. That item concerns the entries of the same `held` list, and the matcher state of B can own them.
   - The [MCP masking rule](../../docs/secrets.md#the-output-filter) limits registration to values of at least eight Unicode scalar values. The work of this matcher grows with each registered value.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: same code. Its options B and C register more MCP values, and the work of this matcher grows with each one.
   - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: shared wider fix. Option B there gives one scanner both completed spans and incomplete suffixes. The incremental matcher of B here can be that scanner, so one branch can do both.
 - **Recommendation:** B. One incremental matcher bounds the filter state by construction and removes the repeated scanning.
 - **Action:** fix after merge, apply B, because it needs a wider check of credential matching than the direct fix, which the branch applied.

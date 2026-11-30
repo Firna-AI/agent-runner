@@ -3,7 +3,7 @@
 - **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-11-30, from finding 3 on branch `calummoore/answers-commands-and-wire-rules-jagm`.
-- **Location:** `crates/runner-protocol/src/commands.rs:74`, `Command::uses_command_budget`. `crates/runner-core/src/runtime/priority.rs:29`, `Shared::receive_command`. `crates/runner-core/src/link/session.rs:174`, `Link::read`. `crates/runner-core/src/secrets/service.rs:28`, `Shared::answer_tool`. `crates/runner-receiver/src/command.rs:68`, budget reservation. `crates/runner-receiver/src/store.rs:123`, `RunnerState::prepare_command`. `docs/protocol.md:244`, “Command budget”. `docs/turns-and-agents.md:64`, “Turns”.
+- **Location:** `crates/runner-protocol/src/commands.rs:74`, `Command::uses_command_budget`. `crates/runner-core/src/runtime/priority.rs:29`, `Shared::receive_command`. `crates/runner-core/src/link/session.rs:175`, `Link::read`. `crates/runner-core/src/secrets/service.rs:28`, `Shared::answer_tool`. `crates/runner-receiver/src/command.rs:100`, budget reservation. `crates/runner-receiver/src/store.rs:119`, `RunnerState::prepare_command`. `docs/protocol.md:262`, “Command budget”. `docs/turns-and-agents.md:64`, “Turns”.
 - **Reason:** Charging Stops for unknown turns would change the protocol's zero-budget allowance and its Stop ordering rule.
 
 - **Terms:**
@@ -24,5 +24,7 @@
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md` uses the same blocked-save setup to check how Stop affects durable writes.
   - [Turns](../../docs/turns-and-agents.md#turns) defines when the receiver refuses repeats and when the runner retires the records that unknown Stops create.
+  - `plans/follow-ups/held-app-notes-can-fill-the-command-budget.md`: same cause and shared wider fix. Held app notes are another command class that the one shared budget cannot hold without blocking other commands. Option C here and option B there can share one allowance for each command class.
+  - `plans/follow-ups/reconnects-resend-closed-repairs.md`: same code. Both items change the receiver store around `RunnerState::prepare_command`. Option B there adds a repair admission operation to the same `RunnerStore`.
 - **Recommendation:** B. It bounds new work and preserves cancellation for turns the runner already admitted.
 - **Action:** Ask the user, because B limits which Stops the backend can send at zero budget and changes the ordering rule for unknown Stops.

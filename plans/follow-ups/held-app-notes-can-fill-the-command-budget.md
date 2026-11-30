@@ -1,0 +1,37 @@
+# Held app notes can fill the command budget
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Large. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-30, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 639 of round 5, user item 35. The round 5 check widened the root question to the commands of every thread, added option D, and kept B.
+- **Location:** `crates/runner-core/src/link/command_budget.rs:17`, `QUEUE_CAPACITY`, and `:45`, `CommandBudget::admit`. `crates/runner-core/src/runtime/steering.rs:45`, `Inputs`, with `accepted` at `:51`. `crates/runner-core/src/runtime/steering.rs:107`, `Inputs::steer`, and `:159`, `Inputs::feed`. `crates/runner-core/src/runtime/steering/receipts.rs:14`, `Inputs::consumed`, which drops the slot of a consumed input at `:23`. `crates/runner-core/src/runtime/steering/receipts.rs:52`, `Inputs::accept_offer`. `crates/runner-agents/src/claude/inputs.rs:154` and `crates/runner-agents/src/codex/session.rs:63`, where each driver holds a note. `crates/runner-receiver/src/command.rs:100`, the slot reservation of a send. `crates/runner-protocol/src/commands.rs:74`, `Command::uses_command_budget`. `crates/runner-protocol/src/handshake.rs:106` and `:129`, the `commandBudget` of `hello` and `welcome`. `crates/runner-protocol/src/command_budget.rs:10`, `CommandBudget`, the `command.budget` grant. `crates/runner-receiver/tests/cases/budget.rs:29`, `a_zero_budget_delays_commands_and_repairs_but_stop_still_sends`. `docs/protocol.md:262` to `:287`, "Command budget". `docs/turns-and-agents.md:109` to `:128`, "Notes".
+- **Reason:** Option B adds a second allowance to the command budget protocol of both peers, and the user decides each change of that protocol.
+
+- **Terms:**
+  - **App note:** a line of backend context for the agent, which a `notice` or a `turn` carries. It never starts a reply on its own.
+  - **Command budget:** the runner's 32 slots for ordinary queued commands across connections. The backend spends one slot for each ordinary command.
+  - **Held note:** an app note that a driver accepted between replies and keeps until the next user message.
+- **Background:**
+  - On 29 November 2026 the user chose this rule for waiting notes. A note never starts a reply. A driver holds a note that comes while no reply runs, sends it with the next user input, and returns it unconsumed at close.
+  - On 30 November 2026 the user chose a command budget with room for Stop. `docs/protocol.md:275` to `:277` say that a command that waits for agent input still uses its slot.
+  - The runner keeps the slot of an accepted input in `Inputs::accepted` until the agent consumes the input. For a held note, that is when the driver sends it with the next user message.
+  - Both drivers hold notes. A Claude turn stays open between replies while background work runs, so it can hold notes for a long time.
+  - The 32 slots serve every thread. A `turn` on another thread also needs a slot.
+  - The receiver reserves a slot before it sends each ordinary command, and it waits for a grant when no slot is left.
+- **Problem:** Held notes can occupy every slot, while the user message that would release them also needs a slot. A probe delivered 32 accepted, unconsumed notes. A new turn on another thread then waited until a Stop released the slots.
+- **Impact if no action:** User messages and new turns on every thread can stay blocked until background work ends or someone stops a turn. Each backend that builds on the one shared budget in the meantime must change again under B.
+- **Root question:** How can notes that wait in a driver stay bounded without taking the capacity that ordinary commands on every thread need?
+- **Options:**
+  - **A.** Reserve one slot for user input when app notes fill the queue. Both peers need a rule that keeps that slot free. Effort: Medium.
+  - **B.** Give app notes their own bounded allowance, and keep user messages and other commands on the ordinary allowance. Both peers track the two allowances. The protocol then needs a second offer in `hello` and `welcome`, a second count in the `command.budget` grant, and a classifier beside `Command::uses_command_budget`. B also states which allowance a report repair spends. The receiver's zero-budget test then runs with both allowances spent. Effort: Large.
+  - **C.** Keep the notes that arrive between replies at the backend, and send them with the next user message. This adds a field to `message`, and it changes who holds waiting notes. The read-note checks of turn admission and of the receiver's send path must then cover `message` too. Effort: Large.
+  - **D.** Release the slot of a note-only command when the driver accepts it, and cap the accepted, unconsumed notes across the runner. Drop a note over the cap unread, so that the backend sends it again with a later turn under the existing rule. The backend needs no change. A note over the cap reaches the agent a turn later, and the slot rule and the held-note rule of the docs change. Effort: Medium.
+- **Left out:** A larger shared limit moves the same blockage to a larger burst of notes.
+- **Wider fix:** B. Notes can then fill their own allowance while other commands keep their capacity.
+- **Previous examples:** Commits `ba9f1ba` and `55872b8` established that app notes wait for user input and do not keep a turn open on their own.
+- **Related:**
+  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md`: same cause and shared wider fix. A Stop for an unknown turn is another command class that the one shared allowance cannot hold without blocking others or leaving work unbounded. Option C there and option B here can share one allowance for each command class.
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Both items change `Inputs::feed` and the receipt path in `crates/runner-core/src/runtime/steering/receipts.rs`. D here releases the slot that `Inputs::accept_offer` keeps, and option A there changes `Inputs::acknowledge`, which calls `Inputs::accept_offer`.
+  - `plans/follow-ups/reconnects-resend-closed-repairs.md`: same code. Both items change how the receiver uses its slot reservation, and a report repair spends one of those slots.
+  - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. The slot of a held note lives in `Inputs::accepted`, which option C there replaces with one record for each input. D here releases the slot at the accepted stage of that record.
+- **Recommendation:** B. It bounds waiting notes, keeps the note rule of 29 November 2026 whole for every note, and no progress depends on stopping an unrelated turn. D needs no backend change, but it delivers overflow notes a turn later.
+- **Action:** ask the user, because B adds a separate allowance and changes the command budget rule that `docs/protocol.md:262` to `:287` state.

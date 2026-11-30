@@ -1,0 +1,41 @@
+# A refused turn's revocation delays other threads
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-30, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 642 of round 5. The round 5 check added options D and E, and it preferred D. The final calls of 30 November 2026 kept B, and they recorded D as the small option.
+- **Location:** `crates/runner-core/src/runtime/engine.rs:92`, `Engine::drive`, with the dispatch of `Inbound::Command` at `:132` and its await at `:134`. `crates/runner-core/src/runtime/commands.rs:26`, `Engine::command`, with the malformed turn at `:35` and the call of `Shared::prepare` at `:64`. `crates/runner-core/src/runtime/prepare.rs:36`, `Shared::prepare`, and `:145`, `Shared::screen_turn`. `crates/runner-core/src/runtime/end.rs:93`, `Shared::reject`, with the revocation at `:103`, and `:145`, `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:36`, `TurnWorker::run`, whose exits end running turns. `crates/runner-core/src/runtime/revocation.rs:60`, `Shared::revoke_refused_turn`, and `:76`, `Shared::revoke_bearer`, with the two-second bound at `:82`. `crates/runner-core/tests/scenarios/revocation.rs:34`, `each_terminal_outcome_attempts_revocation_before_publishing_the_end`. `docs/protocol.md:253` to `:255`. `docs/credential-sidecar.md:178` to `:182`.
+- **Reason:** The wait lasts at most two seconds for each refused turn, and option B builds the per-thread finalizer that two other open items also need.
+
+- **Terms:**
+  - **Turn revocation:** the `POST /v1/turn/revoke` with the turn token that the runner sends to the gateway before it publishes the terminal event of a turn.
+  - **Refused turn:** a `turn` command that the runner ends with `turn.failed` without starting an agent, for example with `thread_busy` or `invalid_command`.
+  - **Command engine:** the runner task `Engine::drive`, which dispatches the commands of all threads.
+  - **Finalizer:** one code path that settles the end of a turn: its revocation, its file result, and its terminal event.
+- **Background:**
+  - `docs/protocol.md:253` to `:255` say that the commands of one thread take effect in order. The commands of different threads do not wait for each other.
+  - On 30 November 2026 the user chose to revoke each turn token at its turn end. A design call of the same day sends the revocation before the terminal event, and bounds the wait to two seconds. `docs/credential-sidecar.md:181` states that order.
+  - `Engine::drive` awaits each command before it reads the next one. For a `turn`, it awaits `Shared::prepare`, which calls `Shared::reject` for a refused turn. A malformed `turn` reaches `Shared::reject` through `Shared::screen_turn`.
+  - `Shared::reject` awaits `Shared::revoke_refused_turn` before it saves the failed end. `Shared::revoke_bearer` waits up to two seconds for the gateway.
+  - A Stop for an active turn skips the engine, because `Shared::receive_command` signals the turn on receipt, at `crates/runner-core/src/runtime/priority.rs:58`. `Engine::stop` reaches `Shared::finish` only for turns whose credential is already gone.
+  - No agent process and no profile file ever gets the token of a refused turn.
+  - The test `each_terminal_outcome_attempts_revocation_before_publishing_the_end` checks the revocation order for a refused turn too.
+- **Problem:** The command engine waits for the gateway call of a refused turn before it dispatches the next command of any thread. A probe held that call open, and an independent turn started only after the call ended.
+- **Impact if no action:** A slow gateway delays the commands of other threads by up to two seconds for each earlier refusal. Several refusals add their waits in sequence.
+- **Root question:** How can the runner revoke the token of a refused turn without making the commands of other threads wait for the gateway?
+- **Options:**
+  - **A.** Give refusals a bounded worker queue, and reserve each refused identity until its end is saved. This adds a separate end path. Effort: Medium.
+  - **B.** Use one per-thread finalization path for refused and running turns. Keep the refusal in order on its thread, while the gateway call runs outside the shared dispatch. The path joins the exits of `TurnWorker::run`, `Shared::finish`, and `Shared::reject`. Effort: Medium.
+  - **C.** Process all thread commands in bounded per-thread workers. This changes the scheduling of admission, steering, and attachment work. Effort: Large.
+  - **D.** Save and publish the refusal on dispatch, as the runner did before the revocation. Then send its revocation from a bounded background worker, for example one that holds the slot of the refused command until the call ends. Document that a refused turn revokes after its end. The thread order stays as it is, because the end is still saved on dispatch. A call that still runs at shutdown is lost, and the documented risk of a lost call covers it. The revocation test changes for the refused case. Effort: Small.
+  - **E.** Do not revoke the token of a turn that the runner refuses, and document why. A token that leaked in another way then works until it expires. This narrows the user's choice to revoke at each turn end. Effort: Small.
+- **Left out:** A shorter time limit for refusal calls shortens each wait, but other threads still wait for the gateway, and a slow gateway loses more revocations.
+- **Wider fix:** B. Terminal work can then wait for its own gateway call without holding the dispatch of other threads.
+- **Previous examples:** Commit `aa8dee1` added coverage that a pending attachment upload does not hold another thread, in `crates/runner-core/tests/scenarios/file_pressure.rs`.
+- **Related:**
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: shared wider fix. Its option B builds one finalizer for each exit of `TurnWorker::run`. B here uses the same per-thread finalizer for refused turns, so one branch can build both.
+  - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: shared wider fix. Its option B gives each caller of `Shared::finish` one finalization path, which B here extends to refused turns.
+  - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same code. Both items change the path from the malformed arm of `Engine::command` through `Shared::screen_turn` to `Shared::reject`. B and D here change how `Shared::reject` revokes and saves the end, and both options there call `Shared::reject` with a message ID.
+  - `plans/follow-ups/pruned-revocations-refuse-unrelated-tokens.md`: same doc section. D here changes the order rule at `docs/credential-sidecar.md:181` to `:182`, and the options there change the rules at `:183` to `:191`. Their options do not conflict.
+  - `plans/follow-ups/revocation-skips-loopback-and-http-gateways.md`: same code under its option D only. That refusal runs through `Shared::reject`, but a URL that the parser refuses makes no network call, so the options do not conflict.
+- **Recommendation:** B. It keeps one revocation and end order for refused and running turns. One branch can build it with the finalizers of the first two items under **Related**. D is the small option. It ends the wait of other threads with a Small change, but it moves the revocation of a refused turn after its end.
+- **Action:** fix after merge, apply B, because the wait lasts at most two seconds for each refusal, and B changes shared turn finalization.

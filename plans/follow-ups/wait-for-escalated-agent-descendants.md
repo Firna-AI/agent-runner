@@ -21,6 +21,7 @@
 - **Previous examples:** `crates/runner-agents/src/process.rs:71` checks group liveness during the existing graceful wait.
 - **Related:**
   - [Approved secret commands](../../docs/secrets.md#the-run) use a process scope for each run. This item covers waiting for descendants that stay in the agent's process group.
+  - `plans/follow-ups/macos-secret-runs-leave-descendants.md`: same class. That item covers approved-run descendants that leave a macOS process group. Its options C and D give a host scope that option B here could reuse.
   - [`stop-drops-detached-turn-saves.md`](stop-drops-detached-turn-saves.md) changes supervision around the same session close and turn end.
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its options change the close contract, `AgentClose` and `Session::close`, that option A here extends with a cleanup deadline.
 - **Recommendation:** A. It closes the gap in the existing Unix shutdown path on both supported platforms.

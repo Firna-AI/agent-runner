@@ -1,0 +1,40 @@
+# Pruning revocations refuses unrelated tokens
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-11-30, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 739 of round 5, user item 32. The round 5 check added options D and E, and it changed the recommendation from B to D.
+- **Location:** `crates/runner-sidecar/src/revocation/mod.rs:57`, `RevokedTokens::permits_at`, with the cutoff check at `:60` to `:62`. `crates/runner-sidecar/src/revocation/mod.rs:66`, `RevokedTokens::prune`, and `:79`, `RevokedTokens::revoke`. `crates/runner-sidecar/src/revocation/mod.rs:132`, `RevocationFile::open`, which prunes at load at `:144`. `crates/runner-sidecar/src/revocation/mod.rs:51`, `RevokedTokens`, the saved deny list. `crates/runner-sidecar/src/token.rs:26`, `Claims`. `crates/runner-sidecar/src/revocation/_tests_/expiry_tests.rs:27`, `a_signature_checked_before_expiry_cannot_authorize_after_pruning`. `docs/credential-sidecar.md:77` to `:95`, the claims and the expiry. `docs/credential-sidecar.md:183` to `:191`, in "Turn revocation", with the settings text at `:188` to `:189`. `crates/runner-sidecar/src/settings.rs:36`, the `revocations_file` setting, beside which a new setting goes. `crates/runner-sidecar/README.md:19` to `:21`.
+- **Reason:** Option D keeps each deny-list entry past the expiry that the user's choice of 30 November 2026 names as its end. It also adds a sidecar setting.
+
+- **Terms:**
+  - **Deny list:** the sidecar's saved set of revoked turn-token digests with their expiries, `RevokedTokens` in `crates/runner-sidecar/src/revocation/mod.rs`.
+  - **Expiry cutoff:** `expired_through`, the greatest expiry that the sidecar removed when it pruned the deny list.
+  - **Clock correction:** a backward step of the wall clock of the sidecar host, for example after the clock ran ahead.
+- **Background:**
+  - On 30 November 2026 the user chose to revoke each turn token at its turn end. The sidecar keeps the deny-list entry of a token until the token's expiry.
+  - `docs/credential-sidecar.md:187` to `:191` say that the sidecar drops expired entries when it loads or updates the list. The file holds the latest pruned expiry, so that a backward clock step cannot restore a pruned token.
+  - `prune` removes each entry whose expiry is at or before the current time, and it raises the cutoff to the greatest removed expiry. The sidecar prunes at load and before it adds each new entry.
+  - `permits_at` refuses each token whose expiry is at or below the cutoff, also when the deny list never held that token. The file saves the cutoff, so it survives restarts.
+  - Commit `717d9e6` added the cutoff on 30 November 2026.
+  - The backend sets the expiry of each token. The claims hold no issue time.
+  - When all tokens have one lifetime, new tokens expire after the cutoff. The cutoff then refuses only older tokens of running turns, which the forward jump of the clock already cut off. New tokens are refused when the backend gives tokens different lifetimes.
+- **Problem:** After a clock correction, the cutoff also refuses a new token that was never revoked. Its expiry is after the corrected time, but at or below an unrelated pruned expiry. A unit probe refused such a never-revoked token, and allowed a token with an expiry above the cutoff.
+- **Impact if no action:** New turns can lose model and Git access until the clock passes the cutoff. The cutoff stays across sidecar restarts.
+- **Root question:** How can the deny list keep a pruned revoked token refused after a backward clock correction, without refusing tokens that were never revoked?
+- **Options:**
+  - **A.** Make the current fail-closed window an explicit policy. Keep bounded storage, and require operators to wait for the cutoff to pass or to coordinate recovery. Effort: Small.
+  - **B.** Keep an exact history of pruned token digests, and use digest membership during clock rollback. This keeps access for unrelated tokens, and it requires a retention policy for that history. Effort: Medium.
+  - **C.** Coordinate a rotation of the issuer key after a clock correction. The gateway then accepts newly issued credentials, but still-running turns that use the retired key lose access. Effort: Large.
+  - **D.** Prune an entry only after a margin past its expiry. A sidecar setting sets the margin, with a default sized to the largest clock jump to tolerate. For example, a default of one day keeps each entry one day past its expiry. A correction of up to one day then refuses no unrelated token. Keep the cutoff for larger jumps. If the jump is no larger than the margin, the cutoff stays at or below the real time, so no unrelated token is refused. A larger jump falls back to today's fail-closed window. Each entry stays one margin longer, so D keeps records past expiry, as B does. Effort: Small.
+  - **E.** Add an issued-at claim to turn tokens. Save the latest issue time among pruned entries, and apply the cutoff only to tokens issued no later than that time. New turns keep access after any correction, and older tokens of running turns stay refused. The backend must sign the new claim. Effort: Medium.
+- **Left out:**
+  - Removing the cutoff alone can restore access to a revoked token, which `docs/credential-sidecar.md:191` forbids.
+  - Detecting forward jumps with a monotonic clock fails, because the sidecar cannot see a jump while it is stopped, and it prunes at load.
+  - An operator command that clears the cutoff restores pruned revoked tokens before the clock passes the cutoff. After that, it changes nothing.
+- **Wider fix:** B. It ties the rollback protection to the identity of each revoked token.
+- **Previous examples:** Commit `f1e6fc0` fixed an expiry check after the wait on the deny list. Commit `717d9e6` extended the protection across a backward clock correction.
+- **Related:**
+  - `plans/follow-ups/revocation-skips-loopback-and-http-gateways.md`: same doc section. Both items change the rules of "Turn revocation" in `docs/credential-sidecar.md`, which apply the user's choice of 30 November 2026. Their options do not conflict.
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same doc section. Its option D changes the order rule at `docs/credential-sidecar.md:181` to `:182`, and D or E here changes the rules at `:183` to `:191`. Their options do not conflict.
+- **Recommendation:** D. The review recommended B, and the round 5 check changed it to D. D gets the result of B with a change of the prune condition and one setting. B needs a second record set and its own retention limit, and past that limit it falls back in the same way. B is better only for jumps larger than any margin that an operator would set.
+- **Action:** ask the user, because D changes the user's choice of 30 November 2026 to keep each entry until its expiry.

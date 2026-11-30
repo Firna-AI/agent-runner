@@ -1,0 +1,39 @@
+# Reconnects resend repairs that are already closed
+
+- **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-30, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 741 of round 5. The round 5 check set the severity to Low, added options D and E, and kept A.
+- **Location:** `crates/runner-receiver/src/receiver.rs:55`, where `Receiver::accept` loads the stream position before `welcome`, and `:71`, where the read task gets `pending_repairs`. `crates/runner-receiver/src/receiver.rs:126`, `run`, with the initial list at `:131`, `recheck_repairs` at `:135`, the repair send at `:139` to `:153`, and the flag set at `:155`. `crates/runner-receiver/src/store.rs:109`, `RunnerState::position`, and `:119`, `RunnerState::prepare_command`. `crates/runner-receiver/src/command.rs:117`, the store check of a typed send after its slot. `crates/runner-receiver/tests/cases/repairs.rs:120`, `a_refused_delta_replays_the_same_full_tree_request_until_a_report_completes`. `crates/runner-receiver/tests/cases/budget.rs:116`, `a_complete_report_cancels_a_repair_waiting_for_budget`. `crates/runner-receiver/README.md:39` to `:41`. `docs/protocol.md:104` and `:273` to `:274`. `docs/refusals.md:43` to `:52`, "Repairs".
+- **Reason:** The race needs two overlapping connections, and the extra refresh costs one scan while the stored report stays intact.
+
+- **Terms:**
+  - **Report repair:** a `report.refresh` that the receiver sends after it refuses a file, port, or skill report, to get a full report of that kind.
+  - **Overlapping connections:** two connections of one runner stream that are open at the same time and share one `RunnerStore`, for example during a reconnect.
+- **Background:**
+  - On 30 November 2026 the user chose that a stored complete report of a kind ends its repair. `docs/refusals.md:51` to `:52` state this rule for open and failed repairs. `docs/protocol.md:273` to `:274` say that the backend discards a waiting repair when a complete report ends it.
+  - `Receiver::accept` loads the stream position, with its open repairs, before it sends `welcome`. The read task gets that list.
+  - The repair loop sends a repair after it reserves a command slot. It reloads the stored repairs only when `recheck_repairs` is set, and it sets that flag only after it receives a frame. So the first sends use the list from before `welcome`.
+  - A typed send calls `RunnerStore::prepare_command` after it reserves its slot. That call reads stored turn ends and stored read receipts after the wait.
+  - After each `welcome`, the runner sends a full report of each root and one `stats.updated`, as `docs/protocol.md:104` says. On Linux, it also holds the ports report when the backend accepts `ports`. It holds the skills report when the backend accepts `skills` and the host enables skills. `crates/runner-files/src/service.rs:163` to `:190` show both rules.
+  - `crates/runner-receiver/README.md:39` to `:41` promise processing across overlapping connections.
+  - `a_refused_delta_replays_the_same_full_tree_request_until_a_report_completes` tests that a new connection sends an open repair again.
+- **Problem:** A new connection sends the repairs that it loaded before `welcome` without a recheck, until it receives a frame. In a probe, the first connection stored the full report while the second connection sent its `welcome`. The second connection still sent the repair after the shared store showed it closed.
+- **Impact if no action:** A closed repair can spend a command slot and start a redundant full scan during a reconnect. The runner renews the slot when the scan ends, and the stored report stays intact.
+- **Root question:** How can a stored full report stop pending repair work across reconnects?
+- **Options:**
+  - **A.** Check the durable repair state after the slot reservation of each automatic send. Use the same check for reconnect repairs and new repairs, for example by marking the initial list for a recheck from the start. This adds one store read for each attempt. Effort: Small.
+  - **B.** Give the store a repair admission operation that coordinates dispatch with completion in one transaction. This requires a change of the storage adapter. Effort: Medium.
+  - **C.** Give each stream one repair dispatcher across connections, and transfer its ownership on reconnect. This adds coordination to the connection lifecycle of the backend. Effort: Large.
+  - **D.** Accept the race in `docs/protocol.md`. A repair that a report from an overlapping connection already ended can still go out once, and the runner answers it with a full report. The code stays as it is, and each race costs one scan. Effort: Small.
+  - **E.** Stop sending stored repairs again when a connection opens, and let the full reports of the runner after `welcome` end them. This also removes the extra scan on ordinary reconnects. It changes the replay that `a_refused_delta_replays_the_same_full_tree_request_until_a_report_completes` tests. A repair whose report at connect is refused then waits for a later complete report, or for a refresh that the backend sends itself. Effort: Small.
+- **Left out:**
+  - A check only after local frames leaves the same gap when another connection commits the report.
+  - The runner cannot decide, because it cannot see the repair state of the backend, and it must answer each `report.refresh` that it receives.
+  - A handoff that retires the old connection before the new one loads its position breaks overlapping connections, which the receiver README promises.
+- **Wider fix:** A. Each automatic send then uses the latest stored state at admission, whatever way it entered the queue.
+- **Previous examples:** Commit `a578cbd` added matching repair replies. Typed sends already check stored state after their slot, in `RunnerStore::prepare_command`.
+- **Related:**
+  - `plans/follow-ups/held-app-notes-can-fill-the-command-budget.md`: same code. Both items change how the receiver uses its slot reservation, and option B there states which allowance a report repair spends.
+  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md`: same code. Both items change the receiver store around `RunnerState::prepare_command`. Option B there changes how the store records Stops, and B here adds a repair admission operation to the same `RunnerStore`.
+- **Recommendation:** A. It closes the race for the initial list and for repairs queued later, with the store interface that exists now. E is the small option that also removes the extra scan of ordinary reconnects.
+- **Action:** fix after merge, apply A, because the race needs overlapping connections, and the extra refresh leaves the stored report intact.

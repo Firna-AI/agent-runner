@@ -1,0 +1,31 @@
+# Huge bare integers round silently in opaque fields
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Outside the scope.
+- **Added:** 2026-11-30, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 740 of round 5. The round 5 check moved it outside the scope, because the same codec probe gave the same result at commit `92ae25e`, before the reviewed range.
+- **Location:** `crates/runner-protocol/src/sensitive.rs:52`, the `Deserialize` of `JsonObject`, and `:58`, `validate_integers`. `crates/runner-protocol/src/sensitive.rs:41`, `JsonObject::new`. `crates/runner-protocol/Cargo.toml:10`, the `serde_json` features. `crates/runner-protocol/src/_tests_/codec_tests.rs:38`, `opaque_command_decode_rejects_unsafe_integers_and_preserves_floats`. `crates/runner-protocol/src/codec.rs:55`, `decode`, with `decode_json` at `:145`. `crates/runner-protocol/src/tagged.rs:10`, the internal tag of built-in messages. `crates/runner-protocol/src/extensions.rs:100` and `:133`, the flattened fields of extension messages. `crates/runner-protocol/src/backend_tools.rs:22`, the untagged tool offers. `crates/runner-core/src/secrets/rpc.rs:64`, the tool arguments that the runner server decodes, with the parse of a request at `:91`. `docs/protocol.md:16` to `:20`.
+- **Reason:** The behaviour predates the reviewed milestone, and option B adds a rejection that the user's choice of 30 November 2026 did not cover.
+
+- **Terms:**
+  - **Opaque object:** a `JsonObject`, a JSON object whose schema an adopter or a tool author owns. Extension fields, backend tool schemas, and backend tool arguments use it.
+  - **Safe integer:** an integer from -(2^53 - 1) to 2^53 - 1. A JavaScript number holds each of them exactly.
+  - **Bare integer literal:** a JSON number that has digits only, with no decimal point and no exponent.
+- **Background:**
+  - `docs/protocol.md:16` to `:20` apply the safe integer range to opaque fields. These fields allow floating-point values, and an exact integer outside the range travels as a decimal string.
+  - On 30 November 2026 the user chose to check the safe range where a `JsonObject` is built or decoded. The chosen option rejects only a number that `serde_json` holds as an integer outside the safe range. Commit `f180523` applied it.
+  - `validate_integers` checks each number through `as_u64` and `as_i64`. A number that `serde_json` holds as an `f64` passes.
+  - The workspace uses `serde_json` 1.0.154 with the feature `raw_value` and without `arbitrary_precision`. So `serde_json` holds a bare integer literal above `u64::MAX` or below `i64::MIN` as an `f64`.
+  - So the decoder rejects `9007199254740993`, but it accepts `18446744073709551617`, which is larger. The test at `crates/runner-protocol/src/_tests_/codec_tests.rs:38` covers the first case and the explicit float forms `9007199254740992.0` and `1e100`.
+  - The runner server decodes the arguments of each backend tool call of an agent into a `JsonObject`. The codec of both peers decodes extension commands and events into the same type.
+- **Problem:** `serde_json` converts a bare integer literal outside its integer range to a float before `JsonObject` checks it. A codec probe accepted `18446744073709551617`, and it encoded the value again as `1.8446744073709552e+19`. It also accepted `-9223372036854775809`, and it encoded the value again as `-9.223372036854776e+18`.
+- **Impact if no action:** Extension fields and tool arguments can carry another value than the one that the sender wrote, with a successful decode and no warning. Each adopter payload that relies on such literals in the meantime adds work to the rejection of B.
+- **Root question:** How should both peers handle an exact integer outside the safe wire range?
+- **Options:**
+  - **A.** Document the behaviour that depends on the representation, and require decimal strings for exact values outside the safe range. This keeps the current parsing, and a sender that writes bare literals can still get a rounded value. Effort: Small.
+  - **B.** Check each bare integer literal in the raw bytes, before serde buffers the values. `JsonObject` cannot do it, because the internal tag, the flattened extension fields, and the untagged tool offers all buffer each value as an `f64` first. So the check runs where `codec::decode` parses a frame, and where the runner server parses a request. Keep the current handling of explicit decimal and exponent forms. This changes which JSON input the decoder accepts. Effort: Medium.
+  - **C.** Carry a lossless number representation through the construction and the decoding of opaque objects, and apply the integer rule in that shared type. This requires a wider review of the callers and of the saved state. Effort: Large.
+- **Left out:** A rejection of every large float would also reject floating-point values that the wire format permits.
+- **Wider fix:** C. Integer information then survives until the check, in construction and in decoding.
+- **Previous examples:** The item `plans/follow-ups/opaque-integers-exceed-the-wire-range.md` at commit `92ae25e` recorded the conversion to floats and the first options. Commit `f180523` deleted it when it applied the chosen option.
+- **Recommendation:** B. It enforces the published wire range with a smaller change. C best protects callers that build opaque objects from data that is already parsed.
+- **Action:** ask the user, because B rejects input that the decoder accepts now, beyond the user's choice of 30 November 2026.

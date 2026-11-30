@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 133.
-- **Location:** `crates/runner-core/src/runtime/end.rs:148`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:168`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:128` to `:154`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. The [turn file rules](../../docs/files-and-stats.md#changed-files-of-a-turn).
+- **Location:** `crates/runner-core/src/runtime/end.rs:148`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:168`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:125` to `:151`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. The [turn file rules](../../docs/files-and-stats.md#changed-files-of-a-turn).
 - **Reason:** Only a Stop that arrives during failure cleanup meets the defect, and the fix changes no public API.
 
 - **Terms:**
@@ -26,6 +26,7 @@
 - **Previous examples:** None found.
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: shared wider fix. Its option B extends the finalization path of B here to refused turns, so that their gateway call no longer holds the dispatch of other threads.
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its option C changes the restore of unconsumed input, a step of the failure cleanup of this item.
   - [Turn revocation](../../docs/credential-sidecar.md#turn-revocation) runs before `Shared::finish` saves the terminal event. Option B must preserve that order.
 - **Recommendation:** B. It prevents the runner from publishing one outcome with the file handling of another.

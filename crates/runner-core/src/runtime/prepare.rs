@@ -18,6 +18,8 @@ use super::end::Failure;
 use super::file_input::missing_attachments;
 use super::file_queue::ResolvedAttachments;
 
+const MIN_MCP_SECRET_SCALARS: usize = 8;
+
 struct Saved {
     instructions: Option<String>,
     conversation: Option<Conversation>,
@@ -216,7 +218,9 @@ impl Shared {
                 McpServer::Http { headers, .. } => headers,
             };
             for value in secrets.values() {
-                filter.register_secret(value)?;
+                if value.expose().chars().count() >= MIN_MCP_SECRET_SCALARS {
+                    filter.register_secret(value)?;
+                }
             }
         }
         Ok(())

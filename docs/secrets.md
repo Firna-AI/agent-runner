@@ -125,6 +125,7 @@ the agent environment.
   - the runner token
   - each turn token that the runner process got
   - each secret value of a run of the runner process
+  - each MCP `env` or `headers` value of at least eight Unicode scalar values
 - Before the runner saves or sends an event or a reply, it replaces each
   exact copy of a masked value with `[redacted]`. Its own logs pass the
   same filter.
@@ -153,4 +154,6 @@ the agent environment.
   that turn.
 - The backend approves the exact text that runs. That text can still do
   more than its reason says.
-- A short value also masks each unrelated copy of the same text.
+- A short approved-run secret also masks each unrelated copy of the same
+  text. An MCP value shorter than eight Unicode scalar values can appear
+  in output.

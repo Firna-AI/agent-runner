@@ -339,6 +339,13 @@ the item goes in the commit that applies it.
 Item 22 closed earlier: finding 446 wrote its option A into
 `docs/updates.md`.
 
+- **Tool replies at zero budget, A.** The user chose to exempt
+  `tool.result`, `secret.grant`, and `secret.deny`. Each answers a request
+  the runner started, so its open requests bound those replies.
+- **Older unsafe opaque integers, A.** The user chose strict loading.
+  The runner and receiver have never been released, so no state file or
+  receipt store outside this branch needs a migration for those values.
+
 ### Decisions of 29 November 2026
 
 The user answered three review items on 29 November 2026:
@@ -942,7 +949,7 @@ primary branch and merge back. Each applied item deletes its follow-up
 item in the same commit.
 
 - [ ] Stream and replay: items 10, 12, 13, and 15.
-- [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
+- [x] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
       Branch: `calummoore/answers-commands-and-wire-rules-jagm`.
 - [ ] Credentials and secrets: items 9, 14, and 23, and close item 21.
 - [ ] Reports, docs, and tests: items 17, 18, 19, and 20.

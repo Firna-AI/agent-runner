@@ -5,7 +5,6 @@ use std::future::Future;
 use std::sync::{Arc, Weak};
 
 use runner_protocol::codec::Message;
-use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::handshake::{Hello, Welcome};
 use runner_protocol::ids::ThreadId;
 use runner_protocol::wire::PositiveCount;
@@ -80,8 +79,7 @@ impl Connection {
     }
 
     pub(crate) async fn send(&self, message: &Message) -> Result<(), Error> {
-        let permit = if matches!(message, Message::Command(command)
-            if !matches!(command, Command::Builtin(BuiltinCommand::Stop(_))))
+        let permit = if matches!(message, Message::Command(command) if command.uses_command_budget())
         {
             self.reserve_command().await?
         } else {

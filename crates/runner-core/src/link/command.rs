@@ -43,8 +43,11 @@ struct Credential {
 }
 
 impl IncomingCommand {
-    pub(super) fn is_stop(&self) -> bool {
-        matches!(self, Self::Valid(command) if matches!(&**command, Command::Builtin(BuiltinCommand::Stop(_))))
+    pub(super) fn uses_command_budget(&self) -> bool {
+        match self {
+            Self::Valid(command) => command.uses_command_budget(),
+            Self::MalformedTurn(_) | Self::Invalid => true,
+        }
     }
 
     pub(crate) fn from_frame(

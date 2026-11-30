@@ -24,7 +24,8 @@ while reading notifications.
 
 The receiver handles command grants and shares them with automatic report
 repairs. `CommandSender::send` can wait for a grant. Continue calling
-`Receiver::next` while a send is pending. Stop can send without a grant.
+`Receiver::next` while a send is pending. The backend can send Stop and
+replies to runner tool calls and secret requests while it waits for a grant.
 [Command budget](../../docs/protocol.md#command-budget)
 
 Advertise backend tools in `WelcomeOptions::tools`. Handle committed

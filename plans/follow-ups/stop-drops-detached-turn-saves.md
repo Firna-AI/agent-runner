@@ -34,6 +34,7 @@
 - **Wider fix:** B. It keeps Stop responsive, gives the shutdown order of a turn one owner, and keeps the result of each accepted save.
 - **Previous examples:** Commit `7f67c8d` covered saving read receipts once and retrying unread notes, in the test `note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur` of `crates/runner-core/tests/scenarios/output/steering.rs`. Commit `61f4e77` moved the agent close ahead of the wait for the work guard.
 - **Related:**
+  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md`: shared blocked-save setup. That item covers admission of Stops for unknown turns during the stall.
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
   - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. `save_receipt` writes `read_notices`, a resend guard that options A, D, and E of that item retire.
   - `plans/follow-ups/files-unavailable-cases-omit-stops.md`: same code. Option B changes the stopped ends of `TurnWorker::run`, which decide which ends carry `filesUnavailable`.

@@ -243,10 +243,13 @@ turn records keep a resent `turn` or `stop` from acting twice.
 
 - The runner offers its current command budget in `hello`. The backend
   echoes that value in `welcome`. The initial budget can be zero.
-- The backend spends one slot for each command it sends, including a
+- The backend spends one slot for each ordinary command, including a
   repeated command or a report repair. It waits for a grant when its
   remaining budget is zero. `stop` and `confirm` use no slot and can
   always be sent.
+- `tool.result`, `secret.grant`, and `secret.deny` also use no slot.
+  The runner handles each reply directly. Its own open requests bound
+  the replies it can accept.
 - The backend discards a repair still waiting to send when a complete
   report ends it. See [Repairs](refusals.md#repairs).
 - The runner renews slots as commands leave their last runner queue.

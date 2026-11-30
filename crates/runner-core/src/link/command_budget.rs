@@ -47,7 +47,7 @@ impl CommandBudget {
         command: &IncomingCommand,
         renews: bool,
     ) -> Result<CommandPermit, Error> {
-        if command.is_stop() {
+        if !command.uses_command_budget() {
             return Ok(CommandPermit::default());
         }
         if !self.0.send_if_modified(|space| {

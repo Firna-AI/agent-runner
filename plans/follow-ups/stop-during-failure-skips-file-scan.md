@@ -27,6 +27,6 @@
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its option C changes the restore of unconsumed input, a step of the failure cleanup of this item.
-  - `plans/follow-ups/turn-token-works-after-its-turn.md`: same code. Option B reworks `Shared::finish`, a place for the revoke call of option B of that item.
+  - [Turn revocation](../../docs/credential-sidecar.md#turn-revocation) runs before `Shared::finish` saves the terminal event. Option B must preserve that order.
 - **Recommendation:** B. It prevents the runner from publishing one outcome with the file handling of another.
 - **Action:** fix after merge, apply B, because it requires Stop to arrive during failure cleanup and the fix does not change the public API.

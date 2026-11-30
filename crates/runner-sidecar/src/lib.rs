@@ -12,9 +12,11 @@ mod oauth;
 mod proxy;
 mod redaction;
 mod refusal;
+pub mod revocation;
 mod route;
 mod server;
 mod settings;
+mod storage;
 pub mod token;
 mod upload;
 
@@ -30,6 +32,7 @@ use crate::clock::{Clock, WallClock};
 use crate::error::Error;
 use crate::oauth::OAuth;
 use crate::oauth::provider::HttpRefresh;
+use crate::revocation::DenyList;
 use crate::server::State;
 
 /// A gateway with the sidecar's private configuration and login store.
@@ -41,15 +44,18 @@ pub struct Gateway {
 impl Gateway {
     /// Load the sidecar settings and logins.
     pub async fn load(path: &Path) -> Result<Self, Error> {
-        let (listen, keys, logins) = settings::load(path).await?;
+        let (listen, keys, logins, revocations_path) = settings::load(path).await?;
         let client = http::client()?;
         let clock: Arc<dyn Clock> = Arc::new(WallClock);
         let refresher = Arc::new(HttpRefresh(client.clone(), clock.clone()));
+        let revocations =
+            DenyList::open(revocations_path, clock.now().ok_or(Error::Revocations)?).await?;
         let state = Arc::new(State {
             keys,
             logins,
             http: Arc::new(client),
             oauth: Arc::new(OAuth::new(clock, refresher)),
+            revocations,
         });
         Ok(Self { listen, state })
     }

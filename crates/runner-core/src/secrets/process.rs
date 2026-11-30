@@ -1,21 +1,21 @@
-//! Execute the approved text in a fresh process group with filtered pipes.
+//! Execute approved text in its own process scope with filtered pipes.
 
 use std::collections::BTreeMap;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 
 use async_trait::async_trait;
 use runner_protocol::ids::SecretName;
 use runner_protocol::sensitive::SensitiveString;
-use rustix::process::{Pid, Signal, kill_process_group};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 use crate::filter::OutputFilter;
 
 use super::capture::collect;
 use super::config::AgentEnvironment;
 use super::registry::Session;
+use super::scope::Scope;
 use super::wire::{RunOutput, ToolError};
 
 pub(super) struct ApprovedRun<'env> {
@@ -60,10 +60,8 @@ impl CommandRunner for Shell {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
             .kill_on_drop(true);
-        let mut child = session.start_command(|| command.spawn().or(Err(ToolError::RunFailed)))?;
-        let mut group = Group(child.id().and_then(|pid| Pid::from_raw(pid as i32)));
+        let (mut scope, mut child) = session.start_command(|| Scope::spawn(command))?;
         let stdout = child.stdout.take().ok_or(ToolError::RunFailed)?;
         let stderr = child.stderr.take().ok_or(ToolError::RunFailed)?;
         let completed = tokio::select! {
@@ -71,18 +69,14 @@ impl CommandRunner for Shell {
             _ = session.ended() => None,
             result = async {
                 tokio::try_join!(
-                    async {
-                        let status = child.wait().await.or(Err(ToolError::RunFailed))?;
-                        group.kill();
-                        Ok(status)
-                    },
+                    wait(&mut scope, &mut child),
                     collect(stdout, filter),
                     collect(stderr, filter),
                 )
             } => Some(result),
         };
         let Some(completed) = completed else {
-            group.kill();
+            scope.finish().await?;
             let _ = child.wait().await;
             return Err(ToolError::TurnEnded);
         };
@@ -100,18 +94,12 @@ impl CommandRunner for Shell {
     }
 }
 
-struct Group(Option<Pid>);
-
-impl Group {
-    fn kill(&mut self) {
-        if let Some(pid) = self.0.take() {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-    }
-}
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        self.kill();
-    }
+async fn wait(scope: &mut Scope, child: &mut Child) -> Result<ExitStatus, ToolError> {
+    let status = tokio::select! {
+        biased;
+        _ = scope.watchdog_exited() => return Err(ToolError::RunFailed),
+        status = child.wait() => status.or(Err(ToolError::RunFailed))?,
+    };
+    scope.finish().await?;
+    Ok(status)
 }

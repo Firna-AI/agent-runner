@@ -32,8 +32,9 @@ impl Engine {
         let command = match incoming {
             IncomingCommand::Valid(command) => *command,
             IncomingCommand::MalformedTurn(turn) => {
+                let credential = turn.gateway_url.as_deref().zip(turn.token.as_ref());
                 self.shared
-                    .screen_turn(&turn.turn, turn.command_id, None)
+                    .screen_turn(&turn.turn, turn.command_id, None, credential)
                     .await?;
                 return Ok(());
             }

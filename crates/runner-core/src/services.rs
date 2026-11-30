@@ -195,6 +195,8 @@ pub struct Services {
     pub driver: Arc<dyn AgentDriver>,
     /// The GitHub credential gateway used by the private runner server.
     pub git_credentials: Option<Arc<dyn crate::git_credentials::Gateway>>,
+    /// The gateway service that revokes turn tokens when their turns end.
+    pub turn_revoker: Option<Arc<dyn crate::revocation::Revoker>>,
     /// File and optional report implementation.
     pub files: Arc<dyn FileReporter>,
     /// Resource sample implementation.
@@ -214,6 +216,7 @@ impl Default for Services {
         Self {
             driver: Arc::new(FakeDriver),
             git_credentials: None,
+            turn_revoker: None,
             files: Arc::new(UnavailableReports),
             stats: Arc::new(UnavailableReports),
             updater: Arc::new(UnavailableReports),

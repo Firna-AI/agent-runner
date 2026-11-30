@@ -19,8 +19,9 @@ reach it on the same host.
   account. Use mode `0600` for those files and `0700` for their private
   directories. Put the rotating credential files in
   `/var/lib/agent-runner-sidecar` and give the sidecar write access to
-  that directory so it can replace them. Keep both the settings and the
-  state directory inaccessible to the runner and its agents.
+  that directory so it can replace them. Set `revocations_file` in
+  `sidecar.toml` to a path in the same state directory. Keep both the
+  settings and the state directory inaccessible to the runner and its agents.
 - Keep all logins out of the runner's environment and `agents.env_file`.
   Provision GitHub and provider logins in the credential sidecar. The
   runner warns once at startup if either environment source defines a
@@ -72,6 +73,7 @@ ExecStart=/usr/local/bin/agent-runner run --config /etc/agent-runner/runner.toml
 Restart=on-failure
 OOMPolicy=continue
 KillMode=control-group
+Delegate=yes
 
 [Install]
 WantedBy=multi-user.target
@@ -80,6 +82,8 @@ WantedBy=multi-user.target
 `OOMPolicy=continue` lets the unit continue if the kernel kills one of its
 processes for lack of memory. `KillMode=control-group` includes remaining
 child processes when systemd stops the service.
+`Delegate=yes` gives approved secret commands individual cgroups. The
+host needs cgroup v2 with `cgroup.kill`. See [Secrets](secrets.md#the-run).
 
 ## Self-update
 

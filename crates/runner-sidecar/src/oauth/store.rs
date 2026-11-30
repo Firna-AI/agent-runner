@@ -1,14 +1,13 @@
 //! Private credential files and atomic refresh-token persistence.
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, Write as _};
+use std::io::BufReader;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use tempfile::NamedTempFile;
-
 use crate::error::Error;
+use crate::storage::replace_json;
 
 use super::{LoginUnavailable, Tokens};
 
@@ -54,19 +53,8 @@ impl CredentialFile {
 impl TokenStore for CredentialFile {
     async fn save(&self, tokens: Arc<Tokens>) -> Result<(), LoginUnavailable> {
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || write(&path, &tokens))
+        tokio::task::spawn_blocking(move || replace_json(&path, &*tokens).or(Err(LoginUnavailable)))
             .await
             .or(Err(LoginUnavailable))?
     }
-}
-
-fn write(path: &Path, tokens: &Tokens) -> Result<(), LoginUnavailable> {
-    let parent = path.parent().ok_or(LoginUnavailable)?;
-    let directory = File::open(parent).or(Err(LoginUnavailable))?;
-    let mut staged = NamedTempFile::new_in(parent).or(Err(LoginUnavailable))?;
-    serde_json::to_writer(staged.as_file_mut(), tokens).or(Err(LoginUnavailable))?;
-    staged.write_all(b"\n").or(Err(LoginUnavailable))?;
-    staged.as_file().sync_all().or(Err(LoginUnavailable))?;
-    staged.persist(path).or(Err(LoginUnavailable))?;
-    directory.sync_all().or(Err(LoginUnavailable))
 }

@@ -11,6 +11,7 @@ use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use crate::error::{Error, InvalidToken};
 
@@ -69,6 +70,8 @@ pub fn sign(
 
 pub(crate) struct Verified {
     pub(crate) claims: Claims,
+    pub(crate) fingerprint: String,
+    pub(crate) checked_at: Timestamp,
     prefix: &'static str,
 }
 
@@ -131,7 +134,12 @@ impl Keyring {
         if now >= claims.exp {
             return Err(InvalidToken);
         }
-        Ok(Verified { claims, prefix })
+        Ok(Verified {
+            claims,
+            fingerprint: URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())),
+            checked_at: now,
+            prefix,
+        })
     }
 }
 

@@ -1,14 +1,18 @@
 //! Command senders and automatic repairs share the connection budget.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
-use std::task::{Context, Waker};
+use std::task::{Context, Poll, Waker};
 
+use runner_receiver::protocol::backend_tools::ToolResult;
 use runner_receiver::protocol::codec::{self, Message};
 use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_receiver::protocol::events::BuiltinEvent;
-use runner_receiver::protocol::ids::{CommandId, ThreadId, TurnId};
+use runner_receiver::protocol::ids::{CallId, CommandId, RequestId, SecretName, ThreadId, TurnId};
+use runner_receiver::protocol::secrets::{SecretDeny, SecretGrant};
+use runner_receiver::protocol::sensitive::SensitiveString;
 use runner_receiver::protocol::turn_events::TurnContext;
 use runner_receiver::protocol::turns::TurnControl;
 use runner_receiver::protocol::wire::Count;
@@ -60,6 +64,39 @@ async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
         .await;
     delivery(&mut receiver).await;
     peer.confirm(&hello, 2).await;
+
+    for reply in [
+        BuiltinCommand::ToolResult(ToolResult {
+            command_id: CommandId::new("tool-result").unwrap(),
+            call_id: CallId::new("call").unwrap(),
+            text: "Result".to_owned(),
+            is_error: None,
+        }),
+        BuiltinCommand::SecretGrant(SecretGrant {
+            command_id: CommandId::new("secret-grant").unwrap(),
+            request_id: RequestId::new("approved").unwrap(),
+            values: BTreeMap::from([(
+                SecretName::new("TOKEN").unwrap(),
+                SensitiveString::new("sample"),
+            )]),
+        }),
+        BuiltinCommand::SecretDeny(SecretDeny {
+            command_id: CommandId::new("secret-deny").unwrap(),
+            request_id: RequestId::new("denied").unwrap(),
+            message: None,
+        }),
+    ] {
+        let reply = Command::Builtin(reply);
+        let mut sending = pin!(sender.send(reply.clone()));
+        assert_eq!(
+            sending
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Ok(())),
+            "{reply:?} must send with zero budget"
+        );
+        assert_eq!(peer.read().await, Some(Message::Command(reply)));
+    }
 
     peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
         .await;

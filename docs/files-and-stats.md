@@ -147,7 +147,7 @@ Three events carry the file reports of each root:
   from a successful checkpoint read. With the mark, `files` is empty
   and `omittedFileCount` is 0. With a checkpoint result, the field is
   absent. An empty `files` list and an `omittedFileCount` of 0 then
-  mean the turn changed no files.
+  mean the checkpoint read found no file changes.
 - A checkpoint read has a 10-second time limit.
 - The mark never changes the state of the end.
 - When a stopped turn whose agent ran reports changed files, the runner

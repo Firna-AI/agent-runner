@@ -309,6 +309,36 @@ November 2026.
 - **Action:** Ask the user, because this sets the security model of the
   logins.
 
+### Decisions of 30 November 2026
+
+On 30 November 2026 the user chose the recommended option of every open
+item, and asked to follow the Conductive examples where possible. The
+follow-up item of each one under `plans/follow-ups/` holds its options;
+the item goes in the commit that applies it.
+
+| Item | Answer | Conductive example to follow |
+| --- | --- | --- |
+| 29. Keep turn tokens and the gateway | A, keep the sidecar gateway | Decision 120 and `docs/protocol/model-gateway.md` |
+| 9. A turn token works after its turn | B, revoke at each turn end; the sidecar keeps a deny list until expiry | The gateway refuses the token of an ended turn, `docs/protocol/model-gateway.md` "The turn token" |
+| 10. A withheld event blocks later events | E, swap it for `runner.warning` `event_withheld` at the same number | The `event_too_large` swap, and refusal markers |
+| 11. Repairs end only on matching replies | D, a stored complete report of a kind ends its repair | `docs/protocol/lost-workspace-updates.md` |
+| 12. A lower backend cursor traps reconnects | B, a fresh stream that carries the unconfirmed events | None |
+| 13. Stdio cannot rotate the stream | A, save the stream, exit with a restart code, keyed on `shutdown_on_eof` | None |
+| 14. Short MCP values become secrets | D, register MCP values of 8 or more characters | The token-run rule of `crates/cnd-runner/src/filter/` |
+| 15. Ended turn records grow for ever | D with E | `crates/cnd-runner/src/state/store.rs`, which retires a turn when a confirm covers its end event |
+| 16. A stalled save buffers commands | B, a command budget with room kept for Stop | None |
+| 17. Repeated ports and skills | D, keep the first of each key in the budget step | `crates/cnd-runner/src/skills/prepare.rs` |
+| 18. No mutation pass | D, one scoped audit, with a test for each survivor | None |
+| 19. Stopped turns send no file list | B, one rule in `docs/files-and-stats.md` | None |
+| 20. Two `Authorization` headers | A, the rule in `docs/protocol.md` and a test | None |
+| 21. Agents can write update status | A, host isolation, already in `docs/deployment.md` | None |
+| 23. Approved commands leave processes | B, one operating-system process scope per run | `crates/cnd-services`, which owns a cgroup for each service |
+| 24. Declined capability commands | D, commands need acceptance; a declined refresh gets `command_unavailable` | The runner's answer to `skill.read` and `update.check` |
+| 25. Large opaque integers | B, check the safe range where a `JsonObject` is built or decoded | `crates/cnd-runner/src/json/codec.rs` |
+
+Item 22 closed earlier: finding 446 wrote its option A into
+`docs/updates.md`.
+
 ### Decisions of 29 November 2026
 
 The user answered three review items on 29 November 2026:
@@ -894,6 +924,21 @@ Depends on: 8, 9, 12
       behind `live` and `#[ignore]` (F29).
 - [x] Document runner and sidecar systemd units, their out-of-memory
       settings, service accounts, and self-update isolation (F28).
+
+## Milestone 18: The answers of 30 November 2026
+
+Depends on: 16
+
+Apply the answers of 30 November 2026. Four workspaces branch from the
+primary branch and merge back. Each applied item deletes its follow-up
+item in the same commit.
+
+- [ ] Stream and replay: items 10, 12, 13, and 15.
+- [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
+- [ ] Credentials and secrets: items 9, 14, and 23, and close item 21.
+- [ ] Reports, docs, and tests: items 17, 18, 19, and 20.
+- [ ] Review the merged answers with the `implementation-review` skill,
+      and apply the fix rule.
 
 ## Milestone 17: Verification, commit, review, and pull request
 

@@ -15,6 +15,8 @@ shell or service.
 connects to the backend with the configured transport. The runner offers
 each configured agent program whose version matches a supported pin.
 See [runner-agents](../runner-agents/README.md) for paths and versions.
+Stdio hosts handle stream rotation using the restart code in the
+[transport protocol](../../docs/protocol.md#transports).
 
 `agent-runner mcp` uses `AGENT_RUNNER_SOCKET` and `AGENT_RUNNER_KEY` to
 relay requests for approved secret runs and backend tools to the runner.

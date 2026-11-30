@@ -36,7 +36,6 @@
 - **Related:**
   - `plans/follow-ups/unknown-stops-can-fill-the-queue.md`: shared blocked-save setup. That item covers admission of Stops for unknown turns during the stall.
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
-  - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. `save_receipt` writes `read_notices`, a resend guard that options A, D, and E of that item retire.
   - The checkpoint rule defines when the stopped ends of `TurnWorker::run` carry `filesUnavailable`. [Changed files of a turn](../../docs/files-and-stats.md#changed-files-of-a-turn)
   - [Turn revocation](../../docs/credential-sidecar.md#turn-revocation) runs before the terminal event. The finalizer of option B must preserve that order.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. It covers what the driver close must finish before the turn worker saves the end, which is the first step of the finalizer of B.

@@ -129,9 +129,9 @@ impl Engine {
                         idle = None;
                         jobs.send(ReportJob::Initial(negotiated), Default::default())?;
                     }
-                    Some(Inbound::Command(command, negotiated, permit)) => {
+                    Some(Inbound::Command(command, negotiated)) => {
                         idle = None;
-                        self.order_file_command(command, negotiated, jobs, permit).await?;
+                        self.order_file_command(command, negotiated, jobs).await?;
                     }
                     Some(Inbound::TimedStats(connection, finished)) => {
                         jobs.queue.send((ReportJob::TimedStats(connection, finished), Default::default())).or(Err(Error::Task))?;

@@ -47,6 +47,10 @@ One protocol runs over each transport (Decision 3). The
   first delay is 1 second. Each later delay doubles, up to 30 seconds. A
   `welcome` resets the delay.
 - The end of standard input ends a stdio runner, as a shutdown does.
+- When a stdio runner saves a new stream after rotation, it closes its
+  pipes and exits with code `75`. The host must launch it again with the
+  same state file and fresh pipes. The new process sends the new stream ID
+  in its `hello`.
 
 ## Handshake
 
@@ -171,9 +175,11 @@ The runner sends each event in an envelope:
   As later sends complete, it applies the rest of the confirmation.
 - A confirmation for a different stream or above the last saved event
   number closes the connection.
-- After each `welcome`, the runner removes each event through
-  `confirmedThrough`. It then sends each later event in number order, with
-  its first number and payload.
+- After a `welcome` in the saved stream's replay range, the runner removes
+  each event through `confirmedThrough`. It sends each later event in order, with
+  its first number and payload. If the `welcome` declines an event's
+  capability or extension, the runner saves `runner.warning` with code
+  `event_withheld` at that event's number and sends the warning in its place.
 - A dropped connection loses no event. A resent event shows once: the
   receiver confirms an event at or below its cursor again, and does not
   give it to the backend again.
@@ -184,8 +190,18 @@ The runner sends each event in an envelope:
   whose `confirmedThrough` is above the last event number of the stream.
   Reason: a restored copy of an old state file must not reuse numbers
   that the backend stored.
-- After such a `welcome`, the runner closes the connection. It connects
-  again with a fresh `hello` that names the new stream.
+- A `welcome` below the runner's saved confirmation also starts a new
+  stream. The runner carries its unconfirmed events into the new stream in
+  order with their original payloads and occurrence times. It uses saved
+  child context to announce subagent threads and turns before their carried
+  events. Events through the saved confirmation are outside the replay range.
+- The backend stores carried events under the new stream ID and numbers.
+  Backend turn identities and stored ends still apply across streams of
+  the same runner. Subagent turn identities use their announcements in the
+  new stream. The usual [refusal rules](refusals.md#refusals) apply.
+- After either rotation, the runner saves the new stream and closes the
+  connection. A runner that dials its backend connects again with a fresh
+  `hello`. A [stdio runner](#transports) exits for the host to restart it.
 - File results and skill reads are replies outside the outbox. A reply
   goes only on the connection of its request. A lost reply is not sent
   again.
@@ -208,7 +224,9 @@ and of the subagent threads.
 Each command has `type` and `commandId`. The backend can send a command
 again after a reconnect, with the same `commandId`. A repeated
 `commandId` changes nothing in one runner process. After a restart, the
-turn records keep a resent `turn` or `stop` from acting twice.
+turn records keep a resent `turn` or `stop` from acting twice until the end
+is confirmed. The backend owns retries after it stores the end, as
+[Turns](turns-and-agents.md#turns) describes.
 
 | Command | Fields | Effect |
 | --- | --- | --- |
@@ -307,6 +325,7 @@ The runner sends these codes in `runner.warning`.
 | Code | Meaning |
 | --- | --- |
 | `command_unavailable` | The runner cannot perform the requested operation on this connection. |
+| `event_withheld` | The backend declined the capability or extension of a queued event. |
 | `service_failed` | A runner service could not complete a request or a report. |
 | `read_only_thread` | The command targets a read-only subagent thread. |
 | `attachment_transfer_failed` | The runner could not store the attachment part. |

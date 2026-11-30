@@ -51,6 +51,9 @@ pub enum Error {
     /// The command targeted a read-only subagent thread.
     #[error("[runner-receiver] subagent threads are read-only")]
     ReadOnlyThread,
+    /// The receiver already recorded the end of the target turn.
+    #[error("[runner-receiver] the target turn has ended")]
+    TurnEnded,
     /// The accepted connection has ended.
     #[error("[runner-receiver] connection is closed")]
     Closed,

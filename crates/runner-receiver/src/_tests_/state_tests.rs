@@ -41,13 +41,16 @@ fn a_reloaded_tool_detail_assembly_enforces_the_total_utf8_byte_limit() {
         state: ToolState::Done,
     };
     let mut state = RunnerState::default();
-    assert!(state.prepare_command(
-        &welcome.stream_id,
-        &ThreadCommand {
-            thread_id: turn.thread_id.clone(),
-            register_turn: Some(turn.turn_id.clone())
-        }
-    ));
+    assert_eq!(
+        state.prepare_command(
+            &welcome.stream_id,
+            &ThreadCommand {
+                thread_id: turn.thread_id.clone(),
+                register_turn: Some(turn.turn_id.clone())
+            }
+        ),
+        super::super::CommandPreparation::Ready
+    );
 
     for part in 1..=4 {
         let incoming = detail_part(&welcome, &turn, &tool, part, false, "é".repeat(500_000));

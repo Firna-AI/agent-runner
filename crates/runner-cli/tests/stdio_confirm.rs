@@ -9,10 +9,10 @@ use std::time::Duration;
 use runner_core::protocol::codec::{self, Message};
 use runner_core::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_core::protocol::envelope::Confirm;
-use runner_core::protocol::handshake::Welcome;
+use runner_core::protocol::handshake::{Hello, Welcome};
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::wire::Count;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command as Process};
 use tokio::time::timeout;
@@ -21,6 +21,7 @@ struct TestDirectory(PathBuf);
 
 type Input = Box<dyn AsyncWrite + Unpin>;
 type Output = Box<dyn AsyncRead + Unpin>;
+type Messages = Lines<BufReader<Output>>;
 
 #[derive(Debug, Clone, Copy)]
 enum HostStdio {
@@ -54,50 +55,145 @@ async fn a_stdio_host_can_confirm_lines_over_an_inherited_socket() {
     assert!(matches!(&result, Ok(Ok(()))), "{result:?}");
 }
 
-async fn exchange_confirmations(channel: HostStdio) -> std::io::Result<()> {
-    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("stdio-confirm-{channel:?}-{}", std::process::id()));
-    std::fs::create_dir_all(&directory)?;
-    let directory = TestDirectory(directory);
-    let config = directory.0.join("runner.toml");
-    let roots = toml::Value::String(directory.0.display().to_string());
-    std::fs::write(
-        &config,
-        format!(
-            "[runner]\nid = \"pipe-test\"\nstate_file = \"state.json\"\n\
-             [connection]\ntransport = \"stdio\"\n\
-             [[roots]]\nid = \"repo\"\npath = {roots}\n"
-        ),
-    )?;
-    let (process, mut input, output) = {
+#[tokio::test]
+async fn a_stdio_rotation_saves_the_stream_and_exits_before_another_hello() {
+    timeout(Duration::from_secs(15), async {
+        let directory = TestDirectory::new("ahead").unwrap();
+        let old = request_restart(&directory, 2, None).await;
+        let (process, mut input, mut output) = directory.start(HostStdio::Pipes).unwrap();
+        let hello = read_hello(&mut output).await.unwrap();
+        assert_ne!(hello.stream_id, old.stream_id);
+        send(&mut input, welcome(&hello, Count::ZERO))
+            .await
+            .unwrap();
+        let first = output.next_line().await.unwrap().unwrap();
+        assert!(
+            matches!(codec::decode(first.as_bytes()).unwrap(), Message::Event(event)
+            if event.header.stream_id == hello.stream_id && event.header.event_number.get() == 1)
+        );
+        drop(input);
+        assert!(process.wait_with_output().await.unwrap().status.success());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_lower_stdio_cursor_exits_and_the_relaunched_runner_replays_the_suffix() {
+    timeout(Duration::from_secs(15), async {
+        let directory = TestDirectory::new("lower").unwrap();
+        let (process, mut input, mut output) = directory.start(HostStdio::Pipes).unwrap();
+        let hello = read_hello(&mut output).await.unwrap();
+        send(&mut input, welcome(&hello, Count::ZERO)).await.unwrap();
+        assert!(output.next_line().await.unwrap().is_some());
+        send(&mut input, Message::Confirm(Confirm {
+            stream_id: hello.stream_id.clone(),
+            through_event_number: Count::new(1).unwrap(),
+        })).await.unwrap();
+        let second = output.next_line().await.unwrap().unwrap();
+        let Message::Event(carried) = codec::decode(second.as_bytes()).unwrap() else {
+            panic!("expected an unconfirmed event");
+        };
+        assert_eq!(carried.header.event_number.get(), 2);
+        drop(input);
+        assert!(process.wait_with_output().await.unwrap().status.success());
+
+        request_restart(&directory, 0, Some(&hello)).await;
+        let (process, mut input, mut output) = directory.start(HostStdio::Pipes).unwrap();
+        let fresh = read_hello(&mut output).await.unwrap();
+        assert_ne!(fresh.stream_id, hello.stream_id);
+        send(&mut input, welcome(&fresh, Count::ZERO)).await.unwrap();
+        let first = output.next_line().await.unwrap().unwrap();
+        assert!(matches!(codec::decode(first.as_bytes()).unwrap(), Message::Event(event)
+            if event.header.stream_id == fresh.stream_id && event.header.event_number.get() == 1
+            && event.header.occurred_at == carried.header.occurred_at && event.event == carried.event));
+        drop(input);
+        assert!(process.wait_with_output().await.unwrap().status.success());
+    }).await.unwrap();
+}
+
+async fn request_restart(
+    directory: &TestDirectory,
+    through: u64,
+    expected: Option<&Hello>,
+) -> Hello {
+    let (process, mut input, mut output) = directory.start(HostStdio::Pipes).unwrap();
+    let hello = read_hello(&mut output).await.unwrap();
+    assert!(expected.is_none_or(|old| old.stream_id == hello.stream_id));
+    send(&mut input, welcome(&hello, Count::new(through).unwrap()))
+        .await
+        .unwrap();
+    let after_welcome = output.next_line().await.unwrap();
+    assert!(
+        after_welcome.is_none(),
+        "expected EOF after rotation, got {after_welcome:?}"
+    );
+    let result = process.wait_with_output().await.unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(75),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    hello
+}
+
+impl TestDirectory {
+    fn new(name: &str) -> std::io::Result<Self> {
+        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("stdio-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let roots = toml::Value::String(directory.display().to_string());
+        std::fs::write(
+            directory.join("runner.toml"),
+            format!(
+                "[runner]\nid = \"pipe-test\"\nstate_file = \"state.json\"\n\
+                 [connection]\ntransport = \"stdio\"\n\
+                 [[roots]]\nid = \"repo\"\npath = {roots}\n"
+            ),
+        )?;
+        Ok(Self(directory))
+    }
+
+    fn start(&self, channel: HostStdio) -> std::io::Result<(Child, Input, Messages)> {
         let mut command = Process::new(env!("CARGO_BIN_EXE_agent-runner"));
         command
             .args(["run", "--config"])
-            .arg(config)
-            .current_dir(&directory.0)
+            .arg(self.0.join("runner.toml"))
+            .current_dir(&self.0)
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        channel.start(&mut command)?
-    };
-    let mut output = BufReader::new(output).lines();
+        let (process, input, output) = channel.start(&mut command)?;
+        Ok((process, input, BufReader::new(output).lines()))
+    }
+}
+
+async fn read_hello(output: &mut Messages) -> std::io::Result<Hello> {
     let line = output.next_line().await?.unwrap();
     let Message::Hello(hello) = codec::decode(line.as_bytes()).unwrap() else {
         panic!("expected hello");
     };
-    send(
-        &mut input,
-        Message::Welcome(Welcome {
-            protocol_version: hello.protocol_version,
-            accepted_protocol_versions: vec![hello.protocol_version],
-            stream_id: hello.stream_id.clone(),
-            confirmed_through: Count::ZERO,
-            capabilities: Vec::new(),
-            extensions: Vec::new(),
-            tools: Vec::new(),
-            command_budget: None,
-        }),
-    )
-    .await?;
+    Ok(hello)
+}
+
+fn welcome(hello: &Hello, through: Count) -> Message {
+    Message::Welcome(Welcome {
+        protocol_version: hello.protocol_version,
+        accepted_protocol_versions: vec![hello.protocol_version],
+        stream_id: hello.stream_id.clone(),
+        confirmed_through: through,
+        capabilities: Vec::new(),
+        extensions: Vec::new(),
+        tools: Vec::new(),
+        command_budget: None,
+    })
+}
+
+async fn exchange_confirmations(channel: HostStdio) -> std::io::Result<()> {
+    let directory = TestDirectory::new(&format!("confirm-{channel:?}"))?;
+    let (process, mut input, mut output) = directory.start(channel)?;
+    let hello = read_hello(&mut output).await?;
+    send(&mut input, welcome(&hello, Count::ZERO)).await?;
 
     let mut seen = Vec::new();
     for number in 1..=12 {

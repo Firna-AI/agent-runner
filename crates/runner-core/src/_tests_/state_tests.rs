@@ -5,15 +5,16 @@ use std::sync::Arc;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::ids::{MessageId, StreamId, ThreadId, TurnId};
 use runner_protocol::limits::MAX_EVENT_BYTES;
-use runner_protocol::turn_events::{AssistantDelta, TurnContext};
+use runner_protocol::turn_events::{AssistantDelta, ThreadStarted, TurnContext, TurnStarted};
+use runner_protocol::turns::{Agent, AgentChoice, Effort};
 use runner_protocol::wire::{Count, Timestamp};
 use unimock::{MockFn, Unimock, matching};
 
-use crate::disk::DiskMock;
+use crate::disk::{Disk, DiskMock, MemoryDisk};
 use crate::error::{DiskError, Error};
 use crate::services::{Clock, ClockMock};
 
-use super::{Change, Journal, State};
+use super::{Change, Journal, OpenTurn, State, ThreadRecord, TurnRecord};
 
 #[test]
 fn identities_that_cannot_fit_a_terminal_envelope_are_ineligible_for_admission() {
@@ -127,4 +128,70 @@ async fn a_stale_welcome_atomically_replaces_the_stream_and_its_old_outbox() {
     let fresh = journal.stream_id().await;
     assert_ne!(fresh, stream);
     assert!(journal.next(&fresh, Count::ZERO).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn lower_welcome_restores_a_confirmed_child_announcement_before_its_carried_start() {
+    let stream = StreamId::new("old-stream").unwrap();
+    let at = Timestamp::from_millis(12).unwrap();
+    let root = TurnContext {
+        thread_id: ThreadId::new("root").unwrap(),
+        turn_id: TurnId::new("root-turn").unwrap(),
+    };
+    let child = TurnContext {
+        thread_id: ThreadId::new("child").unwrap(),
+        turn_id: TurnId::new("child-turn").unwrap(),
+    };
+    let choice = AgentChoice {
+        agent: Agent::Codex,
+        model: "model".to_owned(),
+        effort: Effort::Low,
+        fast: false,
+    };
+    let mut state = State::new(stream.clone());
+    let mut thread = ThreadRecord::new(Some(choice.agent), None);
+    thread
+        .turns
+        .insert(root.turn_id.clone(), TurnRecord::Open(OpenTurn::default()));
+    state.threads.insert(root.thread_id.clone(), thread);
+    let mut thread = ThreadRecord::new(Some(choice.agent), None);
+    thread.child_of = Some(root.clone());
+    thread.turns.insert(
+        child.turn_id.clone(),
+        TurnRecord::Open(OpenTurn {
+            started_at: Some(at),
+            child_choice: Some(choice.clone()),
+            ..OpenTurn::default()
+        }),
+    );
+    state.threads.insert(child.thread_id.clone(), thread);
+    let announcement = Event::Builtin(BuiltinEvent::ThreadStarted(ThreadStarted {
+        thread_id: child.thread_id.clone(),
+        parent_thread_id: root.thread_id,
+        parent_turn_id: root.turn_id,
+        agent: choice.agent,
+        description: None,
+    }));
+    let start = Event::Builtin(BuiltinEvent::TurnStarted(TurnStarted {
+        turn: child,
+        choice,
+        message_ids: Vec::new(),
+        started_at: at,
+    }));
+    state.append(announcement.clone(), at).unwrap();
+    state.append(start.clone(), at).unwrap();
+    let disk = Arc::new(MemoryDisk::default());
+    disk.save(serde_json::to_vec(&state).unwrap())
+        .await
+        .unwrap();
+    let journal = Journal::open(disk.clone(), stream.clone()).await.unwrap();
+    let one = Count::new(1).unwrap();
+    assert!(!journal.welcome(stream.clone(), one, at).await.unwrap());
+    assert!(journal.welcome(stream, Count::ZERO, at).await.unwrap());
+
+    let state = State::decode(&disk.load().await.unwrap().unwrap()).unwrap();
+    assert_eq!(state.confirmed, Count::ZERO);
+    assert_eq!(state.last_event.get(), 2);
+    assert_eq!(state.outbox[0].event, announcement);
+    assert_eq!(state.outbox[1].event, start);
 }

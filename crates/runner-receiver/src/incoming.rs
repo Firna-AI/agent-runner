@@ -6,7 +6,7 @@ use runner_protocol::error::{self, SizeKind};
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::files::reports::RefreshReport;
 use runner_protocol::handshake::{Capability, KnownCapability, Welcome};
-use runner_protocol::ids::StreamId;
+use runner_protocol::ids::{StreamId, ThreadId};
 use runner_protocol::limits::{
     MAX_OPTIONAL_REPORT_BYTES, MAX_PORTS, MAX_SKILL_DESCRIPTION_CHARS, MAX_SKILLS_PER_AGENT,
     MAX_TURN_CHANGED_FILES, MAX_TURN_FILES_BYTES,
@@ -29,6 +29,11 @@ pub struct IncomingEvent {
     pub(crate) payload: Payload,
 }
 
+pub(crate) enum Answer {
+    End,
+    Notice,
+}
+
 impl IncomingEvent {
     /// Borrow the event's stream for storage routing.
     pub fn stream_id(&self) -> &StreamId {
@@ -38,6 +43,33 @@ impl IncomingEvent {
     /// Read the event's one-based position.
     pub fn event_number(&self) -> PositiveCount {
         self.event_number
+    }
+
+    pub(crate) fn answer(&self) -> Option<(&ThreadId, Answer)> {
+        match &self.payload {
+            Payload::Event(envelope) => match &envelope.event {
+                Event::Builtin(BuiltinEvent::TurnCompleted(end)) => {
+                    Some((&end.turn.thread_id, Answer::End))
+                }
+                Event::Builtin(BuiltinEvent::TurnFailed(end)) => {
+                    Some((&end.turn.thread_id, Answer::End))
+                }
+                Event::Builtin(BuiltinEvent::NoticeRead(read)) => {
+                    Some((&read.turn.thread_id, Answer::Notice))
+                }
+                _ => None,
+            },
+            Payload::Refused(hints, _) => hints
+                .ended_turn
+                .as_ref()
+                .map(|turn| (&turn.thread_id, Answer::End))
+                .or_else(|| {
+                    hints
+                        .note_thread
+                        .as_ref()
+                        .map(|thread| (thread, Answer::Notice))
+                }),
+        }
     }
 
     fn refused(frame: &Frame, reason: RefusalReason) -> Result<Self, Error> {

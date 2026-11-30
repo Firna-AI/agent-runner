@@ -370,6 +370,24 @@ The user answered three review items on 29 November 2026:
 
 ## Design
 
+### Stream recovery and resend guards
+
+- My call, 30 November 2026: Carry report revisions through a lower cursor
+  rotation so that later full reports follow any carried revisions. Keep
+  child start context through end confirmation so a fresh stream can announce
+  children before sending their pending output and ends.
+- My call, 30 November 2026: Use exit code `75` for a host restart. This
+  gives the saved stream a result distinct from a clean shutdown or failure.
+- My call, 30 November 2026: Add guard numbers to the state file in fields
+  that the previous release can ignore during rollback. Recover missing guard
+  numbers from the outbox of older files. Keep covered identities in memory
+  while commands already received for them finish processing.
+- My call, 30 November 2026: Use separate thread locks for turn ends and
+  note receipts so Stop can bypass a stalled note. A cumulative duplicate
+  confirmation waits for the commands already admitted on the connection.
+  Reserve budget before acquiring these locks so the receiver can still read
+  grants while a sender waits. A refused send returns its reserved slot.
+
 ### Crates
 
 My call, 27 November 2026: one Cargo workspace with small crates, as in the
@@ -957,7 +975,8 @@ Apply the answers of 30 November 2026. Four workspaces branch from the
 primary branch and merge back. Each applied item deletes its follow-up
 item in the same commit.
 
-- [ ] Stream and replay: items 10, 12, 13, and 15.
+- [x] Stream and replay: items 10, 12, 13, and 15.
+      Branch: `calummoore/answers-stream-and-replay-bcpg`.
 - [x] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
       Branch: `calummoore/answers-commands-and-wire-rules-jagm`.
 - [x] Credentials and secrets: items 9, 14, and 23, and close item 21.

@@ -31,8 +31,8 @@ pub trait RunnerStore: Send + Sync {
         stream: &StreamId,
     ) -> Result<StreamPosition, StoreError>;
 
-    /// Check that the target is writable and record a new turn identity, if any.
-    /// Return `false` for a read-only thread. Preserve any existing turn state.
+    /// Check that the target is writable and its turn has no stored end.
+    /// Register a new turn identity if needed, and preserve existing turn state.
     /// Calls for different threads must be able to proceed independently.
     /// A Stop can prepare while an earlier command for the same thread is pending.
     async fn prepare_command(
@@ -40,7 +40,7 @@ pub trait RunnerStore: Send + Sync {
         runner: &RunnerId,
         stream: &StreamId,
         command: &ThreadCommand,
-    ) -> Result<bool, StoreError>;
+    ) -> Result<CommandPreparation, StoreError>;
 
     /// Atomically apply an incoming event against the current cursor and state.
     /// Persist any new receipt and all of its state changes in one transaction.
@@ -60,6 +60,17 @@ pub struct ThreadCommand {
     pub thread_id: ThreadId,
     /// The turn identity to register for a `turn` or `stop` command.
     pub register_turn: Option<TurnId>,
+}
+
+/// The result of checking a thread command against stored state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandPreparation {
+    /// The command can be sent.
+    Ready,
+    /// The thread belongs to a subagent.
+    ReadOnlyThread,
+    /// The target of `turn` or `stop` already has a stored end.
+    TurnEnded,
 }
 
 /// The durable position of one runner stream.
@@ -120,22 +131,30 @@ impl RunnerState {
     }
 
     /// Check a thread command and register its `turn` or `stop` identity.
-    pub fn prepare_command(&mut self, stream: &StreamId, command: &ThreadCommand) -> bool {
+    pub fn prepare_command(
+        &mut self,
+        stream: &StreamId,
+        command: &ThreadCommand,
+    ) -> CommandPreparation {
         if self
             .streams
             .get(stream)
             .is_some_and(|state| state.children.contains_key(&command.thread_id))
         {
-            return false;
+            return CommandPreparation::ReadOnlyThread;
         }
         if let Some(turn) = &command.register_turn {
-            self.turns
+            let status = self
+                .turns
                 .entry(command.thread_id.clone())
                 .or_default()
                 .entry(turn.clone())
                 .or_insert(TurnStatus::Sent);
+            if *status == TurnStatus::Ended {
+                return CommandPreparation::TurnEnded;
+            }
         }
-        true
+        CommandPreparation::Ready
     }
 
     /// Look up a backend turn or a subagent turn in the given stream.

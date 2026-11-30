@@ -154,7 +154,7 @@ async fn a_failed_refresh_includes_its_command_id_in_the_warning() {
     host.shutdown().await;
 }
 
-struct Extension;
+pub(super) struct Extension;
 
 #[async_trait]
 impl Reporter for Extension {

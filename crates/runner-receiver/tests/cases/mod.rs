@@ -1,6 +1,7 @@
 //! Connection, turn, and report scenarios.
 
 mod budget;
+mod confirm_order;
 mod connection;
 mod delivery;
 mod repairs;

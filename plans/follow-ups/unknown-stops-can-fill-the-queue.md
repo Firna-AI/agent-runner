@@ -23,6 +23,6 @@
 - **Previous examples:** Commit `83206bc` made the inbox unbounded to let the reader keep signalling active Stops when a save stalls the engine.
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md` uses the same blocked-save setup to check how Stop affects durable writes.
-  - `plans/follow-ups/ended-turn-records-grow-for-ever.md` changes receiver admission and the lifetime of records that unknown Stops create.
+  - [Turns](../../docs/turns-and-agents.md#turns) defines when the receiver refuses repeats and when the runner retires the records that unknown Stops create.
 - **Recommendation:** B. It bounds new work and preserves cancellation for turns the runner already admitted.
 - **Action:** Ask the user, because B limits which Stops the backend can send at zero budget and changes the ordering rule for unknown Stops.

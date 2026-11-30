@@ -12,6 +12,7 @@ mod lifecycle;
 mod link;
 mod output;
 mod reconnect_logs;
+mod replay;
 mod revocation;
 mod secrets;
 mod services;

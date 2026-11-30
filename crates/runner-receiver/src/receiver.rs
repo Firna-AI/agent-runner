@@ -18,7 +18,7 @@ use crate::command::CommandSender;
 use crate::connection::Connection;
 use crate::delivery::Received;
 use crate::error::Error;
-use crate::incoming::{Incoming, report_enabled};
+use crate::incoming::{Answer, Incoming, report_enabled};
 use crate::store::{RunnerStore, StoreOutcome, as_cursor};
 
 /// An accepted runner connection and its stream of typed notifications.
@@ -179,13 +179,29 @@ async fn run(
         let Ok(slot) = connection.while_open(output.reserve()).await? else {
             return Ok(());
         };
+        let locks = match event.answer() {
+            Some((thread, answer)) => Some((connection.thread_commands(thread).await, answer)),
+            None => None,
+        };
+        let _answers = match &locks {
+            Some((locks, Answer::End)) => Some(connection.while_open(locks.ends.write()).await?),
+            Some((locks, Answer::Notice)) => {
+                Some(connection.while_open(locks.notes.write()).await?)
+            }
+            None => None,
+        };
         let received = event.event_number().get();
         let outcome = connection
             .store
             .store_event(&connection.hello.runner_id, event)
             .await?;
         match outcome {
-            StoreOutcome::Duplicate(cursor) => confirm(connection, cursor).await?,
+            StoreOutcome::Duplicate(cursor) => {
+                if cursor.get() > received {
+                    connection.wait_for_resends().await?;
+                }
+                confirm(connection, cursor).await?;
+            }
             StoreOutcome::Gap(cursor) => {
                 return Err(Error::EventGap {
                     received,

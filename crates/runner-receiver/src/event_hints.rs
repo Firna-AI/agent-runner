@@ -2,7 +2,7 @@
 
 use runner_protocol::events::{BuiltinEvent, BuiltinEventKind, Event};
 use runner_protocol::files::reports::{RefreshReport, SnapshotReport};
-use runner_protocol::ids::CommandId;
+use runner_protocol::ids::{CommandId, ThreadId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::wire::PositiveCount;
 use serde::Deserialize;
@@ -11,6 +11,7 @@ use serde_json::value::RawValue;
 pub(crate) struct EventHints {
     pub(crate) event_type: &'static str,
     pub(crate) ended_turn: Option<TurnContext>,
+    pub(crate) note_thread: Option<ThreadId>,
     pub(crate) report: Option<ReportHint>,
 }
 
@@ -63,6 +64,7 @@ impl EventHints {
         match event {
             BuiltinEvent::TurnCompleted(end) => hints.ended_turn = Some(end.turn.clone()),
             BuiltinEvent::TurnFailed(end) => hints.ended_turn = Some(end.turn.clone()),
+            BuiltinEvent::NoticeRead(read) => hints.note_thread = Some(read.turn.thread_id.clone()),
             BuiltinEvent::FileSnapshot(snapshot) => {
                 let root_id = snapshot.part.root_id.clone();
                 let target = match snapshot.report {
@@ -117,6 +119,10 @@ impl EventHints {
         Self {
             event_type: marker_type(kind),
             ended_turn,
+            note_thread: match kind {
+                BuiltinEventKind::NoticeRead => read_field(wire.thread_id),
+                _ => None,
+            },
             report: wire.report(kind),
         }
     }
@@ -125,6 +131,7 @@ impl EventHints {
         Self {
             event_type: "unknown",
             ended_turn: None,
+            note_thread: None,
             report: None,
         }
     }

@@ -14,14 +14,14 @@ use crate::error::Error;
 use crate::runtime::Shared;
 use crate::services::{Connected, Connector};
 
-use super::command::{IncomingCommand, repair_frame};
-use super::command_budget::{CommandBudget, CommandPermit};
+use super::command::{IncomingCommand, QueuedCommand, repair_frame};
+use super::command_budget::CommandBudget;
 use super::negotiation::{Negotiated, PendingReply, Scope};
 use super::recoverable;
 
 pub(crate) enum Inbound {
     Welcome(Arc<Negotiated>),
-    Command(IncomingCommand, Arc<Negotiated>, CommandPermit),
+    Command(QueuedCommand, Arc<Negotiated>),
     TimedStats(Arc<Negotiated>, oneshot::Sender<()>),
 }
 
@@ -66,6 +66,7 @@ impl Link {
                         .await
                     {
                         Ok(Exit::Drained) => return Ok(()),
+                        Ok(Exit::Rotate) if local => return Err(Error::RestartRequired),
                         Ok(Exit::Rotate) => continue,
                         Ok(Exit::Eof) => {}
                         Err(Error::Disconnected) if local => return Ok(()),
@@ -204,9 +205,8 @@ impl Link {
                         .command_budget
                         .admit(&command, negotiated.renews_commands)?;
                     if self.shared.receive_command(&command)? {
-                        let _ =
-                            self.engine
-                                .send(Inbound::Command(command, negotiated.clone(), permit));
+                        let inbound = command.enqueue(&self.shared.journal, negotiated, permit)?;
+                        let _ = self.engine.send(inbound);
                     }
                 }
             }
@@ -260,9 +260,9 @@ impl Link {
                     continue;
                 }
             };
-            if let Some(event) = event {
+            if let Some(mut event) = event {
                 if !negotiated.allows(&event.event) {
-                    return Err(Error::Replay);
+                    event = self.shared.journal.withhold(event.header).await?;
                 }
                 let number = event.header.event_number.get();
                 transport.send(&Message::Event(event)).await?;

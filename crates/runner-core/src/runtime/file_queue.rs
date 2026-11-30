@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 
 use crate::error::Error;
 use crate::file_service::ResolvedAttachment;
-use crate::link::{CommandPermit, IncomingCommand, Negotiated};
+use crate::link::{CommandPermit, Negotiated, QueuedCommand};
 
 use super::Shared;
 use super::engine::Engine;
@@ -52,17 +52,17 @@ pub(super) struct Completed {
 impl Engine {
     pub(super) async fn order_file_command(
         &mut self,
-        command: IncomingCommand,
+        command: QueuedCommand,
         negotiated: Arc<Negotiated>,
         jobs: &ServiceJobs,
-        permit: CommandPermit,
     ) -> Result<(), Error> {
         self.schedule_file_input(
             Input {
-                command,
+                command: command.input,
+                guards: command.guards,
                 negotiated,
                 reservation: None,
-                permit,
+                permit: command.permit,
             },
             jobs,
         )

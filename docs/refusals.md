@@ -5,6 +5,8 @@ events. It covers the events that the receiver refuses for good, and the
 repair of a refused report. The terms are those of the
 [architecture doc](architecture.md#terms). The
 [outbox](protocol.md#the-outbox) gives the confirms and the cursor.
+It also defines the `event_withheld` warning that the runner sends when a
+queued event's capability or extension is declined.
 
 ## Refusals
 
@@ -16,7 +18,8 @@ The receiver refuses an event for good for one of three reasons:
   not accept.
 - `turn_not_active`: the event names a turn that the backend does not
   know. The backend knows each turn that it sent, and each subagent turn
-  after its `turn.started`.
+  after its `turn.started` in this stream. This rule also applies to
+  events carried into a fresh stream after a lower cursor.
 
 These rules apply to a refusal:
 
@@ -26,12 +29,16 @@ These rules apply to a refusal:
   event shows as `unknown`. The marker carries no payload.
 - A confirmed marker advances the cursor, so one bad event never blocks
   the stream. A duplicate gives no second marker.
-- A refused `turn.completed` or `turn.failed` still ends its turn.
+- A refused `turn.completed` or `turn.failed` still ends its known turn.
+  The backend applies the same [command and confirmation rules](turns-and-agents.md#turns).
 - A refused `tool.detail.part` gives a marker with the type `tool.updated`.
 - A late event of a turn that started and ended is not refused. The
   backend stores it in that turn. It never reopens the turn or changes its
   end. Reason: after a reconnect, the runner resends the unconfirmed
   events of ended turns.
+- A carried multipart event or file delta follows the usual rules in the
+  new stream. The receiver refuses it if a required earlier part or base
+  revision is missing. A refused file report can request a full report.
 
 ## Repairs
 

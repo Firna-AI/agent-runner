@@ -1,19 +1,90 @@
-//! Durable state and byte limits of multipart tool details.
+//! Durable read receipts and byte limits of multipart tool details.
+
+use std::collections::BTreeSet;
 
 use runner_protocol::codec::{self, Message};
 use runner_protocol::envelope::{EventEnvelope, EventHeader};
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::handshake::{PROTOCOL_VERSION, Welcome};
-use runner_protocol::ids::{StreamId, ThreadId, ToolId, TurnId};
+use runner_protocol::ids::{NoticeId, StreamId, ThreadId, ToolId, TurnId};
 use runner_protocol::limits::MAX_TOOL_DETAIL_BYTES;
 use runner_protocol::refusals::RefusalReason;
 use runner_protocol::tool_details::{AgentTool, ToolDetailPart, ToolKind, ToolState};
-use runner_protocol::turn_events::TurnContext;
+use runner_protocol::turn_events::{NoticeRead, TurnContext};
 use runner_protocol::wire::{Count, PositiveCount, Timestamp};
 use runner_transport::Frame;
 
-use crate::incoming::{Incoming, IncomingEvent};
+use crate::incoming::{Incoming, IncomingEvent, Payload};
 use crate::{CommandPreparation, RunnerState, StoreOutcome, StoredEvent, ThreadCommand};
+
+#[test]
+fn reloaded_state_finds_read_notes_for_their_thread_on_a_new_stream() {
+    let stream = StreamId::new("stored-stream").unwrap();
+    let turn = TurnContext {
+        thread_id: ThreadId::new("thread").unwrap(),
+        turn_id: TurnId::new("turn").unwrap(),
+    };
+    let read = NoticeId::new("read-note").unwrap();
+    let unread = NoticeId::new("unread-note").unwrap();
+    let mut state = RunnerState::default();
+    assert_eq!(
+        state.prepare_command(
+            &stream,
+            &ThreadCommand {
+                thread_id: turn.thread_id.clone(),
+                register_turn: Some(turn.turn_id.clone()),
+                notice_ids: Vec::new(),
+            },
+        ),
+        CommandPreparation::Ready {
+            read_notice_ids: BTreeSet::new(),
+        },
+    );
+    let receipt = IncomingEvent {
+        stream_id: stream.clone(),
+        event_number: PositiveCount::ONE,
+        payload: Payload::Event(Box::new(EventEnvelope {
+            header: EventHeader {
+                stream_id: stream,
+                event_number: PositiveCount::ONE,
+                occurred_at: Timestamp::from_millis(0).unwrap(),
+            },
+            event: Event::Builtin(BuiltinEvent::NoticeRead(NoticeRead {
+                turn: turn.clone(),
+                notice_ids: vec![read.clone()],
+            })),
+        })),
+    };
+    let StoreOutcome::Stored { receipt, .. } = state.apply(receipt).unwrap() else {
+        panic!("expected a stored read receipt");
+    };
+    assert!(matches!(
+        receipt.delivery.unwrap().event,
+        StoredEvent::Builtin(event) if matches!(event.event, BuiltinEvent::NoticeRead(_))
+    ));
+
+    let checkpoint = serde_json::to_vec(&state).unwrap();
+    let mut reloaded: RunnerState = serde_json::from_slice(&checkpoint).unwrap();
+    let stream = StreamId::new("new-stream").unwrap();
+    for (thread_id, expected) in [
+        (turn.thread_id, BTreeSet::from([read.clone()])),
+        (ThreadId::new("other-thread").unwrap(), BTreeSet::new()),
+    ] {
+        assert_eq!(
+            reloaded.prepare_command(
+                &stream,
+                &ThreadCommand {
+                    thread_id,
+                    register_turn: None,
+                    notice_ids: vec![read.clone(), unread.clone()],
+                },
+            ),
+            CommandPreparation::Ready {
+                read_notice_ids: expected,
+            },
+        );
+    }
+}
 
 #[test]
 fn a_reloaded_tool_detail_assembly_enforces_the_total_utf8_byte_limit() {

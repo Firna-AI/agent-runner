@@ -3,15 +3,22 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::header::HeaderValue;
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
+use runner_protocol::sensitive::SensitiveString;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, duplex};
 
+use crate::bearer::authorization;
 use crate::error::{Error, Operation};
 use crate::frame::Transport;
 
-use super::{accept, connect_stream};
+use super::{AcceptedWebSocket, accept, connect_stream};
 
 const RFC_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const RFC_SAMPLE_ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+const RFC_SAMPLE_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+const VALID_UPGRADE_REQUEST: &str = "GET /runner HTTP/1.1\r\nHost: localhost\r\n\
+    Upgrade: websocket\r\nConnection: Upgrade\r\n\
+    Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+    Authorization: Bearer sample-token\r\n\r\n";
 
 #[tokio::test]
 async fn client_refuses_a_hex_websocket_accept_value() {
@@ -56,23 +63,82 @@ async fn client_requires_its_accept_and_rejects_unsolicited_upgrade_options() {
 }
 
 #[tokio::test]
-async fn server_refuses_a_websocket_key_that_encodes_15_bytes() {
-    let (mut peer, server) = duplex(4096);
-    peer.write_all(
-        b"GET /runner HTTP/1.1\r\nHost: localhost\r\n\
-          Upgrade: websocket\r\n\
-          Connection: Upgrade\r\n\
-          Sec-WebSocket-Version: 13\r\n\
-          Sec-WebSocket-Key: YWJjZGVmZ2hpamtsbW5v\r\n\
-          Authorization: Bearer sample-token\r\n\r\n",
-    )
-    .await
-    .unwrap();
-
+async fn client_refuses_a_switching_protocols_response_with_conflicting_upgrade_headers() {
+    let result = client_upgrade(None, "Upgrade: h2c\r\n").await;
     assert_eq!(
-        accept(server).await.err(),
+        result.err(),
+        Some(Error::WebSocket {
+            operation: Operation::Upgrade,
+        })
+    );
+}
+
+#[tokio::test]
+async fn server_refuses_a_websocket_key_that_encodes_15_bytes() {
+    let request = VALID_UPGRADE_REQUEST.replacen(RFC_SAMPLE_KEY, "YWJjZGVmZ2hpamtsbW5v", 1);
+    assert_eq!(
+        server_upgrade(&request).await.err(),
         Some(Error::InvalidUpgradeRequest)
     );
+}
+
+#[tokio::test]
+async fn server_refuses_invalid_websocket_upgrade_requests() {
+    for (case, valid, invalid) in [
+        ("request method", "GET ", "POST "),
+        ("HTTP version", "HTTP/1.1", "HTTP/1.0"),
+        ("missing Host", "Host: localhost\r\n", ""),
+        ("missing Upgrade", "Upgrade: websocket\r\n", ""),
+        ("missing Connection", "Connection: Upgrade\r\n", ""),
+        (
+            "WebSocket version",
+            "Sec-WebSocket-Version: 13",
+            "Sec-WebSocket-Version: 12",
+        ),
+        (
+            "invalid key alphabet",
+            RFC_SAMPLE_KEY,
+            "dGhlIHNhbXBsZSBub25j_Q==",
+        ),
+    ] {
+        let request = VALID_UPGRADE_REQUEST.replacen(valid, invalid, 1);
+        assert_eq!(
+            server_upgrade(&request).await.err(),
+            Some(Error::InvalidUpgradeRequest),
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn server_requires_the_bearer_authorization_scheme() {
+    let request = VALID_UPGRADE_REQUEST.replacen("Bearer ", "Basic ", 1);
+    assert_eq!(
+        server_upgrade(&request).await.err(),
+        Some(Error::InvalidBearerToken)
+    );
+}
+
+#[test]
+fn client_authorization_accepts_a_token_at_the_limit_and_rejects_larger_tokens() {
+    let limit = 32 * 1024;
+    let at_limit = SensitiveString::new("a".repeat(limit));
+    assert_eq!(
+        authorization(&at_limit).map(|header| header.as_bytes().len()),
+        Ok(32_775)
+    );
+
+    let over_limit = SensitiveString::new("a".repeat(limit + 1));
+    assert_eq!(
+        authorization(&over_limit).err(),
+        Some(Error::InvalidBearerToken)
+    );
+}
+
+async fn server_upgrade(request: &str) -> Result<AcceptedWebSocket, Error> {
+    let (mut peer, server) = duplex(4096);
+    peer.write_all(request.as_bytes()).await.unwrap();
+    accept(server).await
 }
 
 async fn client_upgrade(

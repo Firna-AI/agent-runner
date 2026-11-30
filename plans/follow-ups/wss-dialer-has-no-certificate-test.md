@@ -31,6 +31,5 @@
 - **Previous examples:** Commit `a17f0f0` added tests of the WebSocket upgrade checks, among them the check of the handshake proof of the server.
 - **Related:**
   - `plans/follow-ups/update-feed-repeats-the-tls-setup.md`: same code. When the feed uses the setup of `tls.rs`, this test also covers the trust roots of the feed.
-  - `plans/follow-ups/no-mutation-pass-for-security-checks.md`: same purpose. Its pass finds security checks with no test in `runner-transport`, but it does not cover `tls.rs`.
 - **Recommendation:** A. It checks the certificate and the token boundary through the entry point that callers use.
 - **Action:** fix after merge, apply A, because certificate verification is in place, and the test needs a local TLS fixture and test certificates first.

@@ -136,25 +136,22 @@ Three events carry the file reports of each root:
 ## Changed files of a turn
 
 - At the start of each turn, the runner records the state of each Git
-  root. The `files` of `turn.completed` list each file that the turn
-  changed, with `rootId`, `path`, optional `previousPath`, `change`,
-  `added`, and `removed`.
+  root in a turn checkpoint. The `files` of `turn.completed` list each
+  file that the turn changed, with `rootId`, `path`, optional
+  `previousPath`, `change`, `added`, and `removed`.
 - The list keeps at most 200 unique paths, and its JSON array holds at
   most 256 KiB after display text is masked. The runner keeps the first
   entry for each root and path. Entries stay whole.
   `omittedFileCount` counts unique changed paths left out.
-- `filesUnavailable: true` says that the runner cannot tell which files
-  the turn changed. With the mark, `files` is empty and
-  `omittedFileCount` is 0. Without the mark, the field is absent, and an
-  empty list means no change.
-- The mark comes in these cases:
-  - a failed read
-  - a restart that ends a started turn
-  - a runner with no Git root
-  - a read that takes more than 10 seconds
+- `filesUnavailable: true` means `turn.completed` carries no result
+  from a successful checkpoint read. With the mark, `files` is empty
+  and `omittedFileCount` is 0. With a checkpoint result, the field is
+  absent. An empty `files` list and an `omittedFileCount` of 0 then
+  mean the checkpoint read found no file changes.
+- A checkpoint read has a 10-second time limit.
 - The mark never changes the state of the end.
-- A stopped turn also lists its files. The runner reads them after the
-  agent process exits.
+- When a stopped turn whose agent ran reports changed files, the runner
+  reads them after the agent process exits.
 
 ## Reads and diffs
 

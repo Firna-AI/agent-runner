@@ -42,7 +42,7 @@ pub(crate) struct ThreadRecord {
     pub(crate) agent: Option<Agent>,
     pub(crate) instructions: Option<String>,
     pub(crate) conversation: Option<Conversation>,
-    pub(crate) read_notices: BTreeMap<NoticeId, PositiveCount>,
+    pub(super) read_notices: BTreeMap<NoticeId, PositiveCount>,
     pub(crate) child_of: Option<TurnContext>,
     pub(crate) turns: BTreeMap<TurnId, TurnRecord>,
 }

@@ -1,6 +1,6 @@
 //! Route commands to independent turn workers and ordered service jobs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::future::pending;
 use std::sync::Arc;
 
@@ -160,7 +160,6 @@ impl Engine {
     pub(super) fn start(
         &mut self,
         request: AgentStart,
-        read: BTreeSet<runner_protocol::ids::NoticeId>,
         negotiated: Arc<Negotiated>,
     ) -> Result<(), Error> {
         let turn = request.turn.clone();
@@ -178,7 +177,6 @@ impl Engine {
         let worker = TurnWorker {
             shared: self.shared.clone(),
             request,
-            read,
             negotiated,
             stop: cancelled,
             commands: work,

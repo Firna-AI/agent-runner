@@ -60,14 +60,10 @@ struct PendingInput {
 }
 
 impl Inputs {
-    pub(super) fn new(
-        read: BTreeSet<NoticeId>,
-        initial: &mut AgentInput,
-        intake: Arc<Intake>,
-    ) -> Self {
+    pub(super) fn new(initial: &mut AgentInput, intake: Arc<Intake>) -> Self {
         let mut state = Self {
             intake,
-            seen_notices: read,
+            seen_notices: BTreeSet::new(),
             offered_notices: BTreeSet::new(),
             queue: VecDeque::new(),
             offering: false,

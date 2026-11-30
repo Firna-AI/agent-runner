@@ -1,11 +1,10 @@
 //! Validate a new turn and save its identity before handing it to a driver.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use runner_protocol::ids::{CommandId, MessageId, NoticeId};
+use runner_protocol::ids::{CommandId, MessageId};
 use runner_protocol::turn_events::TurnContext;
-use runner_protocol::turns::{Agent, McpServer, TurnCommand};
+use runner_protocol::turns::{Agent, McpServer, Notice, TurnCommand};
 
 use crate::agent::{AgentInput, AgentStart, Conversation};
 use crate::error::{AgentError, DiskError, Error};
@@ -24,7 +23,7 @@ const MIN_MCP_SECRET_SCALARS: usize = 8;
 struct Saved {
     instructions: Option<String>,
     conversation: Option<Conversation>,
-    read: BTreeSet<NoticeId>,
+    notices: Vec<Notice>,
 }
 
 enum Admission {
@@ -39,7 +38,7 @@ impl Shared {
         mut command: TurnCommand,
         negotiated: &Negotiated,
         resolved_attachments: ResolvedAttachments,
-    ) -> Result<Option<(AgentStart, BTreeSet<NoticeId>)>, Error> {
+    ) -> Result<Option<AgentStart>, Error> {
         let turn = TurnContext {
             thread_id: command.thread_id.clone(),
             turn_id: command.turn_id.clone(),
@@ -82,6 +81,7 @@ impl Shared {
                 message.clone(),
                 instructions,
                 attachment_missing,
+                command.notices.take().unwrap_or_default(),
             )
             .await
         {
@@ -121,7 +121,7 @@ impl Shared {
             )
             .await?;
         }
-        let request = AgentStart {
+        Ok(Some(AgentStart {
             turn,
             choice: command.choice,
             instructions: saved.instructions,
@@ -129,7 +129,7 @@ impl Shared {
             initial: AgentInput {
                 message: Some(command.message),
                 attachments: resolved_attachments.unwrap_or_default(),
-                notices: command.notices.unwrap_or_default(),
+                notices: saved.notices,
                 ..Default::default()
             },
             commit_author: command.commit_author,
@@ -139,8 +139,7 @@ impl Shared {
             credential: command.credential,
             settings: Arc::new(self.settings.agents.clone()),
             skill_directory: None,
-        };
-        Ok(Some((request, saved.read)))
+        }))
     }
 
     pub(super) async fn screen_turn(
@@ -182,6 +181,7 @@ impl Shared {
         message: MessageId,
         instructions: Option<String>,
         attachment_missing: bool,
+        notices: Vec<Notice>,
     ) -> Result<Admission, Error> {
         self.journal
             .edit(move |state| {
@@ -190,7 +190,7 @@ impl Shared {
                 }
                 let thread = state
                     .threads
-                    .entry(turn.thread_id)
+                    .entry(turn.thread_id.clone())
                     .or_insert_with(|| ThreadRecord::new(None, None));
                 if thread.agent.is_some_and(|saved| saved != agent) {
                     return Ok(Change::Skip(Admission::Deny(Failure::AgentMismatch)));
@@ -219,7 +219,7 @@ impl Shared {
                 Ok(Change::Save(Admission::Start(Saved {
                     conversation: thread.conversation.clone(),
                     instructions: thread.instructions.clone(),
-                    read: thread.read_notices.keys().cloned().collect(),
+                    notices: state.unread_notices(&turn.thread_id, notices),
                 })))
             })
             .await

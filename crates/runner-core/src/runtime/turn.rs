@@ -1,11 +1,9 @@
 //! One cancellable driver session for an accepted turn.
 
-use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
 use runner_protocol::events::{BuiltinEvent, Event};
-use runner_protocol::ids::NoticeId;
 use runner_protocol::turn_events::{TurnContext, TurnStarted};
 use runner_protocol::turns::AgentChoice;
 use tokio::sync::{mpsc, watch};
@@ -28,7 +26,6 @@ use super::steering::{Inputs, Steered, Steering};
 pub(super) struct TurnWorker {
     pub(super) shared: Arc<Shared>,
     pub(super) request: AgentStart,
-    pub(super) read: BTreeSet<NoticeId>,
     pub(super) negotiated: Arc<Negotiated>,
     pub(super) stop: watch::Receiver<bool>,
     pub(super) commands: mpsc::UnboundedReceiver<Steered>,
@@ -44,7 +41,7 @@ impl TurnWorker {
             .initial
             .notices
             .retain(|note| filter.identity(note.id.as_str()).is_ok());
-        let inputs = Inputs::new(self.read, &mut self.request.initial, self.intake.clone());
+        let inputs = Inputs::new(&mut self.request.initial, self.intake.clone());
         let start = ExtensionStart {
             turn: turn.clone(),
             choice: choice.clone(),

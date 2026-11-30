@@ -21,6 +21,10 @@ mod turn;
 mod update;
 mod update_jobs;
 
+#[cfg(test)]
+#[path = "_tests_/prepare_tests.rs"]
+mod prepare_tests;
+
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::PathBuf;

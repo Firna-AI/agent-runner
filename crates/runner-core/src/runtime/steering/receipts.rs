@@ -2,10 +2,8 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::ids::{CommandId, MessageId, NoticeId};
-use runner_protocol::turn_events::{NoticeRead, TurnContext};
-use runner_protocol::wire::PositiveCount;
+use runner_protocol::turn_events::TurnContext;
 
 use crate::error::Error;
 use crate::state::Change;
@@ -140,23 +138,7 @@ async fn save_receipt(
                 open.messages.push(message);
             }
             for notice_id in notes {
-                if !state.has_read_notice(&turn.thread_id, &notice_id) {
-                    state.try_append(
-                        Event::Builtin(BuiltinEvent::NoticeRead(NoticeRead {
-                            turn: turn.clone(),
-                            notice_ids: vec![notice_id.clone()],
-                        })),
-                        now,
-                    )?;
-                    let record = state
-                        .threads
-                        .get_mut(&turn.thread_id)
-                        .ok_or(Error::InvalidState)?;
-                    record
-                        .read_notices
-                        .insert(notice_id, PositiveCount::new(state.last_event.get())?);
-                    changed = true;
-                }
+                changed |= state.record_notice_read(&turn, notice_id, now)?;
             }
             Ok(if changed {
                 Change::Save(())

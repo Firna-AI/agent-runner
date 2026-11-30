@@ -61,7 +61,7 @@ impl Engine {
                 if invalid_author {
                     command.commit_author = None;
                 }
-                if let Some((request, read)) = self
+                if let Some(request) = self
                     .shared
                     .prepare(*command, &negotiated, files.attachments)
                     .await?
@@ -76,7 +76,7 @@ impl Engine {
                             )
                             .await?;
                     }
-                    self.start(request, read, negotiated)?;
+                    self.start(request, negotiated)?;
                 }
             }
             BuiltinCommand::Stop(command) => return self.stop(command).await,

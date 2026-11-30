@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
+use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::ids::{NoticeId, ThreadId, TurnId};
-use runner_protocol::turn_events::TurnContext;
-use runner_protocol::wire::{Count, PositiveCount};
+use runner_protocol::turn_events::{NoticeRead, TurnContext};
+use runner_protocol::turns::Notice;
+use runner_protocol::wire::{Count, PositiveCount, Timestamp};
 
 use crate::error::Error;
 
@@ -60,7 +62,43 @@ impl State {
             ))
     }
 
-    pub(crate) fn has_read_notice(&self, thread: &ThreadId, notice: &NoticeId) -> bool {
+    /// Keep the command's notes that have no saved or still-pinned read receipt.
+    pub(crate) fn unread_notices(
+        &self,
+        thread: &ThreadId,
+        mut notices: Vec<Notice>,
+    ) -> Vec<Notice> {
+        notices.retain(|note| !self.has_read_notice(thread, &note.id));
+        notices
+    }
+
+    /// Append a read receipt once and keep its event number until confirmation.
+    pub(crate) fn record_notice_read(
+        &mut self,
+        turn: &TurnContext,
+        notice: NoticeId,
+        at: Timestamp,
+    ) -> Result<bool, Error> {
+        if self.has_read_notice(&turn.thread_id, &notice) {
+            return Ok(false);
+        }
+        self.try_append(
+            Event::Builtin(BuiltinEvent::NoticeRead(NoticeRead {
+                turn: turn.clone(),
+                notice_ids: vec![notice.clone()],
+            })),
+            at,
+        )?;
+        let number = PositiveCount::new(self.last_event.get())?;
+        self.threads
+            .get_mut(&turn.thread_id)
+            .ok_or(Error::InvalidState)?
+            .read_notices
+            .insert(notice, number);
+        Ok(true)
+    }
+
+    fn has_read_notice(&self, thread: &ThreadId, notice: &NoticeId) -> bool {
         self.threads
             .get(thread)
             .is_some_and(|record| record.read_notices.contains_key(notice))

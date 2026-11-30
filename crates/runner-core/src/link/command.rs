@@ -1,6 +1,7 @@
 //! Typed command identity and minimal recovery for an unreadable turn.
 
 use std::borrow::Cow;
+use std::mem;
 use std::sync::Arc;
 
 use runner_protocol::codec::Message;
@@ -139,8 +140,8 @@ impl IncomingCommand {
             _ => return,
         };
         if let Some(notices) = notices.filter(|notes| !notes.is_empty()) {
-            journal
-                .inspect(|state| notices.retain(|note| !state.has_read_notice(thread, &note.id)))
+            *notices = journal
+                .inspect(|state| state.unread_notices(thread, mem::take(notices)))
                 .await;
         }
     }

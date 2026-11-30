@@ -13,7 +13,7 @@ pub(super) fn clean(event: &mut Event, mask: &dyn Fn(&str) -> String) -> Result<
         if let Event::Extension(event) = event {
             let source = Value::Object(event.fields().fields().clone());
             if let Value::Object(fields) = opaque(source, mask, false) {
-                *event = ExtensionEvent::new(event.message_type.clone(), JsonObject::new(fields))?;
+                *event = ExtensionEvent::new(event.message_type.clone(), JsonObject::new(fields)?)?;
             }
         }
         return Ok(());
@@ -34,7 +34,7 @@ pub(super) fn clean(event: &mut Event, mask: &dyn Fn(&str) -> String) -> Result<
             if mask(event.name.as_str()) != event.name.as_str() {
                 return Err(Error::Identity);
             }
-            event.input = object(std::mem::take(&mut event.input), mask);
+            event.input = object(std::mem::take(&mut event.input), mask)?;
         }
         BuiltinEvent::ToolUpdated(event) => {
             event.tool.name = mask(&event.tool.name);
@@ -133,15 +133,18 @@ fn changed(file: &mut ChangedFile, mask: &dyn Fn(&str) -> String) {
     }
 }
 
-pub(super) fn object(input: JsonObject, mask: &dyn Fn(&str) -> String) -> JsonObject {
-    JsonObject::new(
+pub(super) fn object(
+    input: JsonObject,
+    mask: &dyn Fn(&str) -> String,
+) -> Result<JsonObject, Error> {
+    Ok(JsonObject::new(
         input
             .fields()
             .clone()
             .into_iter()
             .map(|(name, value)| (mask(&name), opaque(value, mask, true)))
             .collect(),
-    )
+    )?)
 }
 
 fn opaque(value: Value, mask: &dyn Fn(&str) -> String, mask_scalars: bool) -> Value {

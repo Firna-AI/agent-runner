@@ -339,6 +339,13 @@ the item goes in the commit that applies it.
 Item 22 closed earlier: finding 446 wrote its option A into
 `docs/updates.md`.
 
+- **Tool replies at zero budget, A.** The user chose to exempt
+  `tool.result`, `secret.grant`, and `secret.deny`. Each answers a request
+  the runner started, so its open requests bound those replies.
+- **Older unsafe opaque integers, A.** The user chose strict loading.
+  The runner and receiver have never been released, so no state file or
+  receipt store outside this branch needs a migration for those values.
+
 ### Decisions of 29 November 2026
 
 The user answered three review items on 29 November 2026:
@@ -378,6 +385,8 @@ The user answered three review items on 29 November 2026:
 - My call, 30 November 2026: Use separate thread locks for turn ends and
   note receipts so Stop can bypass a stalled note. A cumulative duplicate
   confirmation waits for the commands already admitted on the connection.
+  Reserve budget before acquiring these locks so the receiver can still read
+  grants while a sender waits. A refused send returns its reserved slot.
 
 ### Crates
 
@@ -405,6 +414,14 @@ The dependency direction: `runner-cli -> runner-core -> runner-protocol`,
 depends on `runner-core`.
 
 ### Protocol
+
+- My calls, 30 November 2026. Use `CapabilityNotAccepted` for a command
+  that requires a capability absent from `welcome`. The same error covers
+  an unoffered capability. Offer 32 command slots across connections, as
+  the first inbox did. The runner advertises free slots in `hello`, and
+  `welcome` echoes the offer to activate connection-local grants. This
+  preserves the handshake directions and lets older peers connect. Close
+  a connection that exceeds its allowance to keep the queue bounded.
 
 - One JSON message per frame. `hello` from the runner carries the protocol
   version, capabilities, the runner ID, and the process-start ID.
@@ -958,8 +975,10 @@ Apply the answers of 30 November 2026. Four workspaces branch from the
 primary branch and merge back. Each applied item deletes its follow-up
 item in the same commit.
 
-- [x] Stream and replay: items 10, 12, 13, and 15. Branch: `calummoore/answers-stream-and-replay-bcpg`.
-- [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
+- [x] Stream and replay: items 10, 12, 13, and 15.
+      Branch: `calummoore/answers-stream-and-replay-bcpg`.
+- [x] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
+      Branch: `calummoore/answers-commands-and-wire-rules-jagm`.
 - [x] Credentials and secrets: items 9, 14, and 23, and close item 21.
       Branch: `calummoore/sidecar-credential-gateway-knml`.
 - [x] Reports, docs, and tests: items 17, 18, 19, and 20.

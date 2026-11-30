@@ -25,6 +25,9 @@ pub enum Error {
     /// The connection sent a message outside the runner-to-backend direction.
     #[error("[runner-receiver] unexpected message after welcome")]
     UnexpectedMessage,
+    /// A runner grant would overflow the connection's command budget.
+    #[error("[runner-receiver] invalid command budget grant")]
+    InvalidCommandBudget,
     /// A malformed message could not be tied to a numbered event.
     #[error("[runner-receiver] could not read the numbered event identity")]
     UnreadableEvent,
@@ -39,9 +42,9 @@ pub enum Error {
         /// The last contiguous receipt.
         confirmed_through: u64,
     },
-    /// The command requires a capability absent from the hello.
-    #[error("[runner-receiver] runner did not offer the command capability")]
-    CapabilityNotOffered,
+    /// The command requires a capability absent from the welcome.
+    #[error("[runner-receiver] command capability was not accepted")]
+    CapabilityNotAccepted,
     /// The command belongs to an extension that this connection did not accept.
     #[error("[runner-receiver] command extension was not negotiated")]
     ExtensionNotActive,

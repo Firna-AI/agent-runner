@@ -1,5 +1,6 @@
 //! The backend handshake and ordered receipt loop for one connection.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use runner_protocol::codec::Message;
@@ -127,22 +128,56 @@ async fn run(
     output: &mpsc::Sender<Result<Received, Error>>,
     pending_repairs: Vec<ReportRefresh>,
 ) -> Result<(), Error> {
-    for repair in pending_repairs {
-        send_repair(connection, repair).await?;
-    }
+    let mut repairs: VecDeque<_> = pending_repairs
+        .into_iter()
+        .filter(|repair| report_enabled(&repair.report, &connection.welcome))
+        .collect();
+    let mut recheck_repairs = false;
     loop {
-        let Ok(slot) = connection.while_open(output.reserve()).await? else {
-            return Ok(());
+        let frame = tokio::select! {
+            biased;
+            permit = connection.reserve_command(), if !repairs.is_empty() => {
+                let permit = permit?;
+                if recheck_repairs {
+                    let current = connection.while_open(connection.store.load_stream(
+                        &connection.hello.runner_id,
+                        &connection.hello.stream_id,
+                    )).await??;
+                    repairs.retain(|repair| current.pending_repairs.contains(repair));
+                    recheck_repairs = false;
+                }
+                let Some(repair) = repairs.pop_front() else { continue };
+                let command = Message::Command(Command::Builtin(BuiltinCommand::ReportRefresh(repair)));
+                connection.send_reserved(&command, permit).await?;
+                continue;
+            }
+            frame = connection.receive() => {
+                recheck_repairs |= !repairs.is_empty();
+                frame?
+            }
         };
-        let Some(frame) = connection.receive().await? else {
+        let Some(frame) = frame else {
             return Ok(());
         };
         let event = match Incoming::decode(&frame, &connection.welcome)? {
             Incoming::Reply(reply) => {
-                slot.send(Ok(Received::Reply(reply)));
+                if connection
+                    .while_open(output.send(Ok(Received::Reply(reply))))
+                    .await?
+                    .is_err()
+                {
+                    return Ok(());
+                }
                 continue;
             }
             Incoming::Event(event) => event,
+            Incoming::CommandBudget(commands) => {
+                connection.renew_commands(commands)?;
+                continue;
+            }
+        };
+        let Ok(slot) = connection.while_open(output.reserve()).await? else {
+            return Ok(());
         };
         let locks = match event.answer() {
             Some((thread, answer)) => Some((connection.thread_commands(thread).await, answer)),
@@ -179,8 +214,11 @@ async fn run(
                     slot.send(Ok(Received::Event(delivery)));
                 }
                 confirm(connection, cursor).await?;
-                if let Some(repair) = repair {
-                    send_repair(connection, repair).await?;
+                if let Some(repair) = repair
+                    && report_enabled(&repair.report, &connection.welcome)
+                {
+                    repairs.retain(|pending| pending.report != repair.report);
+                    repairs.push_back(repair);
                 }
             }
         }
@@ -194,15 +232,4 @@ async fn confirm(connection: &Connection, through_event_number: Count) -> Result
             through_event_number,
         }))
         .await
-}
-
-async fn send_repair(connection: &Connection, repair: ReportRefresh) -> Result<(), Error> {
-    if report_enabled(&repair.report, &connection.welcome) {
-        connection
-            .send(&Message::Command(Command::Builtin(
-                BuiltinCommand::ReportRefresh(repair),
-            )))
-            .await?;
-    }
-    Ok(())
 }

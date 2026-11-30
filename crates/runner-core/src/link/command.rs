@@ -1,10 +1,12 @@
 //! Typed command identity and minimal recovery for an unreadable turn.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use runner_protocol::codec::Message;
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
+use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turn_events::TurnContext;
 use runner_transport::Frame;
@@ -14,6 +16,7 @@ use serde_json::value::RawValue;
 use crate::error::Error;
 use crate::state::{GuardKey, Journal};
 
+use super::command_budget::CommandPermit;
 use super::{Inbound, Negotiated};
 
 pub(crate) enum IncomingCommand {
@@ -32,6 +35,7 @@ pub(crate) struct MalformedTurn {
 pub(crate) struct QueuedCommand {
     pub(crate) input: IncomingCommand,
     pub(crate) guards: Vec<Arc<()>>,
+    pub(crate) permit: CommandPermit,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +63,13 @@ struct GatewayHint {
 }
 
 impl IncomingCommand {
+    pub(super) fn uses_command_budget(&self) -> bool {
+        match self {
+            Self::Valid(command) => command.uses_command_budget(),
+            Self::MalformedTurn(_) | Self::Invalid => true,
+        }
+    }
+
     pub(crate) fn from_frame(
         frame: &Frame,
         message: Result<Message, runner_transport::error::Error>,
@@ -74,6 +85,7 @@ impl IncomingCommand {
         self,
         journal: &Journal,
         negotiated: &Arc<Negotiated>,
+        permit: CommandPermit,
     ) -> Result<Inbound, Error> {
         let mut keys = Vec::new();
         match &self {
@@ -109,6 +121,7 @@ impl IncomingCommand {
             QueuedCommand {
                 input: self,
                 guards,
+                permit,
             },
             negotiated.clone(),
         ))
@@ -130,6 +143,13 @@ impl IncomingCommand {
                 .inspect(|state| notices.retain(|note| !state.has_read_notice(thread, &note.id)))
                 .await;
         }
+    }
+}
+
+pub(super) fn repair_frame(frame: Frame) -> Result<Frame, runner_transport::error::Error> {
+    match repair_lone_surrogates(frame.as_bytes()) {
+        Cow::Borrowed(_) => Ok(frame),
+        Cow::Owned(bytes) => Frame::new(bytes),
     }
 }
 

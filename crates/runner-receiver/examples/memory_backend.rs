@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         },
         agents: Vec::new(),
         roots: vec![RootId::new("repo")?],
+        command_budget: None,
         capabilities: Vec::new(),
         extensions: Vec::new(),
     };

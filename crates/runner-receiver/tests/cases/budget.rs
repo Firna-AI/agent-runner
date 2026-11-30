@@ -1,0 +1,190 @@
+//! Command senders and automatic repairs share the connection budget.
+
+use std::future::Future;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Waker};
+
+use runner_receiver::protocol::codec::{self, Message};
+use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
+use runner_receiver::protocol::events::BuiltinEvent;
+use runner_receiver::protocol::ids::{CommandId, ThreadId, TurnId};
+use runner_receiver::protocol::turn_events::TurnContext;
+use runner_receiver::protocol::turns::TurnControl;
+use runner_receiver::protocol::wire::Count;
+use runner_receiver::{Error, MemoryStore, Receiver};
+
+use crate::support::{Accept, bounded, connected, delivery, envelope, hello, pipe};
+
+#[tokio::test]
+async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
+    let hello = hello();
+    let (transport, mut peer) = pipe();
+    let mut offer = serde_json::to_value(Message::Hello(hello.clone())).unwrap();
+    offer["commandBudget"] = 0.into();
+    peer.send_bytes(&serde_json::to_vec(&offer).unwrap()).await;
+    let mut receiver = Receiver::accept(transport, None, Arc::new(MemoryStore::default()), &Accept)
+        .await
+        .unwrap();
+    assert!(matches!(peer.read().await, Some(Message::Welcome(welcome))
+        if welcome.command_budget.map(|count| count.get()) == Some(0)));
+
+    let sender = receiver.commands();
+    let stats = Command::Builtin(BuiltinCommand::StatsRead(CommandIdentity {
+        command_id: CommandId::new("stats").unwrap(),
+    }));
+    let mut send = pin!(sender.send(stats.clone()));
+    assert!(
+        send.as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+
+    let stop = Command::Builtin(BuiltinCommand::Stop(TurnControl {
+        command_id: CommandId::new("stop").unwrap(),
+        thread_id: ThreadId::new("thread").unwrap(),
+        turn_id: TurnId::new("turn").unwrap(),
+    }));
+    bounded(sender.send(stop.clone())).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(stop)));
+
+    peer.send_event_json(
+        &hello,
+        1,
+        r#"{"type":"files.changed","rootId":"repo","revision":2,"changes":[]}"#,
+    )
+    .await;
+    delivery(&mut receiver).await;
+    peer.confirm(&hello, 1).await;
+    peer.send(&envelope(&hello, 2, BuiltinEvent::RunnerReady))
+        .await;
+    delivery(&mut receiver).await;
+    peer.confirm(&hello, 2).await;
+
+    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
+        .await;
+    peer.repair().await;
+    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
+        .await;
+    bounded(send).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(stats)));
+}
+
+#[tokio::test]
+async fn a_complete_report_cancels_a_repair_waiting_for_budget() {
+    let mut hello = hello();
+    hello.command_budget = Some(Count::ZERO);
+    let (mut receiver, mut peer) = connected(Arc::new(MemoryStore::default()), &hello).await;
+    peer.send_event_json(
+        &hello,
+        1,
+        r#"{"type":"files.changed","rootId":"repo","revision":2,"changes":[]}"#,
+    )
+    .await;
+    delivery(&mut receiver).await;
+    peer.confirm(&hello, 1).await;
+    peer.send_event_json(
+        &hello,
+        2,
+        r#"{"type":"files.snapshot","rootId":"repo","report":"tree","revision":3,"partNumber":1,"partCount":1,"entries":[],"omittedEntryCount":0}"#,
+    ).await;
+    delivery(&mut receiver).await;
+    peer.confirm(&hello, 2).await;
+
+    let stats = Command::Builtin(BuiltinCommand::StatsRead(CommandIdentity {
+        command_id: CommandId::new("after-repair").unwrap(),
+    }));
+    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
+        .await;
+    let sender = receiver.commands();
+    let mut send = pin!(sender.send(stats.clone()));
+    let command = tokio::select! {
+        message = peer.read() => message,
+        result = &mut send => {
+            result.unwrap();
+            peer.read().await
+        }
+    };
+    assert_eq!(command, Some(Message::Command(stats)));
+}
+
+#[tokio::test]
+async fn a_cancelled_turn_waiting_for_budget_is_never_registered() {
+    let mut hello = hello();
+    hello.command_budget = Some(Count::ZERO);
+    let store = Arc::new(MemoryStore::default());
+    let (receiver, _peer) = connected(store.clone(), &hello).await;
+    let sender = receiver.commands();
+    {
+        let mut waiting = pin!(sender.send(start_turn()));
+        assert!(
+            waiting
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+    let turn = TurnContext {
+        thread_id: ThreadId::new("thread").unwrap(),
+        turn_id: TurnId::new("turn").unwrap(),
+    };
+    assert_eq!(
+        store
+            .turn_status(&hello.runner_id, &hello.stream_id, &turn)
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn an_ended_turn_returns_its_budget_slot_and_allows_confirmation_while_waiting() {
+    let mut hello = hello();
+    hello.command_budget = Some(Count::ZERO);
+    let (mut receiver, mut peer) = connected(Arc::new(MemoryStore::default()), &hello).await;
+    let sender = receiver.commands();
+    let stop = Command::Builtin(BuiltinCommand::Stop(TurnControl {
+        command_id: CommandId::new("stop").unwrap(),
+        thread_id: ThreadId::new("thread").unwrap(),
+        turn_id: TurnId::new("turn").unwrap(),
+    }));
+    bounded(sender.send(stop.clone())).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(stop.clone())));
+
+    let mut waiting = pin!(sender.send(start_turn()));
+    assert!(
+        waiting
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    peer.send_event_json(&hello, 1, r#"{"type":"turn.failed","threadId":"thread","turnId":"turn","durationMs":0,"error":{"code":"agent_failed","message":"Agent failed."},"userMessageIds":[]}"#).await;
+    peer.confirm(&hello, 1).await;
+    assert_eq!(
+        delivery(&mut receiver).await.ended_turn,
+        Some(TurnContext {
+            thread_id: ThreadId::new("thread").unwrap(),
+            turn_id: TurnId::new("turn").unwrap(),
+        })
+    );
+
+    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
+        .await;
+    assert_eq!(bounded(waiting).await, Err(Error::TurnEnded));
+    let stats = Command::Builtin(BuiltinCommand::StatsRead(CommandIdentity {
+        command_id: CommandId::new("after-refusal").unwrap(),
+    }));
+    bounded(sender.send(stats.clone())).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(stats)));
+    assert_eq!(bounded(sender.send(stop)).await, Err(Error::TurnEnded));
+}
+
+fn start_turn() -> Command {
+    let bytes = br#"{"type":"turn","commandId":"start","threadId":"thread","turnId":"turn",
+      "choice":{"agent":"codex","model":"test","effort":"low","fast":false},
+      "message":{"id":"message","text":"test"},
+      "credential":{"gatewayUrl":"https://example.invalid","token":"example","loginKind":"api-key"}}"#;
+    let Message::Command(command) = codec::decode(bytes).unwrap() else {
+        panic!("expected turn command");
+    };
+    command
+}

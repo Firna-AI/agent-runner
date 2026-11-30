@@ -1,5 +1,6 @@
 //! Secret approvals and backend tools through the runner server.
 
+mod budget;
 mod client;
 mod containment;
 mod lifecycle;

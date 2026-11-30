@@ -48,3 +48,5 @@ These rules apply to a refusal:
   most one open request.
 - When the receiver refuses the replacement too, the repair fails. That
   marker carries `repairFailed: true`, and no new request follows.
+- A stored complete report of a kind ends its repair, whether open or
+  failed. The next refusal of that kind opens a new repair.

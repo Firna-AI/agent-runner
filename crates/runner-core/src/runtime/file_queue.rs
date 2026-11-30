@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 
 use crate::error::Error;
 use crate::file_service::ResolvedAttachment;
-use crate::link::{Negotiated, QueuedCommand};
+use crate::link::{CommandPermit, Negotiated, QueuedCommand};
 
 use super::Shared;
 use super::engine::Engine;
@@ -29,6 +29,7 @@ pub(super) type ResolvedAttachments = Option<Vec<ResolvedAttachment>>;
 pub(super) struct FileInputs {
     pub(super) attachments: ResolvedAttachments,
     pub(super) reservation: Option<ReservedMessage>,
+    pub(super) permit: CommandPermit,
 }
 
 #[derive(Default)]
@@ -61,6 +62,7 @@ impl Engine {
                 guards: command.guards,
                 negotiated,
                 reservation: None,
+                permit: command.permit,
             },
             jobs,
         )
@@ -81,7 +83,7 @@ impl Engine {
                         .is_some_and(|ids| !ids.is_empty())
                         || self.file_queue.waiting.contains_key(&message.thread_id)) =>
             {
-                input.reservation = self.reserve_file_message(message).await?;
+                input.reservation = self.reserve_file_message(message, &input.permit).await?;
             }
             Some(BuiltinCommand::Interrupt(command))
                 if self
@@ -165,6 +167,7 @@ impl FileQueue {
                     .insert(thread.clone(), PendingThread::default());
                 self.running.spawn(async move {
                     shared.put_attachment(part, &input.negotiated).await?;
+                    drop(input.permit);
                     Ok(Completed {
                         thread,
                         input: None,

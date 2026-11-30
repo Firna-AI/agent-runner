@@ -95,6 +95,7 @@ pub(crate) enum Payload {
 pub(crate) enum Incoming {
     Event(IncomingEvent),
     Reply(Reply),
+    CommandBudget(PositiveCount),
 }
 
 #[derive(Deserialize)]
@@ -136,6 +137,7 @@ impl Incoming {
                 },
             },
             Ok(Message::Reply(reply)) => return Ok(Self::Reply(reply)),
+            Ok(Message::CommandBudget(grant)) => return Ok(Self::CommandBudget(grant.commands)),
             Ok(_) => return Err(Error::UnexpectedMessage),
             Err(runner_transport::error::Error::Protocol { source }) => {
                 let reason = match source {

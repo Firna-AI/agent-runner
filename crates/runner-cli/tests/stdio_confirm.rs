@@ -185,6 +185,7 @@ fn welcome(hello: &Hello, through: Count) -> Message {
         capabilities: Vec::new(),
         extensions: Vec::new(),
         tools: Vec::new(),
+        command_budget: None,
     })
 }
 

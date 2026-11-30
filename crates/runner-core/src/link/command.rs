@@ -1,5 +1,7 @@
 //! Typed command identity and minimal recovery for an unreadable turn.
 
+use std::sync::Arc;
+
 use runner_protocol::codec::Message;
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
@@ -8,6 +10,11 @@ use runner_protocol::turn_events::TurnContext;
 use runner_transport::Frame;
 use serde::Deserialize;
 use serde_json::value::RawValue;
+
+use crate::error::Error;
+use crate::state::{GuardKey, Journal};
+
+use super::{Inbound, Negotiated};
 
 pub(crate) enum IncomingCommand {
     Valid(Box<Command>),
@@ -19,6 +26,11 @@ pub(crate) struct MalformedTurn {
     pub(crate) turn: TurnContext,
     pub(crate) command_id: Option<CommandId>,
     pub(crate) token: Option<SensitiveString>,
+}
+
+pub(crate) struct QueuedCommand {
+    pub(crate) input: IncomingCommand,
+    pub(crate) guards: Vec<Arc<()>>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +60,68 @@ impl IncomingCommand {
             Ok(Message::Command(command)) => Self::Valid(Box::new(command)),
             Err(_) => malformed(frame).map_or(Self::Invalid, Self::MalformedTurn),
             Ok(_) => Self::Invalid,
+        }
+    }
+
+    pub(super) fn enqueue(
+        self,
+        journal: &Journal,
+        negotiated: &Arc<Negotiated>,
+    ) -> Result<Inbound, Error> {
+        let mut keys = Vec::new();
+        match &self {
+            Self::Valid(command) => {
+                match &**command {
+                    Command::Builtin(BuiltinCommand::Turn(turn)) => {
+                        keys.push(GuardKey::Turn(turn.thread_id.clone(), turn.turn_id.clone()));
+                        keys.extend(
+                            turn.notices.iter().flatten().map(|note| {
+                                GuardKey::Notice(turn.thread_id.clone(), note.id.clone())
+                            }),
+                        );
+                    }
+                    Command::Builtin(BuiltinCommand::Stop(stop)) => {
+                        keys.push(GuardKey::Turn(stop.thread_id.clone(), stop.turn_id.clone()));
+                    }
+                    Command::Builtin(BuiltinCommand::Notice(command)) => {
+                        keys.extend(command.notices.iter().map(|note| {
+                            GuardKey::Notice(command.thread_id.clone(), note.id.clone())
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+            Self::MalformedTurn(command) => keys.push(GuardKey::Turn(
+                command.turn.thread_id.clone(),
+                command.turn.turn_id.clone(),
+            )),
+            Self::Invalid => {}
+        }
+        let guards = journal.pin_guards(keys)?;
+        Ok(Inbound::Command(
+            QueuedCommand {
+                input: self,
+                guards,
+            },
+            negotiated.clone(),
+        ))
+    }
+
+    pub(crate) async fn retain_unread_notices(&mut self, journal: &Journal) {
+        let Self::Valid(command) = self else { return };
+        let (thread, notices) = match &mut **command {
+            Command::Builtin(BuiltinCommand::Turn(turn)) => {
+                (&turn.thread_id, turn.notices.as_mut())
+            }
+            Command::Builtin(BuiltinCommand::Notice(notice)) => {
+                (&notice.thread_id, Some(&mut notice.notices))
+            }
+            _ => return,
+        };
+        if let Some(notices) = notices.filter(|notes| !notes.is_empty()) {
+            journal
+                .inspect(|state| notices.retain(|note| !state.has_read_notice(thread, &note.id)))
+                .await;
         }
     }
 }

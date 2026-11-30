@@ -38,6 +38,5 @@
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Its option B adds one finalizer after Stop, a place for the revoke call of option B here.
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same code. Its option B reworks `Shared::finish`, a place for the revoke call of option B here.
-  - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. Its option E changes `State::end`, which saves each turn end.
 - **Recommendation:** B. It closes the gap in the normal case with no new backend duty. C can come later on top of B.
 - **Action:** ask the user, because B changes the sidecar rule that refuses each non-gateway route, and it sets the security model of logins.

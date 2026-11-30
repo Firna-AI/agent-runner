@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::error::Error;
 
 use super::budget::bound;
+use super::guards::PendingGuards;
 use super::journal::{Change, Journal};
 use super::records::State;
 
@@ -46,11 +47,15 @@ impl Journal {
         through: Count,
         time: Timestamp,
     ) -> Result<bool, Error> {
+        let pending = self.pending_guards();
         self.reconcile(move |state| {
             if state.stream_id != stream {
                 return Err(Error::Welcome);
             }
             if through < state.confirmed || through > state.last_event {
+                if through > state.last_event {
+                    state.confirm(state.last_event, &pending)?;
+                }
                 state.rotate(
                     StreamId::new(Uuid::new_v4().to_string())?,
                     time,
@@ -58,7 +63,7 @@ impl Journal {
                 )?;
                 return Ok(Change::Save(true));
             }
-            if state.confirm(through)? {
+            if state.confirm(through, &pending)? {
                 Ok(Change::Save(false))
             } else {
                 Ok(Change::Skip(false))
@@ -74,11 +79,12 @@ impl Journal {
         requested: Count,
         sent: Count,
     ) -> Result<(), Error> {
+        let pending = self.pending_guards();
         self.edit(move |state| {
             if state.stream_id != stream || requested > state.last_event {
                 return Err(Error::Confirm);
             }
-            if state.confirm(requested.min(sent))? {
+            if state.confirm(requested.min(sent), &pending)? {
                 Ok(Change::Save(()))
             } else {
                 Ok(Change::Skip(()))
@@ -90,15 +96,16 @@ impl Journal {
 
 impl State {
     fn rotate(&mut self, stream_id: StreamId, time: Timestamp, carry: bool) -> Result<(), Error> {
-        let mut pending = mem::take(&mut self.outbox);
+        let pending = mem::take(&mut self.outbox);
         if !carry {
-            pending.clear();
             self.reports.clear();
         }
+        let old_confirmed = self.confirmed;
         self.stream_id = stream_id;
         self.last_event = Count::ZERO;
         self.confirmed = Count::ZERO;
         self.announce_open_children(time, &pending)?;
+        self.renumber_guards(old_confirmed, self.last_event)?;
         let mut number = self.last_event.get();
         for mut event in pending {
             number += 1;
@@ -110,7 +117,7 @@ impl State {
         Ok(())
     }
 
-    fn confirm(&mut self, through: Count) -> Result<bool, Error> {
+    fn confirm(&mut self, through: Count, pending: &PendingGuards) -> Result<bool, Error> {
         if through > self.last_event {
             return Err(Error::Confirm);
         }
@@ -121,6 +128,8 @@ impl State {
             usize::try_from(through.get() - self.confirmed.get()).or(Err(Error::InvalidState))?;
         self.outbox.drain(..count);
         self.confirmed = through;
+        let guards = pending.0.lock().or(Err(Error::Task))?.clone();
+        self.prune_guards(through, &guards);
         Ok(true)
     }
 

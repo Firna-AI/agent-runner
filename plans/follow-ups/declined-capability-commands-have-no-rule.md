@@ -34,6 +34,5 @@
 - **Previous examples:** Commit `a578cbd` made full refresh replies carry their request ID, so that the receiver can match a reply to its refresh.
 - **Related:**
   - `plans/follow-ups/repairs-end-only-on-matching-replies.md`: same code. `send_repair` already skips a declined kind, so the repairs of that item never get the warning of D.
-  - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. Option D of that item also adds a refusal to `CommandSender::send`, so both changes meet in one function.
 - **Recommendation:** D. Events, extensions, and capability commands then follow one acceptance rule, and each declined command gets an answer that the runner already sends for other commands. The first recommendation was A. C best protects against later drift between the send paths.
 - **Action:** ask the user, because D changes the send rule of `docs/protocol.md:119` from offered to accepted capabilities, and it adds a rejection to `CommandSender`.

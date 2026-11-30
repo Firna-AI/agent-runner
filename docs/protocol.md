@@ -166,8 +166,8 @@ The runner sends each event in an envelope:
   As later sends complete, it applies the rest of the confirmation.
 - A confirmation for a different stream or above the last saved event
   number closes the connection.
-- After a `welcome` in the saved stream's replay range, the runner removes each event through
-  `confirmedThrough`. It then sends each later event in number order, with
+- After a `welcome` in the saved stream's replay range, the runner removes
+  each event through `confirmedThrough`. It sends each later event in order, with
   its first number and payload. If the `welcome` declines an event's
   capability or extension, the runner saves `runner.warning` with code
   `event_withheld` at that event's number and sends the warning in its place.
@@ -215,7 +215,9 @@ and of the subagent threads.
 Each command has `type` and `commandId`. The backend can send a command
 again after a reconnect, with the same `commandId`. A repeated
 `commandId` changes nothing in one runner process. After a restart, the
-turn records keep a resent `turn` or `stop` from acting twice.
+turn records keep a resent `turn` or `stop` from acting twice until the end
+is confirmed. The backend owns retries after it stores the end, as
+[Turns](turns-and-agents.md#turns) describes.
 
 | Command | Fields | Effect |
 | --- | --- | --- |

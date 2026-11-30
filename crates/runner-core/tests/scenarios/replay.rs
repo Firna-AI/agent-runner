@@ -8,7 +8,9 @@ use runner_core::protocol::envelope::EventEnvelope;
 use runner_core::protocol::events::{BuiltinEvent, Event};
 use runner_core::protocol::turn_events::TurnContext;
 use runner_core::{Disk, MemoryDisk, Services};
-use runner_receiver::{MemoryStore, Received, RunnerStore, StoredEvent, ThreadCommand, TurnStatus};
+use runner_receiver::{
+    CommandPreparation, MemoryStore, Received, RunnerStore, StoredEvent, ThreadCommand, TurnStatus,
+};
 
 use crate::support::{Host, bounded, control, read, turn, welcome};
 
@@ -95,7 +97,7 @@ async fn lower_welcome_rotates_and_delivers_the_unconfirmed_suffix_in_order() {
         turn_id: command.turn_id.clone(),
     };
     let store = Arc::new(MemoryStore::default());
-    assert!(
+    assert_eq!(
         store
             .prepare_command(
                 &old.runner_id,
@@ -106,7 +108,8 @@ async fn lower_welcome_rotates_and_delivers_the_unconfirmed_suffix_in_order() {
                 }
             )
             .await
-            .unwrap()
+            .unwrap(),
+        CommandPreparation::Ready
     );
     second
         .send(&Message::Command(Command::Builtin(BuiltinCommand::Stop(

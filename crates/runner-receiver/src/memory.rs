@@ -10,7 +10,9 @@ use runner_protocol::turn_events::TurnContext;
 use crate::delivery::StoredReceipt;
 use crate::error::StoreError;
 use crate::incoming::IncomingEvent;
-use crate::store::{RunnerState, RunnerStore, StoreOutcome, StreamPosition, ThreadCommand};
+use crate::store::{
+    CommandPreparation, RunnerState, RunnerStore, StoreOutcome, StreamPosition, ThreadCommand,
+};
 use crate::turns::TurnStatus;
 
 /// A store that keeps all state and receipts in memory for the life of the process.
@@ -72,7 +74,7 @@ impl RunnerStore for MemoryStore {
         runner: &RunnerId,
         stream: &StreamId,
         command: &ThreadCommand,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<CommandPreparation, StoreError> {
         let mut runners = self.0.lock().or(Err(StoreError))?;
         Ok(runners
             .entry(runner.clone())

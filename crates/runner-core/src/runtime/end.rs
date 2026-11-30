@@ -102,7 +102,7 @@ impl Shared {
         let filter = self.services.filter.clone();
         self.journal
             .edit(move |state| {
-                if state.turn(&turn).is_some() {
+                if state.knows_turn(&turn) {
                     return Ok(Change::Skip(()));
                 }
                 let thread = state
@@ -159,7 +159,7 @@ impl Shared {
         let filter = self.services.filter.clone();
         self.journal
             .edit(move |state| {
-                if matches!(state.turn(&turn), Some(TurnRecord::Ended)) {
+                if state.is_ended(&turn) {
                     return Ok(Change::Skip(()));
                 }
                 for child in state.descendants(&turn).into_iter().rev() {
@@ -213,7 +213,7 @@ impl State {
     ) -> Result<(), Error> {
         let open = match self.turn(&turn) {
             Some(TurnRecord::Open(open)) => open.clone(),
-            Some(TurnRecord::Ended) => return Ok(()),
+            Some(TurnRecord::Ended(_)) => return Ok(()),
             None => OpenTurn::default(),
         };
         let event = end.event(turn.clone(), open.clone(), files, now)?;
@@ -243,7 +243,10 @@ impl State {
             .entry(turn.thread_id)
             .or_insert_with(|| ThreadRecord::new(None, None))
             .turns
-            .insert(turn.turn_id, TurnRecord::Ended);
+            .insert(
+                turn.turn_id,
+                TurnRecord::Ended(PositiveCount::new(self.last_event.get())?),
+            );
         Ok(())
     }
 }

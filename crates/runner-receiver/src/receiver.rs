@@ -144,6 +144,14 @@ async fn run(
             }
             Incoming::Event(event) => event,
         };
+        let locks = match event.ended_thread() {
+            Some(thread) => Some(connection.thread_commands(thread).await),
+            None => None,
+        };
+        let _end = match &locks {
+            Some(locks) => Some(connection.while_open(locks.end.write()).await?),
+            None => None,
+        };
         let received = event.event_number().get();
         let outcome = connection
             .store

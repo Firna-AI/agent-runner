@@ -140,3 +140,65 @@ async fn stopped_parent_ends_nested_children_from_the_inside_out() {
     }
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_duplicate_child_exit_after_confirmation_keeps_one_end() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let store = Arc::new(MemoryStore::default());
+    let mut backend = host.backend(store.clone()).await;
+    ready(&mut backend).await;
+    let command = turn("thread", "parent");
+    send(&backend, BuiltinCommand::Turn(Box::new(command.clone()))).await;
+    let agent = bounded(starts.recv()).await.unwrap().connect();
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    let id = ChildId("child".to_owned());
+    agent.event(AgentEvent::Child(ChildEvent::Started {
+        id: id.clone(),
+        parent: None,
+        choice: choice(),
+        description: None,
+    }));
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::ThreadStarted(_)
+    ));
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    let exit = || {
+        AgentEvent::Child(ChildEvent::Exited {
+            id: id.clone(),
+            error: None,
+        })
+    };
+    agent.event(exit());
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end)
+        if end.turn.thread_id != command.thread_id)
+    );
+    drop(backend);
+    host.allow_reconnect();
+    let mut backend = host.backend(store).await;
+    assert_eq!(backend.welcome().confirmed_through.get(), 7);
+    ready(&mut backend).await;
+
+    agent.event(exit());
+    agent.event(AgentEvent::Output(ReplyOutput::Thinking));
+    let next = event(&mut backend).await;
+    assert!(
+        matches!(&next, BuiltinEvent::TurnThinking(turn) if turn.turn_id == command.turn_id),
+        "got {next:?}"
+    );
+    host.shutdown().await;
+}

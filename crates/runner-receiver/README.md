@@ -35,6 +35,9 @@ source for application processing after a restart and across overlapping
 connections. Apply a multipart file report when its final accepted part
 arrives, using the stored parts of that revision. `EventDelivery::ended_turn`
 identifies the first end, including one recorded by a refusal.
+`CommandSender::send` returns `Error::TurnEnded` for a `turn` or `stop`
+whose end the backend already stored. A `RunnerStore` reports this outcome
+from `prepare_command` using `CommandPreparation::TurnEnded`.
 
 ## Quick Start
 

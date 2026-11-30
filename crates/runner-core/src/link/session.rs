@@ -16,12 +16,12 @@ use crate::error::Error;
 use crate::runtime::Shared;
 use crate::services::{Connected, Connector};
 
-use super::command::IncomingCommand;
+use super::command::{IncomingCommand, QueuedCommand};
 use super::negotiation::{Negotiated, PendingReply, Scope};
 
 pub(crate) enum Inbound {
     Welcome(Arc<Negotiated>),
-    Command(IncomingCommand, Arc<Negotiated>),
+    Command(QueuedCommand, Arc<Negotiated>),
     TimedStats(Arc<Negotiated>, oneshot::Sender<()>),
 }
 
@@ -200,9 +200,8 @@ impl Link {
                     }
                     let command = IncomingCommand::from_frame(&frame, message);
                     if self.shared.receive_command(&command)? {
-                        let _ = self
-                            .engine
-                            .send(Inbound::Command(command, negotiated.clone()));
+                        let inbound = command.enqueue(&self.shared.journal, negotiated)?;
+                        let _ = self.engine.send(inbound);
                     }
                 }
             }

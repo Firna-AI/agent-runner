@@ -30,7 +30,9 @@ pub use error::{Error, StoreError};
 pub use incoming::IncomingEvent;
 pub use memory::MemoryStore;
 pub use receiver::Receiver;
-pub use store::{RunnerState, RunnerStore, StoreOutcome, StreamPosition, ThreadCommand};
+pub use store::{
+    CommandPreparation, RunnerState, RunnerStore, StoreOutcome, StreamPosition, ThreadCommand,
+};
 pub use turns::TurnStatus;
 
 #[cfg(test)]

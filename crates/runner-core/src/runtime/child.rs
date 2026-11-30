@@ -58,19 +58,12 @@ impl Children {
                 }
             }
             ChildEvent::Output { id, output } => {
-                if let Some(turn) = self.0.get(&id) {
-                    let turn_key = turn.clone();
-                    let open = shared
-                        .journal
-                        .inspect(|state| matches!(state.turn(&turn_key), Some(TurnRecord::Open(_))))
-                        .await;
-                    if open {
-                        emit_output(shared, turn, output, &[]).await?;
-                    }
+                if let Some(turn) = self.open(shared, &id).await {
+                    emit_output(shared, turn, output, &[]).await?;
                 }
             }
             ChildEvent::Exited { id, error } => {
-                if let Some(turn) = self.0.get(&id) {
+                if let Some(turn) = self.open(shared, &id).await {
                     let end = error.map_or(End::Finished(None), |error| {
                         End::Failed(Failure::Agent(error))
                     });
@@ -79,6 +72,15 @@ impl Children {
             }
         }
         Ok(())
+    }
+
+    async fn open(&self, shared: &Shared, id: &ChildId) -> Option<&TurnContext> {
+        let turn = self.0.get(id)?;
+        shared
+            .journal
+            .inspect(|state| matches!(state.turn(turn), Some(TurnRecord::Open(_))))
+            .await
+            .then_some(turn)
     }
 }
 

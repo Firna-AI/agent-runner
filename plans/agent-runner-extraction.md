@@ -363,6 +363,17 @@ The user answered three review items on 29 November 2026:
 
 ## Design
 
+### Stream recovery and resend guards
+
+- My call, 30 November 2026: Carry report revisions through a lower cursor
+  rotation so that later full reports follow any carried revisions. Restore
+  the missing start events of open child turns before their carried events.
+- My call, 30 November 2026: Use exit code `75` for a host restart. This
+  gives the saved stream a result distinct from a clean shutdown or failure.
+- My call, 30 November 2026: Recover the guard numbers of version-one state
+  files from the saved outbox. At confirmation, keep the covered identities
+  in memory while commands already received for them finish processing.
+
 ### Crates
 
 My call, 27 November 2026: one Cargo workspace with small crates, as in the
@@ -933,7 +944,7 @@ Apply the answers of 30 November 2026. Four workspaces branch from the
 primary branch and merge back. Each applied item deletes its follow-up
 item in the same commit.
 
-- [ ] Stream and replay: items 10, 12, 13, and 15.
+- [x] Stream and replay: items 10, 12, 13, and 15. Branch: `calummoore/answers-stream-and-replay-bcpg`.
 - [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
 - [ ] Credentials and secrets: items 9, 14, and 23, and close item 21.
 - [ ] Reports, docs, and tests: items 17, 18, 19, and 20.

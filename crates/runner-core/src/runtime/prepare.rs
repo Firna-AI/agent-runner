@@ -162,13 +162,13 @@ impl Shared {
     ) -> Result<Admission, Error> {
         self.journal
             .edit(move |state| {
+                if state.knows_turn(&turn) {
+                    return Ok(Change::Skip(Admission::Skip));
+                }
                 let thread = state
                     .threads
                     .entry(turn.thread_id)
                     .or_insert_with(|| ThreadRecord::new(None, None));
-                if thread.turns.contains_key(&turn.turn_id) {
-                    return Ok(Change::Skip(Admission::Skip));
-                }
                 if thread.agent.is_some_and(|saved| saved != agent) {
                     return Ok(Change::Skip(Admission::Deny(Failure::AgentMismatch)));
                 }
@@ -196,7 +196,7 @@ impl Shared {
                 Ok(Change::Save(Admission::Start(Saved {
                     conversation: thread.conversation.clone(),
                     instructions: thread.instructions.clone(),
-                    read: thread.read_notices.clone(),
+                    read: thread.read_notices.keys().cloned().collect(),
                 })))
             })
             .await

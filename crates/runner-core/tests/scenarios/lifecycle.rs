@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use runner_core::protocol::commands::{BuiltinCommand, CommandIdentity};
+use runner_core::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::ids::CommandId;
@@ -11,7 +11,7 @@ use runner_core::protocol::turns::Agent;
 use runner_core::{
     AgentError, AgentEvent, Conversation, FileDisk, MemoryDisk, ReplyOutput, Services,
 };
-use runner_receiver::MemoryStore;
+use runner_receiver::{Error, MemoryStore, Receiver};
 
 use crate::support::{Call, Host, ScriptedDriver, bounded, control, event, ready, send, turn};
 
@@ -50,13 +50,13 @@ async fn stop_cancels_a_pending_start_and_tombstones_an_unknown_turn() {
     assert!(
         matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end) if end.turn.turn_id == unknown.turn_id && end.state == TurnEndState::Stopped)
     );
-    send(&backend, BuiltinCommand::Turn(Box::new(unknown.clone()))).await;
-    send(
+    assert_ended(&backend, BuiltinCommand::Turn(Box::new(unknown.clone()))).await;
+    assert_ended(
         &backend,
         BuiltinCommand::Stop(control("repeat-stop", &unknown)),
     )
     .await;
-    send(&backend, BuiltinCommand::Turn(Box::new(pending))).await;
+    assert_ended(&backend, BuiltinCommand::Turn(Box::new(pending))).await;
     send(
         &backend,
         BuiltinCommand::StatsRead(CommandIdentity {
@@ -143,8 +143,8 @@ async fn a_restart_stops_unfinished_turns_without_starting_them_and_resumes_the_
     ready(&mut backend).await;
     assert!(starts.try_recv().is_err());
 
-    send(&backend, BuiltinCommand::Turn(Box::new(first))).await;
-    send(&backend, BuiltinCommand::Turn(Box::new(pending))).await;
+    assert_ended(&backend, BuiltinCommand::Turn(Box::new(first))).await;
+    assert_ended(&backend, BuiltinCommand::Turn(Box::new(pending))).await;
     let mut second = turn("thread", "second");
     second.instructions = Some("Substitute instructions".to_owned());
     second.credential.login_kind = LoginKind::Token;
@@ -168,6 +168,13 @@ async fn a_restart_stops_unfinished_turns_without_starting_them_and_resumes_the_
         matches!(event(&mut backend).await, BuiltinEvent::TurnFailed(end) if end.turn.turn_id == second.turn_id && end.error.code.as_str() == "resume_failed")
     );
     host.shutdown().await;
+}
+
+async fn assert_ended(backend: &Receiver, command: BuiltinCommand) {
+    assert_eq!(
+        bounded(backend.commands().send(Command::Builtin(command))).await,
+        Err(Error::TurnEnded)
+    );
 }
 
 #[tokio::test]

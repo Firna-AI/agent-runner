@@ -9,7 +9,6 @@ use runner_protocol::turn_events::TurnContext;
 
 use crate::error::Error;
 use crate::link::{IncomingCommand, Negotiated};
-use crate::state::TurnRecord;
 
 use super::super::Shared;
 use super::super::engine::Engine;
@@ -19,17 +18,22 @@ use super::{FileInputs, ResolvedAttachments};
 
 pub(super) struct Input {
     pub(super) command: IncomingCommand,
+    pub(super) guards: Vec<Arc<()>>,
     pub(super) negotiated: Arc<Negotiated>,
     pub(super) reservation: Option<ReservedMessage>,
 }
 
 impl Input {
     pub(super) async fn dispatch(
-        self,
+        mut self,
         engine: &mut Engine,
         jobs: &ServiceJobs,
         attachments: ResolvedAttachments,
     ) -> Result<(), Error> {
+        let _guards = self.guards;
+        self.command
+            .retain_unread_notices(&engine.shared.journal)
+            .await;
         engine
             .command(
                 self.command,
@@ -79,10 +83,7 @@ impl Input {
             .capabilities
             .contains(&KnownCapability::Attachments)
             || shared.check_turn(turn).is_err()
-            || shared
-                .journal
-                .inspect(|state| matches!(state.turn(turn), Some(TurnRecord::Ended)))
-                .await
+            || shared.journal.inspect(|state| state.is_ended(turn)).await
         {
             return None;
         }

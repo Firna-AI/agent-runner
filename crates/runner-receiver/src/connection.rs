@@ -8,7 +8,7 @@ use runner_protocol::codec::Message;
 use runner_protocol::handshake::{Hello, Welcome};
 use runner_protocol::ids::ThreadId;
 use runner_transport::{Frame, Transport, error};
-use tokio::sync::{Mutex, OwnedMutexGuard, watch};
+use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::error::Error;
 use crate::store::RunnerStore;
@@ -16,10 +16,16 @@ use crate::store::RunnerStore;
 pub(crate) struct Connection {
     transport: Box<dyn Transport>,
     closed: watch::Sender<bool>,
-    command_order: Mutex<BTreeMap<ThreadId, Weak<Mutex<()>>>>,
+    command_order: Mutex<BTreeMap<ThreadId, Weak<ThreadCommands>>>,
     pub(crate) store: Arc<dyn RunnerStore>,
     pub(crate) hello: Arc<Hello>,
     pub(crate) welcome: Arc<Welcome>,
+}
+
+#[derive(Default)]
+pub(crate) struct ThreadCommands {
+    pub(crate) order: Mutex<()>,
+    pub(crate) end: RwLock<()>,
 }
 
 impl Connection {
@@ -43,19 +49,15 @@ impl Connection {
         self.closed.send_replace(true);
     }
 
-    pub(crate) async fn lock_thread_commands(&self, thread: &ThreadId) -> OwnedMutexGuard<()> {
-        let order = {
-            let mut orders = self.command_order.lock().await;
-            if let Some(order) = orders.get(thread).and_then(Weak::upgrade) {
-                order
-            } else {
-                orders.retain(|_, order| order.strong_count() > 0);
-                let order = Arc::new(Mutex::new(()));
-                orders.insert(thread.clone(), Arc::downgrade(&order));
-                order
-            }
-        };
-        order.lock_owned().await
+    pub(crate) async fn thread_commands(&self, thread: &ThreadId) -> Arc<ThreadCommands> {
+        let mut orders = self.command_order.lock().await;
+        if let Some(order) = orders.get(thread).and_then(Weak::upgrade) {
+            return order;
+        }
+        orders.retain(|_, order| order.strong_count() > 0);
+        let order = Arc::new(ThreadCommands::default());
+        orders.insert(thread.clone(), Arc::downgrade(&order));
+        order
     }
 
     pub(crate) async fn while_open<T>(

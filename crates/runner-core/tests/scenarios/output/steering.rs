@@ -13,7 +13,8 @@ use runner_core::{AgentEvent, InputDisposition, MemoryDisk, ReplyOutput, Service
 use runner_receiver::MemoryStore;
 
 use crate::support::{
-    Call, Host, ScriptedDriver, bounded, choice, control, event, ready, send, turn,
+    Call, Host, ScriptedDriver, begin_stdio, bounded, builtin, choice, control, event, ready, send,
+    send_raw, turn,
 };
 
 fn note(id: &str) -> Notice {
@@ -210,14 +211,13 @@ async fn note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur() {
             ..Services::default()
         },
     );
-    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
-    ready(&mut backend).await;
+    let (reader, mut writer) = begin_stdio(&host).await;
     let first_note = note("first");
     let unread_note = note("unread");
     let last_note = note("later");
     let mut command = turn("thread", "notes");
     command.notices = Some(vec![first_note.clone(), unread_note.clone()]);
-    send(&backend, BuiltinCommand::Turn(Box::new(command.clone()))).await;
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(command.clone()))).await;
     let start = bounded(starts.recv()).await.unwrap();
     assert_eq!(
         start.request.initial.notices,
@@ -225,7 +225,7 @@ async fn note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur() {
     );
     let mut agent = start.connect();
     assert!(matches!(
-        event(&mut backend).await,
+        builtin(&*reader).await,
         BuiltinEvent::TurnStarted(_)
     ));
     let notice = NoticeCommand {
@@ -234,8 +234,8 @@ async fn note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur() {
         turn_id: command.turn_id.clone(),
         notices: vec![first_note.clone(), last_note.clone()],
     };
-    send(&backend, BuiltinCommand::Notice(notice.clone())).await;
-    send(&backend, BuiltinCommand::Notice(notice)).await;
+    send_raw(&mut writer, BuiltinCommand::Notice(notice.clone())).await;
+    send_raw(&mut writer, BuiltinCommand::Notice(notice)).await;
     assert!(
         matches!(agent.call().await, Call::Input(input, InputDisposition::Accepted) if input.message.is_none() && input.notices == vec![last_note.clone()])
     );
@@ -251,46 +251,46 @@ async fn note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur() {
     }
     for expected in [&first_note, &last_note] {
         assert!(
-            matches!(event(&mut backend).await, BuiltinEvent::NoticeRead(event) if event.notice_ids == vec![expected.id.clone()])
+            matches!(builtin(&*reader).await, BuiltinEvent::NoticeRead(event) if event.notice_ids == vec![expected.id.clone()])
         );
     }
     agent.event(AgentEvent::Idle);
     assert!(matches!(
-        event(&mut backend).await,
+        builtin(&*reader).await,
         BuiltinEvent::TurnCompleted(_)
     ));
     let mut next = turn("thread", "next-notes");
     next.notices = Some(vec![first_note, unread_note.clone(), last_note]);
-    send(&backend, BuiltinCommand::Turn(Box::new(next.clone()))).await;
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(next.clone()))).await;
     let start = bounded(starts.recv()).await.unwrap();
     assert_eq!(start.request.initial.notices, vec![unread_note.clone()]);
     let mut agent = start.connect();
     assert!(matches!(
-        event(&mut backend).await,
+        builtin(&*reader).await,
         BuiltinEvent::TurnStarted(_)
     ));
     agent.note_on_close(unread_note.id.clone()).await;
-    send(
-        &backend,
+    send_raw(
+        &mut writer,
         BuiltinCommand::Stop(control("stop-with-read-note", &next)),
     )
     .await;
     assert!(
-        matches!(event(&mut backend).await, BuiltinEvent::NoticeRead(event) if event.notice_ids == vec![unread_note.id])
+        matches!(builtin(&*reader).await, BuiltinEvent::NoticeRead(event) if event.notice_ids == vec![unread_note.id])
     );
     assert!(
-        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end) if end.state == TurnEndState::Stopped)
+        matches!(builtin(&*reader).await, BuiltinEvent::TurnCompleted(end) if end.state == TurnEndState::Stopped)
     );
     assert!(matches!(agent.call().await, Call::Close));
-    send(
-        &backend,
+    send_raw(
+        &mut writer,
         BuiltinCommand::StatsRead(CommandIdentity {
             command_id: CommandId::new("note-barrier").unwrap(),
         }),
     )
     .await;
     assert!(matches!(
-        event(&mut backend).await,
+        builtin(&*reader).await,
         BuiltinEvent::StatsUpdated(_)
     ));
     host.shutdown().await;

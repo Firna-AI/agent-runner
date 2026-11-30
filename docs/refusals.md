@@ -29,7 +29,8 @@ These rules apply to a refusal:
   event shows as `unknown`. The marker carries no payload.
 - A confirmed marker advances the cursor, so one bad event never blocks
   the stream. A duplicate gives no second marker.
-- A refused `turn.completed` or `turn.failed` still ends its turn.
+- A refused `turn.completed` or `turn.failed` still ends its known turn.
+  The backend applies the same [command and confirmation rules](turns-and-agents.md#turns).
 - A refused `tool.detail.part` gives a marker with the type `tool.updated`.
 - A late event of a turn that started and ended is not refused. The
   backend stores it in that turn. It never reopens the turn or changes its

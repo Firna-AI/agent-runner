@@ -18,7 +18,8 @@ commands and the events, and the limits.
   The runner makes its ID, unique in the stream. It sends
   `thread.started` with `parentThreadId` and `parentTurnId` first.
 - A subagent thread is read-only. The backend sends it no command. The
-  runner ignores such a command and sends `runner.warning`.
+  runner ignores such a command and sends `runner.warning` while it keeps
+  the thread record. The backend protects the thread after its end is confirmed.
 - Each subagent run is one turn of its thread, with a turn ID that the
   runner makes. It gets exactly one end. The end of a parent turn first
   ends each open turn of its subagent threads.
@@ -57,7 +58,14 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   It keeps the record across a crash and a restart, until the backend
   confirms the end of the turn.
 - A resent `turn` or `stop` that finds the record of its turn starts
-  nothing and sends no second end.
+  nothing and sends no second end. This also applies to commands the runner
+  received before the confirmation and is still processing.
+- The backend keeps the first stored end of each turn. As soon as it
+  stores that end, it refuses new `turn` and `stop` sends for that identity.
+  It sends any already-admitted `turn` or `stop` before confirming the end.
+- After recovery from a lower cursor, the backend uses a fresh turn ID for
+  new work. It retries an earlier turn ID only if its records establish
+  that the turn has no stored end.
 - `stop` closes the agent process of its turn, drops each waiting message
   of the turn, and sends one end with the state `stopped`.
 - A `stop` of a pending turn sends that end at once, with no
@@ -111,8 +119,10 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   after the message.
 - The agent gets the notes of a thread in the order of the backend.
 - The runner sends `notice.read` with the ID of each note that the agent
-  took in, before the end of its turn. A note gets at most one
-  `notice.read`.
+  took in, before the end of its turn. It suppresses retries through the
+  confirmation of `notice.read`, including commands received before that
+  confirmation. The backend removes a note from its retry set as soon as
+  it stores `notice.read`.
 - A note with no `notice.read` at the end of its turn is not read. The
   backend can send it again with a later turn.
 

@@ -10,6 +10,7 @@ use tokio::sync::{Mutex, watch};
 use crate::disk::Disk;
 use crate::error::{DiskError, Error};
 
+use super::guards::{GuardKey, PendingGuards};
 use super::records::State;
 
 pub(crate) enum Change<T> {
@@ -22,6 +23,7 @@ pub(crate) struct Journal(Arc<Inner>);
 
 struct Inner {
     state: Mutex<Committed>,
+    pending_guards: PendingGuards,
     disk: Arc<dyn Disk>,
     changes: watch::Sender<()>,
     reconciled: watch::Sender<bool>,
@@ -48,6 +50,7 @@ impl Journal {
                 state,
                 uncertain: false,
             }),
+            pending_guards: PendingGuards::default(),
             disk,
             changes: watch::Sender::new(()),
             reconciled: watch::Sender::new(false),
@@ -60,6 +63,14 @@ impl Journal {
 
     pub(crate) fn reconciled(&self) -> bool {
         *self.0.reconciled.borrow()
+    }
+
+    pub(crate) fn pin_guards(&self, keys: Vec<GuardKey>) -> Result<Vec<Arc<()>>, Error> {
+        self.0.pending_guards.pin(keys)
+    }
+
+    pub(super) fn pending_guards(&self) -> PendingGuards {
+        self.0.pending_guards.clone()
     }
 
     pub(crate) async fn stream_id(&self) -> StreamId {

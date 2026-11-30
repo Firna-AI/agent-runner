@@ -28,7 +28,13 @@ impl CommandSender {
 
 async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     let stop = matches!(&command, Command::Builtin(BuiltinCommand::Stop(_)));
-    let notice = matches!(&command, Command::Builtin(BuiltinCommand::Notice(_)));
+    let carries_notes = match &command {
+        Command::Builtin(BuiltinCommand::Turn(turn)) => {
+            turn.notices.as_ref().is_some_and(|notes| !notes.is_empty())
+        }
+        Command::Builtin(BuiltinCommand::Notice(notice)) => !notice.notices.is_empty(),
+        _ => false,
+    };
     let target = match &command {
         Command::Builtin(command) => {
             if let Some(capability) = required_capability(command)
@@ -68,11 +74,18 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     {
         return Err(Error::CommandEncoding(source));
     }
-    let _answers = if notice || target.register_turn.is_some() {
-        Some((
-            locks.answers.read().await,
-            connection.pending_resends.read().await,
-        ))
+    let _notes = if carries_notes {
+        Some(locks.notes.read().await)
+    } else {
+        None
+    };
+    let _ends = if target.register_turn.is_some() {
+        Some(locks.ends.read().await)
+    } else {
+        None
+    };
+    let _resend = if carries_notes || target.register_turn.is_some() {
+        Some(connection.track_resend().await)
     } else {
         None
     };

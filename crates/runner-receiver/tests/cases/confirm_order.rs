@@ -1,6 +1,10 @@
 //! Confirmations stay behind commands that passed admission.
 
+use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
 use runner_receiver::protocol::codec::Message;
@@ -21,6 +25,7 @@ use super::turns::{register, turn};
 
 #[derive(Default)]
 struct CommandGate {
+    held: AtomicBool,
     writing: Notify,
     release: Notify,
     received_event: Notify,
@@ -50,7 +55,8 @@ impl Transport for GatedCommand {
             Message::Command(Command::Builtin(
                 BuiltinCommand::Stop(_) | BuiltinCommand::Notice(_)
             ))
-        ) {
+        ) && !self.gate.held.swap(true, Ordering::Relaxed)
+        {
             self.gate.writing.notify_one();
             self.gate.release.notified().await;
         }
@@ -110,10 +116,46 @@ async fn a_cumulative_duplicate_confirmation_waits_for_a_prepared_stop() {
     assert_eq!(delivery(&mut original).await.ended_turn, Some(turn));
     peer.send(&ready).await;
     bounded(gate.received_event.notified()).await;
+    assert_stop_sends(
+        &receiver,
+        &peer,
+        &super::turns::turn("other-thread", "active"),
+    )
+    .await;
     gate.release.notify_one();
 
     assert_eq!(peer.read().await, Some(Message::Command(stop)));
     peer.confirm(&hello, 2).await;
+    assert_eq!(bounded(sending).await.unwrap(), Ok(()));
+}
+
+#[tokio::test]
+async fn stop_bypasses_a_notice_waiting_to_be_confirmed() {
+    let hello = hello();
+    let (mut receiver, mut peer, gate) = gated(Arc::new(MemoryStore::default()), &hello).await;
+    let turn = turn("thread", "notes");
+    register(&receiver, &peer, &turn).await;
+    let id = NoticeId::new("retry").unwrap();
+    let notice = notice(&turn, &id);
+    let commands = receiver.commands();
+    let sent = notice.clone();
+    let sending = tokio::spawn(async move { commands.send(sent).await });
+    bounded(gate.writing.notified()).await;
+    peer.send(&envelope(
+        &hello,
+        1,
+        BuiltinEvent::NoticeRead(NoticeRead {
+            turn: turn.clone(),
+            notice_ids: vec![id],
+        }),
+    ))
+    .await;
+    bounded(gate.received_event.notified()).await;
+    assert_stop_sends(&receiver, &peer, &turn).await;
+    gate.release.notify_one();
+    assert_eq!(peer.read().await, Some(Message::Command(notice)));
+    peer.confirm(&hello, 1).await;
+    assert_eq!(delivery(&mut receiver).await.ended_turn, None);
     assert_eq!(bounded(sending).await.unwrap(), Ok(()));
 }
 
@@ -124,15 +166,7 @@ async fn a_note_confirmation_waits_for_an_already_prepared_notice() {
     let turn = turn("thread", "notes");
     register(&receiver, &peer, &turn).await;
     let id = NoticeId::new("retry").unwrap();
-    let notice = Command::Builtin(BuiltinCommand::Notice(NoticeCommand {
-        command_id: CommandId::new("send-note").unwrap(),
-        thread_id: turn.thread_id.clone(),
-        turn_id: turn.turn_id.clone(),
-        notices: vec![Notice {
-            id: id.clone(),
-            text: "Pending note".to_owned(),
-        }],
-    }));
+    let notice = notice(&turn, &id);
     let commands = receiver.commands();
     let sent = notice.clone();
     let sending = tokio::spawn(async move { commands.send(sent).await });
@@ -155,6 +189,31 @@ async fn a_note_confirmation_waits_for_an_already_prepared_notice() {
     assert_eq!(bounded(sending).await.unwrap(), Ok(()));
 }
 
+fn notice(turn: &TurnContext, id: &NoticeId) -> Command {
+    Command::Builtin(BuiltinCommand::Notice(NoticeCommand {
+        command_id: CommandId::new("send-note").unwrap(),
+        thread_id: turn.thread_id.clone(),
+        turn_id: turn.turn_id.clone(),
+        notices: vec![Notice {
+            id: id.clone(),
+            text: "Pending note".to_owned(),
+        }],
+    }))
+}
+
+async fn assert_stop_sends(receiver: &Receiver, peer: &Peer, turn: &TurnContext) {
+    let stop = stop(turn);
+    let commands = receiver.commands();
+    let mut sending = pin!(commands.send(stop.clone()));
+    assert_eq!(
+        sending
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Ok(()))
+    );
+    assert_eq!(peer.read().await, Some(Message::Command(stop)));
+}
+
 async fn gated(store: Arc<MemoryStore>, hello: &Hello) -> (Receiver, Peer, Arc<CommandGate>) {
     let gate = Arc::new(CommandGate::default());
     let (inner, mut peer) = pipe();
@@ -172,7 +231,7 @@ async fn gated(store: Arc<MemoryStore>, hello: &Hello) -> (Receiver, Peer, Arc<C
 
 fn stop(turn: &TurnContext) -> Command {
     Command::Builtin(BuiltinCommand::Stop(TurnControl {
-        command_id: CommandId::new("stop-racing").unwrap(),
+        command_id: CommandId::new(format!("stop-{}", turn.turn_id.as_str())).unwrap(),
         thread_id: turn.thread_id.clone(),
         turn_id: turn.turn_id.clone(),
     }))

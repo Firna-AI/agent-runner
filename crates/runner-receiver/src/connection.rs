@@ -17,7 +17,7 @@ pub(crate) struct Connection {
     transport: Box<dyn Transport>,
     closed: watch::Sender<bool>,
     command_order: Mutex<BTreeMap<ThreadId, Weak<ThreadCommands>>>,
-    pub(crate) pending_resends: RwLock<()>,
+    pending_resends: Mutex<Vec<watch::Receiver<()>>>,
     pub(crate) store: Arc<dyn RunnerStore>,
     pub(crate) hello: Arc<Hello>,
     pub(crate) welcome: Arc<Welcome>,
@@ -26,7 +26,8 @@ pub(crate) struct Connection {
 #[derive(Default)]
 pub(crate) struct ThreadCommands {
     pub(crate) order: Mutex<()>,
-    pub(crate) answers: RwLock<()>,
+    pub(crate) ends: RwLock<()>,
+    pub(crate) notes: RwLock<()>,
 }
 
 impl Connection {
@@ -40,7 +41,7 @@ impl Connection {
             transport,
             closed: watch::Sender::new(false),
             command_order: Mutex::default(),
-            pending_resends: RwLock::default(),
+            pending_resends: Mutex::default(),
             store,
             hello,
             welcome,
@@ -60,6 +61,24 @@ impl Connection {
         let order = Arc::new(ThreadCommands::default());
         orders.insert(thread.clone(), Arc::downgrade(&order));
         order
+    }
+
+    pub(crate) async fn track_resend(&self) -> watch::Sender<()> {
+        let (command, finished) = watch::channel(());
+        let mut pending = self.pending_resends.lock().await;
+        pending.retain(|finished| finished.has_changed().is_ok());
+        pending.push(finished);
+        command
+    }
+
+    pub(crate) async fn wait_for_resends(&self) -> Result<(), Error> {
+        let pending = std::mem::take(&mut *self.pending_resends.lock().await);
+        self.while_open(async move {
+            for mut finished in pending {
+                let _ = finished.changed().await;
+            }
+        })
+        .await
     }
 
     pub(crate) async fn while_open<T>(

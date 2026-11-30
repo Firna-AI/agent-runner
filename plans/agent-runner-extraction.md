@@ -375,9 +375,9 @@ The user answered three review items on 29 November 2026:
   that the previous release can ignore during rollback. Recover missing guard
   numbers from the outbox of older files. Keep covered identities in memory
   while commands already received for them finish processing.
-- My call, 30 November 2026: Use a thread lock for end and note receipt
-  confirmations. A duplicate that confirms later frames also waits for
-  already-admitted resend commands on the connection.
+- My call, 30 November 2026: Use separate thread locks for turn ends and
+  note receipts so Stop can bypass a stalled note. A cumulative duplicate
+  confirmation waits for the commands already admitted on the connection.
 
 ### Crates
 

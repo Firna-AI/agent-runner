@@ -29,6 +29,11 @@ pub struct IncomingEvent {
     pub(crate) payload: Payload,
 }
 
+pub(crate) enum Answer {
+    End,
+    Notice,
+}
+
 impl IncomingEvent {
     /// Borrow the event's stream for storage routing.
     pub fn stream_id(&self) -> &StreamId {
@@ -40,19 +45,30 @@ impl IncomingEvent {
         self.event_number
     }
 
-    pub(crate) fn answered_thread(&self) -> Option<&ThreadId> {
+    pub(crate) fn answer(&self) -> Option<(&ThreadId, Answer)> {
         match &self.payload {
             Payload::Event(envelope) => match &envelope.event {
-                Event::Builtin(BuiltinEvent::TurnCompleted(end)) => Some(&end.turn.thread_id),
-                Event::Builtin(BuiltinEvent::TurnFailed(end)) => Some(&end.turn.thread_id),
-                Event::Builtin(BuiltinEvent::NoticeRead(read)) => Some(&read.turn.thread_id),
+                Event::Builtin(BuiltinEvent::TurnCompleted(end)) => {
+                    Some((&end.turn.thread_id, Answer::End))
+                }
+                Event::Builtin(BuiltinEvent::TurnFailed(end)) => {
+                    Some((&end.turn.thread_id, Answer::End))
+                }
+                Event::Builtin(BuiltinEvent::NoticeRead(read)) => {
+                    Some((&read.turn.thread_id, Answer::Notice))
+                }
                 _ => None,
             },
             Payload::Refused(hints, _) => hints
                 .ended_turn
                 .as_ref()
-                .map(|turn| &turn.thread_id)
-                .or(hints.note_thread.as_ref()),
+                .map(|turn| (&turn.thread_id, Answer::End))
+                .or_else(|| {
+                    hints
+                        .note_thread
+                        .as_ref()
+                        .map(|thread| (thread, Answer::Notice))
+                }),
         }
     }
 

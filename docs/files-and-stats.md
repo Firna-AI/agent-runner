@@ -143,14 +143,15 @@ Three events carry the file reports of each root:
   most 256 KiB after display text is masked. The runner keeps the first
   entry for each root and path. Entries stay whole.
   `omittedFileCount` counts unique changed paths left out.
-- The runner sets `filesUnavailable: true` on `turn.completed` when it
-  has no successful read of the turn checkpoint. With the mark, `files`
-  is empty and `omittedFileCount` is 0. Without the mark, the field is
-  absent, and an empty list means no change.
+- `filesUnavailable: true` means `turn.completed` carries no result
+  from a successful checkpoint read. With the mark, `files` is empty
+  and `omittedFileCount` is 0. With a checkpoint result, the field is
+  absent. An empty `files` list and an `omittedFileCount` of 0 then
+  mean the turn changed no files.
 - A checkpoint read has a 10-second time limit.
 - The mark never changes the state of the end.
-- A stopped turn whose agent ran lists the changed files from a
-  successful checkpoint read after the agent process exits.
+- When a stopped turn whose agent ran reports changed files, the runner
+  reads them after the agent process exits.
 
 ## Reads and diffs
 

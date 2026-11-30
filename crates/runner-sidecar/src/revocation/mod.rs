@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use runner_protocol::wire::Timestamp;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::clock::Clock;
@@ -26,8 +27,38 @@ pub(crate) struct DenyList(Arc<Mutex<Store>>);
 struct Store {
     path: PathBuf,
     _lock: File,
-    entries: BTreeMap<String, Timestamp>,
+    records: RevokedTokens,
     dirty: bool,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct RevokedTokens {
+    entries: BTreeMap<String, Timestamp>,
+    expired_through: Option<Timestamp>,
+}
+
+impl RevokedTokens {
+    fn permits_at(&self, token: &Verified, now: Timestamp) -> bool {
+        let expires_at = token.claims.exp;
+        now < expires_at
+            && self
+                .expired_through
+                .is_none_or(|cutoff| cutoff < expires_at)
+            && !self.entries.contains_key(&token.fingerprint)
+    }
+
+    fn prune(&mut self, now: Timestamp) -> bool {
+        let count = self.entries.len();
+        let expired_through = &mut self.expired_through;
+        self.entries.retain(|_, expiry| {
+            if *expiry <= now {
+                *expired_through = (*expired_through).max(Some(*expiry));
+                return false;
+            }
+            true
+        });
+        self.entries.len() != count
+    }
 }
 
 impl DenyList {
@@ -42,7 +73,7 @@ impl DenyList {
         let store = self.0.lock().await;
         clock
             .now()
-            .is_some_and(|now| permits_at(&store.entries, token, now))
+            .is_some_and(|now| store.records.permits_at(token, now))
     }
 
     pub(crate) async fn revoke(&self, token: Verified) -> Result<(), Error> {
@@ -65,37 +96,42 @@ impl Store {
             .open(lock_path)
             .or(Err(Error::Revocations))?;
         lock.try_lock().or(Err(Error::Revocations))?;
-        let mut entries = read_entries(&path)?;
-        let count = entries.len();
-        entries.retain(|_, expiry| *expiry > now);
+        let mut records = read_records(&path)?;
+        let dirty = records.prune(now);
         Ok(Self {
             path,
             _lock: lock,
-            dirty: entries.len() != count,
-            entries,
+            records,
+            dirty,
         })
     }
 
     fn revoke(&mut self, token: Verified) -> Result<(), Error> {
-        let count = self.entries.len();
-        self.entries.retain(|_, expiry| *expiry > token.checked_at);
-        self.dirty |= self.entries.len() != count;
-        self.dirty |= self
-            .entries
-            .insert(token.fingerprint, token.claims.exp)
-            .is_none();
+        self.dirty |= self.records.prune(token.checked_at);
+        let expiry = token.claims.exp;
+        if self
+            .records
+            .expired_through
+            .is_none_or(|cutoff| cutoff < expiry)
+        {
+            self.dirty |= self
+                .records
+                .entries
+                .insert(token.fingerprint, expiry)
+                .is_none();
+        }
         if self.dirty {
-            replace_json(&self.path, &self.entries).or(Err(Error::Revocations))?;
+            replace_json(&self.path, &self.records).or(Err(Error::Revocations))?;
             self.dirty = false;
         }
         Ok(())
     }
 }
 
-fn read_entries(path: &Path) -> Result<BTreeMap<String, Timestamp>, Error> {
+fn read_records(path: &Path) -> Result<RevokedTokens, Error> {
     let file = match File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(RevokedTokens::default()),
         Err(_) => return Err(Error::Revocations),
     };
     let metadata = file.metadata().or(Err(Error::Revocations))?;
@@ -103,10 +139,6 @@ fn read_entries(path: &Path) -> Result<BTreeMap<String, Timestamp>, Error> {
         return Err(Error::Revocations);
     }
     serde_json::from_reader(BufReader::new(file)).or(Err(Error::Revocations))
-}
-
-fn permits_at(entries: &BTreeMap<String, Timestamp>, token: &Verified, now: Timestamp) -> bool {
-    now < token.claims.exp && !entries.contains_key(&token.fingerprint)
 }
 
 #[cfg(test)]

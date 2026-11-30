@@ -187,7 +187,8 @@ forwards only these routes relative to those bases:
 - The sidecar loads the deny list on restart and drops expired entries
   when it loads or updates the list. The private settings can name a
   writable `revocations_file`. The default appends `.revocations.json`
-  to the settings path. The file holds digests and expiries.
+  to the settings path. The file holds digests, expiries, and the latest
+  pruned expiry. A backward clock step cannot restore a pruned token.
 
 ## Logins
 

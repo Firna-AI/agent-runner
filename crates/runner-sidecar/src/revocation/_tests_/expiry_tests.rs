@@ -12,7 +12,7 @@ use runner_protocol::wire::Timestamp;
 
 use crate::token::{Claims, Keyring, sign};
 
-use super::permits_at;
+use super::RevokedTokens;
 
 #[test]
 fn a_signature_checked_before_expiry_cannot_authorize_after_pruning() {
@@ -34,8 +34,15 @@ fn a_signature_checked_before_expiry_cannot_authorize_after_pruning() {
     let token = sign(&claims, LoginKind::ApiKey, &signing).unwrap();
     let before = Timestamp::from_millis(199).unwrap();
     let valid_signature = keyring.verify(token.expose(), before).unwrap();
-    let mut entries = BTreeMap::from([(valid_signature.fingerprint.clone(), expiry)]);
-    assert!(!permits_at(&entries, &valid_signature, before));
-    entries.retain(|_, expires_at| *expires_at > expiry);
-    assert!(!permits_at(&entries, &valid_signature, expiry));
+    let mut records = RevokedTokens {
+        entries: BTreeMap::from([(valid_signature.fingerprint.clone(), expiry)]),
+        ..Default::default()
+    };
+    assert!(!records.permits_at(&valid_signature, before));
+    assert!(records.prune(expiry));
+    assert!(records.entries.is_empty());
+    assert!(!records.permits_at(&valid_signature, expiry));
+    let saved = serde_json::to_vec(&records).unwrap();
+    let restored: RevokedTokens = serde_json::from_slice(&saved).unwrap();
+    assert!(!restored.permits_at(&valid_signature, before));
 }

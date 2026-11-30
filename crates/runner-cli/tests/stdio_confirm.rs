@@ -94,6 +94,7 @@ async fn exchange_confirmations(channel: HostStdio) -> std::io::Result<()> {
             capabilities: Vec::new(),
             extensions: Vec::new(),
             tools: Vec::new(),
+            command_budget: None,
         }),
     )
     .await?;

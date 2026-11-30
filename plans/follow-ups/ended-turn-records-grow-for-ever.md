@@ -34,7 +34,7 @@
 - **Related:**
   - `plans/follow-ups/lower-backend-cursor-traps-reconnects.md`: options that conflict. A backend restored from an older snapshot can lose the ended statuses that D relies on. So both answers decide what such a backend may send again.
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. `save_receipt` in `crates/runner-core/src/runtime/steering/receipts.rs` writes `read_notices`, a resend guard that options A, D, and E retire.
-  - `plans/follow-ups/declined-capability-commands-have-no-rule.md`: same code. Option D of that item also adds a refusal to `CommandSender::send`, so both changes meet in one function.
+  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md`: same command admission. A Stop for an unknown turn creates a stopped record, and both choices affect the checks before sending it.
   - Options A and D change the restart test that checks `filesUnavailable`. [Changed files of a turn](../../docs/files-and-stats.md#changed-files-of-a-turn)
   - [Turn revocation](../../docs/credential-sidecar.md#turn-revocation) runs before the terminal event. Option E must preserve that order.
   - [`reuse-subagent-child-thread.md`](reuse-subagent-child-thread.md) changes the child thread and turn records whose retention this item covers.

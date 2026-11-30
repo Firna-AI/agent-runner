@@ -1,5 +1,6 @@
 //! Confirmation validation and Stop while durable writes are stalled.
 
+mod budget;
 mod confirmations;
 
 use std::sync::Arc;
@@ -78,6 +79,7 @@ async fn stop_closes_the_agent_through_a_blocked_confirm_and_full_inbox_without_
     let Some(Message::Hello(hello)) = read(&*reader).await else {
         panic!("expected hello")
     };
+    let budget = hello.command_budget.unwrap().get();
     send_wire(&mut writer, welcome(&hello, 0)).await;
     for _ in 0..3 {
         assert!(matches!(read(&*reader).await, Some(Message::Event(_))));
@@ -111,7 +113,7 @@ async fn stop_closes_the_agent_through_a_blocked_confirm_and_full_inbox_without_
         }),
     )
     .await;
-    for index in 0..40 {
+    for index in 0..budget {
         send_raw(
             &mut writer,
             BuiltinCommand::Settings(SettingsCommand {

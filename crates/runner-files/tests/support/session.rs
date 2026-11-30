@@ -83,6 +83,7 @@ impl Session {
                 capabilities: accepted.iter().copied().map(Capability::Known).collect(),
                 extensions: Vec::new(),
                 tools: Vec::new(),
+                command_budget: None,
             }))
             .await;
         session

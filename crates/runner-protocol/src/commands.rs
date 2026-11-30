@@ -68,3 +68,18 @@ pub enum Command {
     /// A command defined by an extension.
     Extension(ExtensionCommand),
 }
+
+impl Command {
+    /// Whether sending this command spends a slot in the runner's budget.
+    pub fn uses_command_budget(&self) -> bool {
+        !matches!(
+            self,
+            Self::Builtin(
+                BuiltinCommand::Stop(_)
+                    | BuiltinCommand::ToolResult(_)
+                    | BuiltinCommand::SecretGrant(_)
+                    | BuiltinCommand::SecretDeny(_)
+            )
+        )
+    }
+}

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::backend_tools::BackendToolOffer;
+use crate::command_budget::CommandBudget;
 use crate::commands::{BuiltinCommand, Command};
 use crate::envelope::{Confirm, EventEnvelope};
 use crate::error::{Error, SizeKind};
@@ -25,6 +26,8 @@ pub enum Message {
     Welcome(Welcome),
     /// The backend's outbox acknowledgment.
     Confirm(Confirm),
+    /// Additional command slots from the runner.
+    CommandBudget(CommandBudget),
     /// A numbered runner event.
     Event(EventEnvelope),
     /// A command from the backend.
@@ -62,6 +65,7 @@ fn decode_tagged(bytes: &[u8], type_name: &str) -> Result<Message, Error> {
             Ok(Message::Welcome(welcome.into_accepted().0))
         }
         "confirm" => Ok(Message::Confirm(decode_json(bytes)?)),
+        "command.budget" => Ok(Message::CommandBudget(decode_json(bytes)?)),
         "event" => decode_event(bytes),
         name if Reply::recognizes(name) => Ok(Message::Reply(decode_json(bytes)?)),
         name if BuiltinCommand::recognizes(name) => {

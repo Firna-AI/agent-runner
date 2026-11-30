@@ -5,15 +5,17 @@ mod receipts;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use runner_protocol::ids::{CommandId, MessageId, NoticeId};
+use runner_protocol::ids::{CommandId, MessageId, NoticeId, ThreadId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::AgentChoice;
 
 use crate::agent::{AgentInput, AgentSession, InputDisposition};
 use crate::error::{AgentError, Error};
+use crate::link::CommandPermit;
 
 use super::Shared;
 use super::end::{End, Failure};
+use super::engine::Engine;
 use super::intake::Intake;
 
 pub(super) enum Steering {
@@ -26,6 +28,7 @@ pub(super) enum Steering {
 pub(super) struct Steered {
     pub(super) command_id: CommandId,
     pub(super) work: Steering,
+    pub(super) permit: CommandPermit,
 }
 
 impl Steered {
@@ -43,12 +46,17 @@ pub(super) struct Inputs {
     intake: Arc<Intake>,
     seen_notices: BTreeSet<NoticeId>,
     offered_notices: BTreeSet<NoticeId>,
-    queue: VecDeque<(CommandId, AgentInput)>,
+    queue: VecDeque<(CommandId, PendingInput)>,
     offering: bool,
-    accepted: BTreeMap<CommandId, AgentInput>,
+    accepted: BTreeMap<CommandId, PendingInput>,
     consumed_messages: BTreeSet<MessageId>,
     awaiting_agent_replies: BTreeSet<MessageId>,
     pub(super) messages: Vec<MessageId>,
+}
+
+struct PendingInput {
+    input: AgentInput,
+    permit: CommandPermit,
 }
 
 impl Inputs {
@@ -113,7 +121,13 @@ impl Inputs {
                     .notices
                     .retain(|note| self.seen_notices.insert(note.id.clone()));
                 if input.message.is_some() || !input.notices.is_empty() {
-                    self.queue.push_back((request.command_id, input));
+                    self.queue.push_back((
+                        request.command_id,
+                        PendingInput {
+                            input,
+                            permit: request.permit,
+                        },
+                    ));
                     return self.feed(shared, turn, session).await;
                 }
             }
@@ -152,7 +166,8 @@ impl Inputs {
         turn: &TurnContext,
         session: &dyn AgentSession,
     ) -> Result<Option<End>, Error> {
-        while let Some((command, input)) = self.queue.front() {
+        while let Some((command, pending)) = self.queue.front() {
+            let input = &pending.input;
             self.offering = true;
             self.offered_notices
                 .extend(input.notices.iter().map(|note| note.id.clone()));
@@ -173,6 +188,45 @@ impl Inputs {
             }
         }
         Ok(None)
+    }
+}
+
+impl Engine {
+    pub(super) async fn settings(
+        &self,
+        thread: ThreadId,
+        choice: AgentChoice,
+        id: CommandId,
+        permit: CommandPermit,
+    ) -> Result<(), Error> {
+        if self.shared.read_only(&thread).await? {
+            return self.shared.read_only_warning(Some(id)).await;
+        }
+        let Some(active) = self.active.get(&thread) else {
+            return Ok(());
+        };
+        let agent = self
+            .shared
+            .journal
+            .inspect(|state| state.threads.get(&thread).and_then(|record| record.agent))
+            .await;
+        if agent.is_some_and(|agent| agent != choice.agent) {
+            return self
+                .shared
+                .warn(
+                    "agent_mismatch",
+                    "The thread belongs to a different agent.",
+                    None,
+                    None,
+                )
+                .await;
+        }
+        let turn = TurnContext {
+            thread_id: thread,
+            turn_id: active.id.clone(),
+        };
+        self.steer(turn, Steering::Settings(choice), id, permit)
+            .await
     }
 }
 

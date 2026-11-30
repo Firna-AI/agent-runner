@@ -21,8 +21,8 @@ impl Inputs {
     ) -> Result<(), Error> {
         self.acknowledge(shared, turn, command, notes).await?;
         if let Some(command) = command
-            && let Some(input) = self.accepted.remove(command)
-            && let Some(message) = input.message
+            && let Some(pending) = self.accepted.remove(command)
+            && let Some(message) = pending.input.message
         {
             self.consumed_messages.insert(message.id);
         }
@@ -54,17 +54,17 @@ impl Inputs {
         if !self.offering || self.queue.front().map(|(id, _)| id) != command {
             return Ok(None);
         }
-        let (command, input) = self.queue.pop_front().ok_or(Error::Task)?;
+        let (command, pending) = self.queue.pop_front().ok_or(Error::Task)?;
         self.offering = false;
         let mut new_message = None;
-        if let Some(message) = &input.message {
+        if let Some(message) = &pending.input.message {
             self.intake.delivered(&command)?;
             if !self.messages.contains(&message.id) {
                 self.messages.push(message.id.clone());
                 new_message = Some(message.id.clone());
             }
         }
-        self.accepted.insert(command, input);
+        self.accepted.insert(command, pending);
         Ok(new_message)
     }
 
@@ -78,17 +78,17 @@ impl Inputs {
         let mut undelivered = Vec::new();
         let mut removed = BTreeSet::new();
         for command in commands {
-            let Some(input) = self.accepted.remove(&command) else {
+            let Some(pending) = self.accepted.remove(&command) else {
                 continue;
             };
-            for note in &input.notices {
+            for note in &pending.input.notices {
                 self.offered_notices.remove(&note.id);
             }
-            if let Some(message) = &input.message {
-                undelivered.push(command.clone());
+            if let Some(message) = &pending.input.message {
+                undelivered.push((command.clone(), pending.permit.clone()));
                 removed.insert(message.id.clone());
             }
-            restored.push_back((command, input));
+            restored.push_back((command, pending));
         }
         if restored.is_empty() {
             return Ok(());
@@ -98,8 +98,9 @@ impl Inputs {
         self.intake.restore(undelivered)?;
         removed.retain(|id| {
             !self.consumed_messages.contains(id)
-                && !self.accepted.values().any(|input| {
-                    input
+                && !self.accepted.values().any(|pending| {
+                    pending
+                        .input
                         .message
                         .as_ref()
                         .is_some_and(|message| &message.id == id)

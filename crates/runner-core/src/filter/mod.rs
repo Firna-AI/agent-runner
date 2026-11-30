@@ -99,9 +99,7 @@ impl OutputFilter {
 
     pub(crate) fn object(&self, object: JsonObject) -> Result<JsonObject, Error> {
         let filter = self.0.lock().or(Err(Error::Task))?;
-        Ok(fields::object(object, &|raw| {
-            text::field(raw, &filter.patterns).shown
-        }))
+        fields::object(object, &|raw| text::field(raw, &filter.patterns).shown)
     }
 
     pub(crate) fn event(&self, event: Event) -> Result<Vec<Event>, Error> {

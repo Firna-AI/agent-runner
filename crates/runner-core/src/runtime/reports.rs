@@ -9,7 +9,7 @@ use runner_protocol::ids::CommandId;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::Error;
-use crate::link::Negotiated;
+use crate::link::{CommandPermit, Negotiated};
 use crate::services::ExtensionStart;
 use crate::state::Change;
 
@@ -26,12 +26,12 @@ pub(super) enum ReportJob {
 
 pub(super) async fn run_jobs(
     shared: Arc<Shared>,
-    mut jobs: mpsc::UnboundedReceiver<ReportJob>,
+    mut jobs: mpsc::UnboundedReceiver<(ReportJob, CommandPermit)>,
     pending: watch::Sender<usize>,
 ) -> Result<(), Error> {
     let mut files = FileRuntime::new(&shared);
     loop {
-        let job = tokio::select! {
+        let (job, permit) = tokio::select! {
             job = jobs.recv() => match job {
                 Some(job) => job,
                 None => return Ok(()),
@@ -41,6 +41,7 @@ pub(super) async fn run_jobs(
                 continue;
             }
         };
+        drop(permit);
         let counts_as_command = !matches!(&job, ReportJob::TimedStats(..));
         match job {
             ReportJob::Initial(negotiated) => {

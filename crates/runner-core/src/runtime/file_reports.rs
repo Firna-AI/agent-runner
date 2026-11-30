@@ -283,7 +283,7 @@ impl Shared {
     }
 }
 
-fn allows_report(target: &RefreshReport, negotiated: &Negotiated) -> bool {
+pub(super) fn allows_report(target: &RefreshReport, negotiated: &Negotiated) -> bool {
     let capability = match target {
         RefreshReport::Ports => KnownCapability::Ports,
         RefreshReport::Skills => KnownCapability::Skills,

@@ -127,14 +127,14 @@ impl Engine {
                 inbound = inbox.recv() => match inbound {
                     Some(Inbound::Welcome(negotiated)) => {
                         idle = None;
-                        jobs.send(ReportJob::Initial(negotiated))?;
+                        jobs.send(ReportJob::Initial(negotiated), Default::default())?;
                     }
-                    Some(Inbound::Command(command, negotiated)) => {
+                    Some(Inbound::Command(command, negotiated, permit)) => {
                         idle = None;
-                        self.order_file_command(command, negotiated, jobs).await?;
+                        self.order_file_command(command, negotiated, jobs, permit).await?;
                     }
                     Some(Inbound::TimedStats(connection, finished)) => {
-                        jobs.queue.send(ReportJob::TimedStats(connection, finished)).or(Err(Error::Task))?;
+                        jobs.queue.send((ReportJob::TimedStats(connection, finished), Default::default())).or(Err(Error::Task))?;
                     }
                     None => return Ok(()),
                 },

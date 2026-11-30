@@ -100,6 +100,7 @@ fn hello(protocol_version: ProtocolVersion) -> Frame {
         },
         agents: Vec::new(),
         roots: Vec::new(),
+        command_budget: None,
         capabilities: Vec::new(),
         extensions: Vec::new(),
     }))

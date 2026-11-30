@@ -64,12 +64,8 @@ impl Reports {
                 let root = self.roots.entry(delta.root_id.clone()).or_default();
                 root.tree.parts.accept_delta(delta)?;
             }
-            BuiltinEvent::PortsUpdated(report) => {
-                Repair::complete(&mut self.ports, report.refresh_command_id.as_ref())
-            }
-            BuiltinEvent::SkillsUpdated(report) => {
-                Repair::complete(&mut self.skills, report.refresh_command_id.as_ref())
-            }
+            BuiltinEvent::PortsUpdated(_) => Repair::complete(&mut self.ports),
+            BuiltinEvent::SkillsUpdated(_) => Repair::complete(&mut self.skills),
             _ => {}
         }
         Ok(())
@@ -123,7 +119,7 @@ impl Reports {
 impl FileReport {
     fn accept_snapshot(&mut self, snapshot: &FileSnapshot) -> Result<(), RefusalReason> {
         if self.parts.accept_snapshot(snapshot)? {
-            Repair::complete(&mut self.repair, snapshot.refresh_command_id.as_ref());
+            Repair::complete(&mut self.repair);
         }
         Ok(())
     }
@@ -142,10 +138,8 @@ impl FileReport {
 }
 
 impl Repair {
-    fn complete(slot: &mut Option<Self>, request: Option<&CommandId>) {
-        if slot.as_ref().is_some_and(|repair| repair.matches(request)) {
-            *slot = None;
-        }
+    fn complete(slot: &mut Option<Self>) {
+        *slot = None;
     }
 
     fn refuse(

@@ -67,6 +67,9 @@ pub enum Error {
     /// The peer did not accept the offered stream or protocol version.
     #[error("[runner-core] invalid welcome")]
     Welcome,
+    /// The backend sent a command without an available slot.
+    #[error("[runner-core] command budget exhausted")]
+    CommandBudget,
     /// The peer acknowledged an event outside the active stream or counter.
     #[error("[runner-core] invalid event confirmation")]
     Confirm,

@@ -64,7 +64,8 @@ impl Shared {
                 input_schema = JsonObject::new(Map::from_iter([(
                     "type".to_owned(),
                     Value::String("object".to_owned()),
-                )]));
+                )]))
+                .or(Err(ToolError::Unavailable))?;
             }
             tools.push(BackendTool {
                 name: tool.name.clone(),

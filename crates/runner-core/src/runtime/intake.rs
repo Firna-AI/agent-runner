@@ -7,6 +7,7 @@ use runner_protocol::turn_events::TurnContext;
 use tokio::sync::{mpsc, watch};
 
 use crate::error::Error;
+use crate::link::CommandPermit;
 use crate::services::FileCheckpoint;
 
 use super::Shared;
@@ -21,7 +22,7 @@ pub(super) struct Intake {
 #[derive(Default)]
 struct State {
     phase: Phase,
-    undelivered: Vec<CommandId>,
+    undelivered: Vec<(CommandId, CommandPermit)>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -54,10 +55,14 @@ impl Intake {
             state.phase = Phase::Closing;
         }
         if state.phase == Phase::Closing {
-            state.undelivered.extend(work.warning_id().cloned());
+            if let Some(id) = work.warning_id().cloned() {
+                state.undelivered.push((id, work.permit));
+            }
             return Ok(true);
         }
-        let message = work.is_message().then(|| work.command_id.clone());
+        let message = work
+            .is_message()
+            .then(|| (work.command_id.clone(), work.permit.clone()));
         if started && self.commands.send(work).is_ok() {
             state.undelivered.extend(message);
             return Ok(true);
@@ -70,11 +75,14 @@ impl Intake {
             .lock()
             .or(Err(Error::Task))?
             .undelivered
-            .retain(|id| id != command);
+            .retain(|(id, _)| id != command);
         Ok(())
     }
 
-    pub(super) fn restore(&self, mut commands: Vec<CommandId>) -> Result<(), Error> {
+    pub(super) fn restore(
+        &self,
+        mut commands: Vec<(CommandId, CommandPermit)>,
+    ) -> Result<(), Error> {
         let mut state = self.state.lock().or(Err(Error::Task))?;
         commands.append(&mut state.undelivered);
         state.undelivered = commands;
@@ -86,6 +94,7 @@ impl Intake {
         command: &CommandId,
         started: bool,
         stopping: bool,
+        permit: &CommandPermit,
     ) -> Result<bool, Error> {
         let mut state = self.state.lock().or(Err(Error::Task))?;
         if state.phase == Phase::Ended {
@@ -97,7 +106,7 @@ impl Intake {
         if state.phase == Phase::Open && !started {
             return Ok(false);
         }
-        state.undelivered.push(command.clone());
+        state.undelivered.push((command.clone(), permit.clone()));
         Ok(true)
     }
 
@@ -142,7 +151,7 @@ impl Intake {
             state.phase = Phase::Ended;
             std::mem::take(&mut state.undelivered)
         };
-        for command in commands {
+        for (command, _permit) in commands {
             shared.not_running(command).await?;
         }
         Ok(())

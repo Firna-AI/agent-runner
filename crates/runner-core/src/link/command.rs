@@ -1,8 +1,11 @@
 //! Typed command identity and minimal recovery for an unreadable turn.
 
+use std::borrow::Cow;
+
 use runner_protocol::codec::Message;
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
+use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turn_events::TurnContext;
 use runner_transport::Frame;
@@ -47,6 +50,13 @@ struct GatewayHint {
 }
 
 impl IncomingCommand {
+    pub(super) fn uses_command_budget(&self) -> bool {
+        match self {
+            Self::Valid(command) => command.uses_command_budget(),
+            Self::MalformedTurn(_) | Self::Invalid => true,
+        }
+    }
+
     pub(crate) fn from_frame(
         frame: &Frame,
         message: Result<Message, runner_transport::error::Error>,
@@ -56,6 +66,13 @@ impl IncomingCommand {
             Err(_) => malformed(frame).map_or(Self::Invalid, Self::MalformedTurn),
             Ok(_) => Self::Invalid,
         }
+    }
+}
+
+pub(super) fn repair_frame(frame: Frame) -> Result<Frame, runner_transport::error::Error> {
+    match repair_lone_surrogates(frame.as_bytes()) {
+        Cow::Borrowed(_) => Ok(frame),
+        Cow::Owned(bytes) => Frame::new(bytes),
     }
 }
 

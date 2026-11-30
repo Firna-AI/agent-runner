@@ -126,6 +126,17 @@ fn masks_overlapping_registered_values_as_one_span() {
     );
 }
 
+#[test]
+fn diff_redaction_ranges_preserve_byte_offsets_and_keep_adjacent_matches_separate() {
+    let filter = filter(&["abc", "bcde", "xy", "ted]tail"]);
+    let old = [[0xff; 24].as_slice(), "éabcdexy [redacted]tail".as_bytes()].concat();
+
+    assert_eq!(
+        filter.match_ranges([&old, b"unchanged"]).unwrap(),
+        [vec![26..31, 31..33, 34..48], vec![]]
+    );
+}
+
 fn assert_masks(values: &[&str], chunks: [&str; 3], expected: &str) {
     let filter = filter(values);
     assert_eq!(filter.text(&chunks.concat()).unwrap(), expected);
@@ -167,6 +178,32 @@ fn masks_a_fragment_held_in_chunks_at_reply_or_turn_end() {
             [delta("a", "[redacted]")]
         );
         assert_eq!(filter.event(ending).unwrap(), [expected]);
+    }
+}
+
+#[test]
+fn a_token_suffix_too_short_to_be_masked_is_emitted_immediately() {
+    let filter = filter(&["ABCDEFGHIJKLMNOPQRSTUVWXYZ"]);
+    assert_eq!(filter.event(delta("a", "VW")).unwrap(), [delta("a", "VW")]);
+}
+
+#[test]
+fn complete_redaction_spans_release_their_input() {
+    let token = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (span, later_secret) in [(token, "XYZsuffix"), ("[redacted]", "redacted]suffix")] {
+        let filter = filter(&[token]);
+        assert_eq!(
+            filter.event(delta("a", span)).unwrap(),
+            [delta("a", "[redacted]")]
+        );
+        filter
+            .register_secret(&SensitiveString::new(later_secret))
+            .unwrap();
+        assert_eq!(
+            filter.event(delta("a", "suffix!")).unwrap(),
+            [delta("a", "suffix!")],
+            "after a complete span from {span:?}"
+        );
     }
 }
 

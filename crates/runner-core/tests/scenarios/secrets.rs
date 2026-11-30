@@ -1,6 +1,7 @@
 //! Secret approvals and backend tools through the runner server.
 
 mod client;
+mod containment;
 mod lifecycle;
 mod publication;
 mod relay;
@@ -21,6 +22,7 @@ use serde_json::json;
 use crate::support::{Host, ScriptedDriver, TOKEN, bounded, event, ready, send, stats, turn};
 
 use self::client::Mcp;
+use self::containment::{assert_scope_error, scope_available};
 
 #[tokio::test]
 async fn the_mcp_server_waits_for_approval_and_returns_only_filtered_output() {
@@ -52,7 +54,7 @@ async fn the_mcp_server_waits_for_approval_and_returns_only_filtered_output() {
     ));
     mcp.initialize().await;
 
-    let command = r#"test -f first-root || exit 2; read line && exit 3; test -z "${EXTRA+x}" || exit 4; printf '%s' "$PREVIEW_TOKEN" >&2; awk 'BEGIN { for (i=0;i<65538;i++) printf "x" }'; printf '%s:%s' "$PREVIEW_TOKEN" "$MCP_TEST_ENV"; exit 7"#;
+    let command = r#"touch ran; test -f first-root || exit 2; read line && exit 3; test -z "${EXTRA+x}" || exit 4; printf '%s' "$PREVIEW_TOKEN" >&2; awk 'BEGIN { for (i=0;i<65538;i++) printf "x" }'; printf '%s:%s' "$PREVIEW_TOKEN" "$MCP_TEST_ENV"; exit 7"#;
     mcp.call(
         2,
         "run_with_secrets",
@@ -86,7 +88,26 @@ async fn the_mcp_server_waits_for_approval_and_returns_only_filtered_output() {
     ))
     .await
     .unwrap();
-    let result = mcp.secret_reply(2).await;
+    let reply = mcp.reply().await;
+    assert_eq!(reply["id"], 2);
+    let ran = scope_available();
+    assert_eq!(reply["result"]["isError"], !ran);
+    let result = reply["result"]["content"][0]["text"].as_str().unwrap();
+    let saved = String::from_utf8(runner_core::Disk::load(&*disk).await.unwrap().unwrap()).unwrap();
+    assert!(!saved.contains(secret));
+    assert!(!saved.contains(mcp.key.expose()));
+    assert_eq!(root.path().join("ran").exists(), ran);
+    if ran {
+        assert_filtered_output(result);
+    } else {
+        assert_scope_error(result);
+    }
+    mcp.close().await;
+    host.shutdown().await;
+}
+
+fn assert_filtered_output(result: &str) {
+    let result: serde_json::Value = serde_json::from_str(result).unwrap();
     assert_eq!(result["exitCode"], 7);
     let stdout = result["stdout"].as_str().unwrap();
     assert_eq!(stdout.len(), 65_536);
@@ -98,11 +119,6 @@ async fn the_mcp_server_waits_for_approval_and_returns_only_filtered_output() {
     assert_eq!(result["omittedStdoutBytes"], 23);
     assert_eq!(result["stderr"], "[redacted]");
     assert_eq!(result["omittedStderrBytes"], 0);
-    let saved = String::from_utf8(runner_core::Disk::load(&*disk).await.unwrap().unwrap()).unwrap();
-    assert!(!saved.contains(secret));
-    assert!(!saved.contains(mcp.key.expose()));
-    mcp.close().await;
-    host.shutdown().await;
 }
 
 #[tokio::test]

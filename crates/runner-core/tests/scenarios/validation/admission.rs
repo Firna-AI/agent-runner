@@ -1,22 +1,84 @@
 //! Turn admission and Stop while the initial state save is in flight.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_core::protocol::codec::{self, Message};
 use runner_core::protocol::commands::{BuiltinCommand, Command};
 use runner_core::protocol::events::BuiltinEvent;
-use runner_core::protocol::ids::AttachmentId;
+use runner_core::protocol::ids::{AttachmentId, MessageId};
+use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turn_events::TurnEndState;
-use runner_core::{Disk, DiskError, MemoryDisk, Services, async_trait};
+use runner_core::protocol::turns::McpServer;
+use runner_core::{AgentEvent, Disk, DiskError, MemoryDisk, Services, async_trait};
 use runner_receiver::MemoryStore;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 
 use crate::support::{
     Host, ScriptedDriver, begin_stdio, bounded, builtin, control, event, ready, send, send_line,
-    turn,
+    send_raw, turn,
 };
+
+#[tokio::test]
+async fn mcp_values_are_masked_from_eight_unicode_scalars() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let services = Services {
+        driver,
+        ..Services::default()
+    };
+    let filter = services.filter.clone();
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), services);
+    let (reader, mut writer) = begin_stdio(&host).await;
+    let mut command = turn("thread", "mcp-values");
+    command.message.id = MessageId::new("msg-1").unwrap();
+    command.mcp_servers = Some(BTreeMap::from([
+        (
+            "local".to_owned(),
+            McpServer::Stdio {
+                command: "fixture".to_owned(),
+                args: Vec::new(),
+                env: BTreeMap::from([("PYTHONUNBUFFERED".to_owned(), SensitiveString::new("1"))]),
+            },
+        ),
+        (
+            "remote".to_owned(),
+            McpServer::Http {
+                url: SensitiveString::new("https://mcp.example"),
+                headers: BTreeMap::from([
+                    ("short".to_owned(), SensitiveString::new("αβγδεζη")),
+                    ("long".to_owned(), SensitiveString::new("áéíóúüñç")),
+                ]),
+            },
+        ),
+    ]));
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(command))).await;
+    let start = bounded(async {
+        tokio::select! {
+            start = starts.recv() => Ok(start.unwrap()),
+            event = builtin(&*reader) => Err(event),
+        }
+    })
+    .await
+    .expect("the MCP switch value permits admission");
+    assert_eq!(
+        filter.text("1 αβγδεζη áéíóúüñç").unwrap(),
+        "1 αβγδεζη [redacted]"
+    );
+    let agent = start.connect();
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    agent.event(AgentEvent::Idle);
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnCompleted(_)
+    ));
+    writer.shutdown().await.unwrap();
+    host.wait().await;
+}
 
 struct DelayedAdmission {
     disk: MemoryDisk,

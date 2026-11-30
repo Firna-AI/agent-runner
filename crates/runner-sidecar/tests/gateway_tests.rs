@@ -12,6 +12,8 @@ mod idle_tests;
 mod oauth_tests;
 #[path = "gateway/partial_refresh_tests.rs"]
 mod partial_refresh_tests;
+#[path = "gateway/revocation_tests.rs"]
+mod revocation_tests;
 #[path = "gateway/stream_tests.rs"]
 mod stream_tests;
 mod support;

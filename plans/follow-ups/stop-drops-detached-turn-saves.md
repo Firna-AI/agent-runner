@@ -36,8 +36,8 @@
 - **Related:**
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
   - `plans/follow-ups/stalled-save-buffers-commands-without-limit.md`: same code. Its blocked-save test is the setup of this defect, so it can hold the regression case with a failed save.
-  - `plans/follow-ups/files-unavailable-cases-omit-stops.md`: same code. Option B changes the stopped ends of `TurnWorker::run`, which decide which ends carry `filesUnavailable`.
-  - `plans/follow-ups/turn-token-works-after-its-turn.md`: same code. The finalizer of option B is a place for the revoke call of option B of that item.
+  - The checkpoint rule defines when the stopped ends of `TurnWorker::run` carry `filesUnavailable`. [Changed files of a turn](../../docs/files-and-stats.md#changed-files-of-a-turn)
+  - [Turn revocation](../../docs/credential-sidecar.md#turn-revocation) runs before the terminal event. The finalizer of option B must preserve that order.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. It covers what the driver close must finish before the turn worker saves the end, which is the first step of the finalizer of B.
   - `plans/follow-ups/git-reply-test-bypasses-the-close-barrier.md`: same code. Its request handle owns the work guard that the finalizer of B waits for.
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its rule requeues input in the close path that the finalizer of B owns.

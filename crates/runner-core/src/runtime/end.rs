@@ -18,6 +18,7 @@ use crate::filter::OutputFilter;
 use crate::services::{FileCheckpoint, TurnFiles};
 use crate::state::{Change, OpenTurn, State, ThreadRecord, TurnRecord};
 
+use super::revocation::Bearer;
 use super::{Shared, diagnostic};
 
 pub(super) enum End {
@@ -94,10 +95,12 @@ impl Shared {
         turn: TurnContext,
         message: Option<MessageId>,
         failure: Failure,
+        credential: Option<Bearer<'_>>,
     ) -> Result<(), Error> {
         if !self.check_end_identity(&turn).await? {
             return Ok(());
         }
+        self.revoke_refused_turn(&turn, credential).await;
         let time = self.services.clock.now()?;
         let filter = self.services.filter.clone();
         self.journal
@@ -122,6 +125,7 @@ impl Shared {
             .await
     }
     pub(crate) async fn recover(&self) -> Result<(), Error> {
+        self.revoke_recovered_turns().await;
         let time = self.services.clock.now()?;
         let filter = self.services.filter.clone();
         self.journal
@@ -145,6 +149,7 @@ impl Shared {
         checkpoint: Option<Box<dyn FileCheckpoint>>,
         stop: Option<watch::Receiver<bool>>,
     ) -> Result<(), Error> {
+        self.revoke_turn(&turn).await;
         let files = if let Some(checkpoint) = checkpoint
             && !matches!(end, End::Failed(_))
         {

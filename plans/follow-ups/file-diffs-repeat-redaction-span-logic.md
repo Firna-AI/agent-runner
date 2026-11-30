@@ -27,7 +27,6 @@
 - **Previous examples:** `plans/follow-ups/streaming-filter-rescans-held-text.md` records another case of repeated matcher work. Commit `2f0a260` added `match_ranges` and `mask_ranges` for file diffs.
 - **Related:**
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: shared wider fix. Option B there builds one incremental matcher for complete fields and streamed text. The scanner of B here is that matcher with spans as its output, so one branch can do both.
-  - `plans/follow-ups/no-mutation-pass-for-security-checks.md`: same code. Its mutation pass covers `filter/text.rs`, where both walks live.
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. The held text and the released suffixes that the scanner of B returns are the `Held` entries of that item.
 - **Recommendation:** B. It shares the rules and keeps the different rendering needs.
 - **Action:** fix after merge, apply B, because it also changes streaming redaction outside the file diff path.

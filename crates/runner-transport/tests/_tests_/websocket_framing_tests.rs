@@ -71,6 +71,37 @@ async fn websocket_client_uses_the_loaded_token_and_exchanges_frames() {
 }
 
 #[tokio::test]
+async fn token_file_enforces_size_and_bearer_syntax() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("token");
+    let limit = 32 * 1024;
+    for (case, contents, expected) in [
+        ("at the limit", "a".repeat(limit), Ok(limit)),
+        (
+            "over the limit",
+            "a".repeat(limit + 1),
+            Err(Error::InvalidBearerToken),
+        ),
+        (
+            "empty after trimming",
+            " \n".into(),
+            Err(Error::InvalidBearerToken),
+        ),
+        (
+            "invalid alphabet",
+            "sample=token".into(),
+            Err(Error::InvalidBearerToken),
+        ),
+    ] {
+        tokio::fs::write(&path, contents).await.unwrap();
+        let result = websocket::read_token(&path)
+            .await
+            .map(|token| token.expose().len());
+        assert_eq!(result, expected, "{case}");
+    }
+}
+
+#[tokio::test]
 async fn websocket_message_at_the_payload_limit_survives_the_upgrade_budget() {
     within(async {
         let (runner, accepted) = transport_pair("sample-large-frame-token").await;

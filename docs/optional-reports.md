@@ -15,8 +15,9 @@ Gate: setting `ports.enabled`, on Linux only. Capability `ports`.
   `name` or null, and a `folder` or null. A folder has `rootId` and
   `path`, which is empty for the root itself.
 - The list holds each TCP port that listens on a wildcard or a loopback
-  address, owned by the runner user. It holds at most 64 ports, in port
-  order.
+  address, owned by the runner user. The runner keeps the first captured
+  entry for each port number. The list holds the first 64 distinct ports
+  in port order.
 - A port joins the list after two scans in a row find it. It leaves after
   two scans in a row miss it. The runner scans every 2 seconds.
 - The name is the file name of the program. For an interpreter, such as
@@ -48,8 +49,9 @@ Gate: setting `skills.enabled`. Capability `skills`.
   first root. With no answer in 5 seconds, it holds each `SKILL.md` with a
   `description` below `.agents/skills` and `.codex/skills`, to a depth of
   6 folders.
-- Each list keeps the first 200 skills in the UTF-8 byte order of their
-  names. A name with white space, a control character, or more than 256
+- Each list keeps the first captured entry for each skill name. It holds
+  the first 200 distinct skills in the UTF-8 byte order of their names.
+  A name with white space, a control character, or more than 256
   characters stays out. A `SKILL.md` of more than 1 MiB stays out too.
 - A description of more than 4,096 characters goes as an empty string. A
   description that does not fit the 512 KiB budget of the report becomes

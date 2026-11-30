@@ -20,7 +20,7 @@
 - **Wider fix:** None. The missing registration is specific to Codex. Both provider copies already share sanitization.
 - **Previous examples:** `crates/runner-agents/src/claude/launch.rs` registers the captured Claude directory with `--add-dir` before startup.
 - **Related:**
-  - [`repeated-port-and-skill-keys-pass-the-cut.md`](repeated-port-and-skill-keys-pass-the-cut.md) covers duplicate report entries and cites the current org-skill precedence rule.
+  - Discovery must preserve the report's org-skill name precedence. [Org skills](../../docs/optional-reports.md#org-skills)
   - [`reuse-subagent-child-thread.md`](reuse-subagent-child-thread.md) extends the same Codex process fixture for child notifications.
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same file. Its option A runs `codex.py` in place, with no copy, so a change of the fixture here must not depend on its own file name or folder.
 - **Recommendation:** A. App Server can register the captured view through its own protocol, and the original skill paths can stay stable for the turn.

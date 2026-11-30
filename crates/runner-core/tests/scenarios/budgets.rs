@@ -138,14 +138,25 @@ impl FileReporter for OptionalReport {
                         description: "~".repeat(if index == 0 { 500 } else { 300 }),
                         manual_only: None,
                     })
-                    .collect(),
-                codex: ["é", "a", "Z"]
-                    .map(|name| Skill {
-                        name: name.to_owned(),
-                        description: String::new(),
+                    .chain([Skill {
+                        name: "skill-001".to_owned(),
+                        description: "later Claude copy".to_owned(),
                         manual_only: None,
-                    })
-                    .into(),
+                    }])
+                    .collect(),
+                codex: [
+                    ("é", None),
+                    ("a", Some(true)),
+                    ("Z", None),
+                    ("a", None),
+                    ("skill-001", None),
+                ]
+                .map(|(name, manual_only)| Skill {
+                    name: name.to_owned(),
+                    description: String::new(),
+                    manual_only,
+                })
+                .into(),
             }
         } else {
             FileReport::Ports(
@@ -156,6 +167,11 @@ impl FileReporter for OptionalReport {
                         name: (port <= 3001).then(|| "~".repeat(40_000)),
                         folder: None,
                     })
+                    .chain([ListeningPort {
+                        port: 3000,
+                        name: Some("later port label".to_owned()),
+                        folder: None,
+                    }])
                     .collect(),
             )
         };
@@ -226,8 +242,9 @@ async fn masked_skill_descriptions_over_the_length_or_report_budget_are_empty() 
             .iter()
             .map(|skill| skill.name.as_str())
             .collect::<Vec<_>>(),
-        ["Z", "a", "é"]
+        ["Z", "a", "skill-001", "é"]
     );
+    assert_eq!(report.codex[1].manual_only, Some(true));
     assert_eq!(report.claude[0].description, "");
     assert_eq!(report.claude[1].description, "[redacted]".repeat(300));
     assert_eq!(report.claude[199].description, "");

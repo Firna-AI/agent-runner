@@ -17,6 +17,7 @@ use super::end::End;
 use super::engine::Engine;
 use super::file_commands::FileReadJob;
 use super::file_queue::FileInputs;
+use super::file_reports::allows_report;
 use super::reports::ReportJob;
 use super::steering::{Steered, Steering};
 use super::update_jobs::ServiceJobs;
@@ -122,7 +123,9 @@ impl Engine {
                     .file_reply(FileReadJob::Skill(command), negotiated, jobs)
                     .await;
             }
-            BuiltinCommand::ReportRefresh(command) => {
+            BuiltinCommand::ReportRefresh(command)
+                if allows_report(&command.report, &negotiated) =>
+            {
                 if filter.identity(id.as_str()).is_err() {
                     return self.shared.invalid(None).await;
                 }

@@ -31,11 +31,11 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
         Command::Builtin(command) => {
             if let Some(capability) = required_capability(command)
                 && !connection
-                    .hello
+                    .welcome
                     .capabilities
                     .contains(&Capability::Known(capability))
             {
-                return Err(Error::CapabilityNotOffered);
+                return Err(Error::CapabilityNotAccepted);
             }
             thread_target(command)
         }

@@ -9,7 +9,10 @@ use runner_core::protocol::codec::Message;
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::{BuiltinEvent, Event};
 use runner_core::protocol::files::reads::{FileEncoding, FileError, FileRead, FileReadOutcome};
-use runner_core::protocol::files::reports::{EntryKind, TreeChange, TreeEntry, TreeReport};
+use runner_core::protocol::files::reports::{
+    EntryKind, RefreshReport, ReportRefresh, TreeChange, TreeEntry, TreeReport,
+};
+use runner_core::protocol::handshake::{Capability, KnownCapability};
 use runner_core::protocol::ids::{CommandId, RootId};
 use runner_core::protocol::replies::Reply;
 use runner_core::protocol::sensitive::SensitiveString;
@@ -20,7 +23,74 @@ use runner_core::{
 };
 use tokio::sync::mpsc;
 
-use crate::support::{Host, begin_stdio, read, send_raw};
+use crate::support::{Host, begin_stdio, builtin, read, send_raw, send_wire, stats, welcome};
+
+#[tokio::test]
+async fn declined_report_refreshes_return_warnings_with_their_command_ids() {
+    let host = Host::configured(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            files: Arc::new(OptionalReports),
+            ..Services::default()
+        },
+        |settings| {
+            settings.ports.enabled = true;
+            settings.skills.enabled = true;
+        },
+    );
+    let (reader, mut writer) = host.stdio_pipe();
+    let Some(Message::Hello(hello)) = read(&*reader).await else {
+        panic!("expected hello");
+    };
+    assert!(
+        hello
+            .capabilities
+            .contains(&Capability::Known(KnownCapability::Skills))
+    );
+    let Message::Welcome(mut welcome) = welcome(&hello, 0) else {
+        unreachable!();
+    };
+    welcome.capabilities.clear();
+    send_wire(&mut writer, Message::Welcome(welcome)).await;
+    while !matches!(builtin(&*reader).await, BuiltinEvent::RunnerReady) {}
+    for (id, report) in [
+        ("ports", RefreshReport::Ports),
+        ("skills", RefreshReport::Skills),
+    ] {
+        send_raw(
+            &mut writer,
+            BuiltinCommand::ReportRefresh(ReportRefresh {
+                command_id: CommandId::new(id).unwrap(),
+                report,
+            }),
+        )
+        .await;
+    }
+    send_raw(&mut writer, stats("after")).await;
+    for id in ["ports", "skills"] {
+        let event = builtin(&*reader).await;
+        assert!(
+            matches!(event, BuiltinEvent::RunnerWarning(ref warning)
+            if warning.diagnostic.code.as_str() == "command_unavailable"
+                && warning.command_id.as_ref().map(CommandId::as_str) == Some(id)),
+            "{event:?}"
+        );
+    }
+    host.shutdown().await;
+}
+
+struct OptionalReports;
+
+#[async_trait]
+impl FileReporter for OptionalReports {
+    fn capabilities(&self) -> Vec<KnownCapability> {
+        vec![KnownCapability::Ports, KnownCapability::Skills]
+    }
+
+    async fn report(&self, request: ReportRequest<'_>) -> Result<Vec<FileReport>, ServiceError> {
+        Services::default().files.report(request).await
+    }
+}
 
 #[tokio::test]
 async fn file_commands_reply_on_the_connection_without_numbering() {

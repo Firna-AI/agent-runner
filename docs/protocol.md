@@ -116,8 +116,10 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 - The runner offers a capability only when its gate is on.
 - The runner sends the events of a capability only when the `welcome`
   accepts it.
-- The backend sends the commands of a capability only when the `hello`
-  offers it.
+- The backend sends the commands of a capability only when the `welcome`
+  accepts it.
+- A `report.refresh` for declined `ports` or `skills` gets a
+  `runner.warning` with code `command_unavailable` and its `commandId`.
 
 ### Extensions
 

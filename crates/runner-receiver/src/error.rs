@@ -39,9 +39,9 @@ pub enum Error {
         /// The last contiguous receipt.
         confirmed_through: u64,
     },
-    /// The command requires a capability absent from the hello.
-    #[error("[runner-receiver] runner did not offer the command capability")]
-    CapabilityNotOffered,
+    /// The command requires a capability absent from the welcome.
+    #[error("[runner-receiver] command capability was not accepted")]
+    CapabilityNotAccepted,
     /// The command belongs to an extension that this connection did not accept.
     #[error("[runner-receiver] command extension was not negotiated")]
     ExtensionNotActive,

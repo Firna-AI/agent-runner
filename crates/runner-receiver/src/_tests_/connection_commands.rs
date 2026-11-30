@@ -9,7 +9,8 @@ use std::task::{Context, Poll, Waker};
 use async_trait::async_trait;
 use runner_protocol::codec::Message;
 use runner_protocol::commands::{BuiltinCommand, Command, CommandIdentity};
-use runner_protocol::handshake::PROTOCOL_VERSION;
+use runner_protocol::files::reports::{RefreshReport, ReportRefresh};
+use runner_protocol::handshake::{Capability, KnownCapability, PROTOCOL_VERSION};
 use runner_protocol::ids::{CommandId, MessageId, RunnerId, StreamId, ThreadId, TurnId};
 use runner_protocol::turns::{MessageCommand, TurnControl, UserMessage};
 use runner_protocol::wire::Count;
@@ -19,11 +20,37 @@ use unimock::{MockFn, Unimock, matching};
 use crate::connection::Connection;
 use crate::store::{StoreMock, ThreadCommand};
 use crate::{
-    CommandSender, IncomingEvent, RunnerStore, StoreError, StoreOutcome, StreamPosition,
-    WelcomeOptions,
+    CommandSender, Error, IncomingEvent, MemoryStore, RunnerStore, StoreError, StoreOutcome,
+    StreamPosition, WelcomeOptions,
 };
 
 use super::{MockTransport, WireMock, hello};
+
+#[tokio::test]
+async fn offered_ports_refresh_is_blocked_when_welcome_declines_ports() {
+    let Message::Hello(mut hello) = hello(PROTOCOL_VERSION).decode().unwrap() else {
+        panic!("expected hello");
+    };
+    hello
+        .capabilities
+        .push(Capability::Known(KnownCapability::Ports));
+    let welcome = WelcomeOptions::default().welcome(&hello, Count::ZERO);
+    let connection = Arc::new(Connection::new(
+        Box::new(MockTransport::new(Arc::new(Unimock::new(())))),
+        Arc::new(MemoryStore::default()),
+        Arc::new(hello),
+        Arc::new(welcome),
+    ));
+    let sender = CommandSender(Arc::downgrade(&connection));
+    let command = Command::Builtin(BuiltinCommand::ReportRefresh(ReportRefresh {
+        command_id: CommandId::new("ports").unwrap(),
+        report: RefreshReport::Ports,
+    }));
+    assert_eq!(
+        sender.send(command).await,
+        Err(Error::CapabilityNotAccepted)
+    );
+}
 
 #[tokio::test]
 async fn stalled_command_only_holds_up_its_own_thread() {

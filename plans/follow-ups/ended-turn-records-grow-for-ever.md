@@ -34,7 +34,6 @@
 - **Related:**
   - `plans/follow-ups/lower-backend-cursor-traps-reconnects.md`: options that conflict. A backend restored from an older snapshot can lose the ended statuses that D relies on. So both answers decide what such a backend may send again.
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. `save_receipt` in `crates/runner-core/src/runtime/steering/receipts.rs` writes `read_notices`, a resend guard that options A, D, and E retire.
-  - `plans/follow-ups/declined-capability-commands-have-no-rule.md`: same code. Option D of that item also adds a refusal to `CommandSender::send`, so both changes meet in one function.
   - `plans/follow-ups/files-unavailable-cases-omit-stops.md`: same code. Options A and D change the restart test that the other item uses as evidence.
   - `plans/follow-ups/turn-token-works-after-its-turn.md`: same code. Option E changes `State::end`, where the revoke call of option B of that item can go.
   - [`reuse-subagent-child-thread.md`](reuse-subagent-child-thread.md) changes the child thread and turn records whose retention this item covers.

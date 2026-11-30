@@ -14,7 +14,7 @@
 - **Background:**
   - `upgrade.rs` checks the WebSocket upgrade: the request line, the headers, the key, and the accept value. `bearer.rs` reads and checks the runner token. `filter/text.rs` matches registered values for masking.
   - Two reviews found checks in these files that no test would miss. One was the comparison of the accept value with the key of the client. Another was the server check of the request key format.
-  - Commit `a17f0f0` added regression tests for both, in `crates/runner-transport/src/_tests_/websocket_upgrade_tests.rs`. The server refusal of two `Authorization` headers still has no test.
+  - Commit `a17f0f0` added regression tests for both, in `crates/runner-transport/src/_tests_/websocket_upgrade_tests.rs`. The server refusal of two `Authorization` headers has a regression test in `crates/runner-transport/tests/_tests_/websocket_tests.rs`.
   - The gate runs the Cargo metadata check, the format check, Clippy, the tests, the file length check, and a smoke test. The CI job has a limit of 30 minutes.
   - `cargo-mutants` is not installed on the machine of this review.
 - **Problem:** A check with no test shows up only when a reviewer reads it by hand. No step finds a check in these files that the tests do not cover.
@@ -27,7 +27,7 @@
 - **Wider fix:** E. It also catches a check that a later change adds without a test.
 - **Previous examples:** Commit `a17f0f0` added `client_requires_its_accept_and_rejects_unsolicited_upgrade_options` and `server_refuses_a_websocket_key_that_encodes_15_bytes` after reviewers found the two gaps by hand.
 - **Related:**
-  - `plans/follow-ups/duplicate-authorization-rule-has-no-doc.md`: same code. A pass over `upgrade.rs` would also report the untested refusal of two `Authorization` headers.
+  - The receiver refuses an upgrade with more than one `Authorization` header. [Transports](../../docs/protocol.md#transports)
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. The pass covers `filter/text.rs`, the matcher that option B of that item replaces.
   - `plans/follow-ups/wss-dialer-has-no-certificate-test.md`: same purpose. This pass finds untested security checks in `runner-transport`, but it does not cover `tls.rs`, so that item adds its test by hand.
   - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: same code. The pass covers `filter/text.rs`, where the scanner of option B of that item lives.

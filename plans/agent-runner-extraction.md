@@ -563,6 +563,10 @@ depends on `runner-core`.
 - My call, 28 November 2026. Use an unconstrained object schema when
   masking would change a backend tool's input schema. The tool stays
   discoverable and the backend still receives arguments for validation.
+- My call, 30 November 2026. Enroll each approved Linux shell into its
+  delegated cgroup before execution. A separate watchdog uses the
+  runner's lifetime descriptor to clean up after a crash. On macOS the
+  watchdog leads the dedicated process group.
 
 ### Files and stats
 
@@ -940,7 +944,8 @@ item in the same commit.
 
 - [ ] Stream and replay: items 10, 12, 13, and 15.
 - [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
-- [ ] Credentials and secrets: items 9, 14, and 23, and close item 21.
+- [x] Credentials and secrets: items 9, 14, and 23, and close item 21.
+      Branch: `calummoore/sidecar-credential-gateway-knml`.
 - [ ] Reports, docs, and tests: items 17, 18, 19, and 20.
 - [ ] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.

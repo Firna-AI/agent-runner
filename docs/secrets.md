@@ -90,7 +90,14 @@ These rules apply to the answer:
   value under its name.
 - The values go nowhere else. No file, argument, event, log, or state
   file of the runner holds a value.
-- The end of the turn ends the command and each process that it started.
+- The runner gives each approved run its own process scope. Shell exit,
+  tool disconnect, turn end, and runner process death end the scope.
+- Linux uses cgroup v2, which retains descendants that reparent or
+  create a new session. A Linux runner needs writable delegation of its
+  cgroup at `/sys/fs/cgroup` with `cgroup.kill` (Linux 5.14 or newer).
+  Without it the runner returns a tool error before the command starts.
+- macOS uses a dedicated process group. A descendant that leaves that
+  group can survive the scope, including one that creates a new session.
 - The tool result holds `exitCode`, `stdout`, and `stderr`. Each stream
   passes the output filter first. Each keeps its last 64 KiB, or 65,536
   bytes, with the count of omitted bytes.
@@ -144,6 +151,10 @@ the agent environment.
 
 ## Accepted risks
 
+- Linux containment relies on the host to protect the delegated cgroups
+  and the runner's cleanup process. A command with the runner's UID
+  and access to those resources can interfere with cleanup or deliberately
+  migrate out of its cgroup.
 - A value is in the environment of its command while the command runs.
   Each process of the agent user can read it then.
 - A command can write a value to a file, or print it in a changed form.

@@ -9,6 +9,7 @@ mod pending;
 mod process;
 mod registry;
 mod rpc;
+mod scope;
 mod service;
 mod socket;
 mod wire;

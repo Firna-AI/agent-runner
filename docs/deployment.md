@@ -73,6 +73,7 @@ ExecStart=/usr/local/bin/agent-runner run --config /etc/agent-runner/runner.toml
 Restart=on-failure
 OOMPolicy=continue
 KillMode=control-group
+Delegate=yes
 
 [Install]
 WantedBy=multi-user.target
@@ -81,6 +82,8 @@ WantedBy=multi-user.target
 `OOMPolicy=continue` lets the unit continue if the kernel kills one of its
 processes for lack of memory. `KillMode=control-group` includes remaining
 child processes when systemd stops the service.
+`Delegate=yes` gives approved secret commands individual cgroups. The
+host needs cgroup v2 with `cgroup.kill`. See [Secrets](secrets.md#the-run).
 
 ## Self-update
 

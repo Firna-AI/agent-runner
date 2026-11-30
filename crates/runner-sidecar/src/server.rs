@@ -159,7 +159,11 @@ async fn handle(state: &State, request: Request) -> Result<Response, Refusal> {
         return Err(Refusal::Client);
     }
     let (verified, login) = state.authorize(route, &request)?;
-    if state.revocations.contains(&verified).await {
+    if !state
+        .revocations
+        .permits(&verified, &*state.oauth.clock)
+        .await
+    {
         return Err(Refusal::InvalidTurn {
             chatgpt: route.chatgpt(),
         });

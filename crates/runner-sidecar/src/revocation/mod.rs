@@ -12,6 +12,7 @@ use std::sync::Arc;
 use runner_protocol::wire::Timestamp;
 use tokio::sync::Mutex;
 
+use crate::clock::Clock;
 use crate::error::Error;
 use crate::storage::replace_json;
 use crate::token::Verified;
@@ -37,8 +38,11 @@ impl DenyList {
         Ok(Self(Arc::new(Mutex::new(store))))
     }
 
-    pub(crate) async fn contains(&self, token: &Verified) -> bool {
-        self.0.lock().await.entries.contains_key(&token.fingerprint)
+    pub(crate) async fn permits(&self, token: &Verified, clock: &dyn Clock) -> bool {
+        let store = self.0.lock().await;
+        clock
+            .now()
+            .is_some_and(|now| permits_at(&store.entries, token, now))
     }
 
     pub(crate) async fn revoke(&self, token: Verified) -> Result<(), Error> {
@@ -100,3 +104,11 @@ fn read_entries(path: &Path) -> Result<BTreeMap<String, Timestamp>, Error> {
     }
     serde_json::from_reader(BufReader::new(file)).or(Err(Error::Revocations))
 }
+
+fn permits_at(entries: &BTreeMap<String, Timestamp>, token: &Verified, now: Timestamp) -> bool {
+    now < token.claims.exp && !entries.contains_key(&token.fingerprint)
+}
+
+#[cfg(test)]
+#[path = "_tests_/expiry_tests.rs"]
+mod expiry_tests;

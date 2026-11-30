@@ -10,9 +10,13 @@ use runner_core::protocol::turn_events::TurnEndState;
 use runner_core::revocation::{Revoker, Unavailable};
 use runner_core::{AgentError, AgentEvent, MemoryDisk, Services, async_trait};
 use runner_receiver::MemoryStore;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
-use crate::support::{Host, ScriptedDriver, TOKEN, bounded, control, event, ready, send, turn};
+use crate::support::{
+    Host, ScriptedDriver, TOKEN, begin_stdio, bounded, builtin, control, event, ready, send,
+    send_line, turn,
+};
 
 const GATEWAY: &str = "https://gateway.example/v1/model/codex";
 
@@ -98,4 +102,27 @@ async fn each_terminal_outcome_attempts_revocation_before_publishing_the_end() {
     }
     assert_eq!(received.try_recv(), Err(mpsc::error::TryRecvError::Empty));
     host.shutdown().await;
+}
+
+#[tokio::test]
+async fn duplicate_gateway_fields_keep_the_token_out_of_the_terminal_event() {
+    let disk = Arc::new(MemoryDisk::default());
+    let host = Host::spawn(disk.clone(), Services::default());
+    let (reader, mut writer) = begin_stdio(&host).await;
+    let bad = format!(
+        r#"{{"type":"turn","commandId":"malformed-gateway","threadId":"thread-{TOKEN}","turnId":"turn","credential":{{"token":"{TOKEN}","gatewayUrl":"{GATEWAY}","gatewayUrl":"{GATEWAY}"}}}}"#,
+    );
+    send_line(&mut writer, bad.as_bytes()).await;
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::RunnerWarning(warning) if warning.diagnostic.code.as_str() == "invalid_command"
+    ));
+    let saved = runner_core::Disk::load(&*disk).await.unwrap().unwrap();
+    assert!(
+        !saved
+            .windows(TOKEN.len())
+            .any(|bytes| bytes == TOKEN.as_bytes())
+    );
+    writer.shutdown().await.unwrap();
+    host.wait().await;
 }

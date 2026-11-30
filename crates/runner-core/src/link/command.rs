@@ -36,11 +36,14 @@ struct Hints<'a> {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Credential<'a> {
+struct Credential {
     token: SensitiveString,
-    #[serde(borrow)]
-    gateway_url: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayHint {
+    gateway_url: String,
 }
 
 impl IncomingCommand {
@@ -70,9 +73,7 @@ fn malformed(frame: &Frame) -> Option<MalformedTurn> {
     if hints.kind != "turn" {
         return None;
     }
-    let credential: Option<Credential<'_>> = hints
-        .credential
-        .and_then(|raw| serde_json::from_str(raw.get()).ok());
+    let credential = hints.credential.map(RawValue::get);
     Some(MalformedTurn {
         turn: TurnContext {
             thread_id: hints.thread_id,
@@ -81,12 +82,12 @@ fn malformed(frame: &Frame) -> Option<MalformedTurn> {
         command_id: hints
             .command_id
             .and_then(|raw| serde_json::from_str(raw.get()).ok()),
-        gateway_url: credential.as_ref().and_then(|value| {
-            value
-                .gateway_url
-                .and_then(|raw| serde_json::from_str(raw.get()).ok())
-        }),
-        token: credential.map(|value| value.token),
+        gateway_url: credential
+            .and_then(|raw| serde_json::from_str::<GatewayHint>(raw).ok())
+            .map(|hint| hint.gateway_url),
+        token: credential
+            .and_then(|raw| serde_json::from_str::<Credential>(raw).ok())
+            .map(|value| value.token),
     })
 }
 

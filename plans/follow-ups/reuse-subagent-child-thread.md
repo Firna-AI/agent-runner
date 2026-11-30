@@ -20,7 +20,7 @@
 - **Previous examples:** `stopped_parent_ends_nested_children_from_the_inside_out` already checks the ordering for nested child runs in `crates/runner-core/tests/scenarios/output.rs`.
 - **Related:**
   - [`preserve-oversized-event-warnings.md`](preserve-oversized-event-warnings.md) covers size errors in the same child announcement code.
-  - [`files-unavailable-cases-omit-stops.md`](files-unavailable-cases-omit-stops.md) covers file reporting on child ends in the same lifecycle code.
+  - The checkpoint rule applies when a child turn ends without a successful read. [Changed files of a turn](../../docs/files-and-stats.md#changed-files-of-a-turn)
   - [`ended-turn-records-grow-for-ever.md`](ended-turn-records-grow-for-ever.md) covers retention of child thread and turn records.
   - [`register-codex-org-skill-roots.md`](register-codex-org-skill-roots.md) extends the same Codex process fixture for thread setup.
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same file. Its option A runs `codex.py` in place, with no copy, so a change of the fixture here must not depend on its own file name or folder.

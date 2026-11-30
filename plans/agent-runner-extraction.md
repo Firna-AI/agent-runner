@@ -936,7 +936,8 @@ item in the same commit.
 - [ ] Stream and replay: items 10, 12, 13, and 15.
 - [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
 - [ ] Credentials and secrets: items 9, 14, and 23, and close item 21.
-- [ ] Reports, docs, and tests: items 17, 18, 19, and 20.
+- [x] Reports, docs, and tests: items 17, 18, 19, and 20.
+      Branch: `calummoore/answers-reports-docs-and-tests-mqdr`.
 - [ ] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.
 

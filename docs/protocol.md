@@ -15,6 +15,9 @@ messages of their areas, as the tables of
   such as `turn.completed`.
 - Integers are JSON numbers from -(2^53 - 1) to 2^53 - 1. Counts and
   decimal measures are never negative.
+- The integer range also applies to opaque extension and backend tool
+  fields. These fields allow floating-point values. Use decimal strings
+  for exact integers outside the safe range.
 - Dates are Unix milliseconds. Decimal measures are JSON numbers. IDs are
   non-empty strings.
 - A reader ignores each field that it does not know. Reason: a new

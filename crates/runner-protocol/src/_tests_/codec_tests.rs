@@ -8,6 +8,49 @@ use crate::commands::{BuiltinCommand, Command};
 use crate::error::Error;
 use crate::handshake::{Capability, KnownCapability, PROTOCOL_VERSION};
 use crate::ids::{AttachmentId, RootId, ThreadId};
+use crate::sensitive::JsonObject;
+
+#[test]
+fn opaque_object_constructor_rejects_nested_integers_outside_the_safe_range() {
+    for number in [
+        json!(9_007_199_254_740_992_u64),
+        json!(-9_007_199_254_740_992_i64),
+        json!(i64::MIN),
+        json!(u64::MAX),
+    ] {
+        let fields = json!({"items": [{"value": number}]});
+        let result = JsonObject::new(fields.as_object().unwrap().clone());
+        assert_eq!(
+            result,
+            Err(Error::InvalidNumber {
+                kind: "opaque integer"
+            }),
+            "{number}"
+        );
+    }
+    let fields =
+        json!({"items": [-9_007_199_254_740_991_i64, 9_007_199_254_740_991_u64, 1.25, 1e100]});
+    let fields = fields.as_object().unwrap();
+    assert_eq!(JsonObject::new(fields.clone()).unwrap().fields(), fields);
+}
+
+#[test]
+fn opaque_command_decode_rejects_unsafe_integers_and_preserves_floats() {
+    for number in ["9007199254740993", "-9007199254740993"] {
+        let input =
+            format!(r#"{{"type":"ext.acme.op","commandId":"cmd","items":[{{"value":{number}}}]}}"#);
+        assert!(
+            matches!(decode(input.as_bytes()), Err(Error::InvalidJson { .. })),
+            "decoded {number}"
+        );
+    }
+    let input = br#"{"type":"ext.acme.op","commandId":"cmd","items":[-9007199254740991,9007199254740991,9007199254740992.0,1.25,1e100]}"#;
+    let decoded = decode(input).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&encode(&decoded).unwrap()).unwrap(),
+        serde_json::from_slice::<serde_json::Value>(input).unwrap(),
+    );
+}
 
 #[test]
 fn preserves_unknown_types_at_both_message_boundaries() {

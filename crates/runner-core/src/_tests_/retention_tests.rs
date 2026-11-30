@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::ids::{NoticeId, StreamId, ThreadId, TurnId};
-use runner_protocol::turn_events::{NoticeRead, TurnCompleted, TurnContext, TurnEndState};
+use runner_protocol::turn_events::{
+    NoticeRead, TurnCompleted, TurnContext, TurnEndState, TurnStarted,
+};
+use runner_protocol::turns::{Agent, AgentChoice, Effort};
 use runner_protocol::wire::{Count, Timestamp};
 use serde_json::json;
 
@@ -19,6 +22,18 @@ async fn confirms_remove_covered_legacy_guards_and_rotation_renumbers_the_rest()
     let mut state = State::new(stream.clone());
     for event in [
         ended("root", "first"),
+        Event::Builtin(BuiltinEvent::RunnerReady),
+        Event::Builtin(BuiltinEvent::TurnStarted(TurnStarted {
+            turn: turn("child", "child-turn"),
+            choice: AgentChoice {
+                agent: Agent::Codex,
+                model: "model".to_owned(),
+                effort: Effort::Low,
+                fast: false,
+            },
+            message_ids: Vec::new(),
+            started_at: at,
+        })),
         Event::Builtin(BuiltinEvent::NoticeRead(NoticeRead {
             turn: turn("root", "first"),
             notice_ids: vec![NoticeId::new("read").unwrap()],
@@ -54,22 +69,22 @@ async fn confirms_remove_covered_legacy_guards_and_rotation_renumbers_the_rest()
             first.turn_id.clone(),
         )])
         .unwrap();
-    let one = Count::new(1).unwrap();
-    assert!(!journal.welcome(stream.clone(), one, at).await.unwrap());
+    let three = Count::new(3).unwrap();
+    assert!(!journal.welcome(stream.clone(), three, at).await.unwrap());
     let saved = read_state(&disk).await;
+    assert_eq!(
+        saved["format"], 1,
+        "the previous release must still open the file"
+    );
+    assert_eq!(saved["threads"]["root"]["turns"]["second"], "Ended");
     assert!(saved["threads"]["root"]["turns"].get("first").is_none());
     assert!(saved["threads"]["root"]["turns"].get("old").is_none());
-    assert!(
-        saved["threads"]["root"]["read_notices"]
-            .get("old-read")
-            .is_none()
-    );
-    assert!(
-        saved["threads"]["root"]["read_notices"]
-            .get("read")
-            .is_some()
-    );
+    assert_eq!(saved["threads"]["root"]["read_notices"], json!(["read"]));
     assert!(saved["threads"].get("child").is_some());
+    assert_eq!(
+        saved["threads"]["child"]["turn_answers"]["child-turn"]["child_start"]["choice"]["model"],
+        "model"
+    );
     assert!(journal.inspect(|state| state.is_ended(&first)).await);
     drop(pin);
     assert!(!journal.inspect(|state| state.is_ended(&first)).await);
@@ -82,9 +97,9 @@ async fn confirms_remove_covered_legacy_guards_and_rotation_renumbers_the_rest()
             .await
             .unwrap()
     );
-    journal.confirm(stream.clone(), one, one).await.unwrap();
+    journal.confirm(stream.clone(), three, three).await.unwrap();
     let after_note = read_state(&disk).await;
-    assert_eq!(after_note["threads"]["root"]["read_notices"], json!({}));
+    assert_eq!(after_note["threads"]["root"]["read_notices"], json!([]));
     assert!(after_note["threads"].get("child").is_some());
     assert!(
         after_note["threads"]["root"]["turns"]
@@ -92,8 +107,8 @@ async fn confirms_remove_covered_legacy_guards_and_rotation_renumbers_the_rest()
             .is_some()
     );
 
-    let three = Count::new(3).unwrap();
-    journal.confirm(stream, three, three).await.unwrap();
+    let five = Count::new(5).unwrap();
+    journal.confirm(stream, five, five).await.unwrap();
     let after_ends = read_state(&disk).await;
     assert_eq!(after_ends["threads"]["root"]["turns"], json!({}));
     assert_eq!(after_ends["threads"]["root"]["instructions"], "remember");

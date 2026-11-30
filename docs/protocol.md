@@ -183,9 +183,9 @@ The runner sends each event in an envelope:
   that the backend stored.
 - A `welcome` below the runner's saved confirmation also starts a new
   stream. The runner carries its unconfirmed events into the new stream in
-  order with their original payloads and occurrence times. It first announces
-  any open subagent threads and turns whose start events the replay needs.
-  Events already confirmed by the runner are outside the replay range.
+  order with their original payloads and occurrence times. It uses saved
+  child context to announce subagent threads and turns before their carried
+  events. Events through the saved confirmation are outside the replay range.
 - The backend stores carried events under the new stream ID and numbers.
   Backend turn identities and stored ends still apply across streams of
   the same runner. Subagent turn identities use their announcements in the

@@ -366,13 +366,18 @@ The user answered three review items on 29 November 2026:
 ### Stream recovery and resend guards
 
 - My call, 30 November 2026: Carry report revisions through a lower cursor
-  rotation so that later full reports follow any carried revisions. Restore
-  the missing start events of open child turns before their carried events.
+  rotation so that later full reports follow any carried revisions. Keep
+  child start context through end confirmation so a fresh stream can announce
+  children before sending their pending output and ends.
 - My call, 30 November 2026: Use exit code `75` for a host restart. This
   gives the saved stream a result distinct from a clean shutdown or failure.
-- My call, 30 November 2026: Recover the guard numbers of version-one state
-  files from the saved outbox. At confirmation, keep the covered identities
-  in memory while commands already received for them finish processing.
+- My call, 30 November 2026: Add guard numbers to the state file in fields
+  that the previous release can ignore during rollback. Recover missing guard
+  numbers from the outbox of older files. Keep covered identities in memory
+  while commands already received for them finish processing.
+- My call, 30 November 2026: Use a thread lock for end and note receipt
+  confirmations. A duplicate that confirms later frames also waits for
+  already-admitted resend commands on the connection.
 
 ### Crates
 

@@ -124,7 +124,7 @@ impl Shared {
 }
 
 impl State {
-    fn active_with_parent(&self, parent: Option<&TurnContext>) -> Vec<TurnContext> {
+    fn turns_with_parent(&self, parent: Option<&TurnContext>, open_only: bool) -> Vec<TurnContext> {
         self.threads
             .iter()
             .filter(|(_, thread)| thread.child_of.as_ref() == parent)
@@ -132,7 +132,7 @@ impl State {
                 thread
                     .turns
                     .iter()
-                    .filter(|(_, record)| matches!(record, TurnRecord::Open(_)))
+                    .filter(|(_, record)| !open_only || matches!(record, TurnRecord::Open(_)))
                     .map(|(turn_id, _)| TurnContext {
                         thread_id: thread_id.clone(),
                         turn_id: turn_id.clone(),
@@ -142,43 +142,42 @@ impl State {
     }
 
     pub(super) fn open_turns(&self) -> Vec<TurnContext> {
-        let roots = self.active_with_parent(None);
-        self.with_descendants(roots)
+        self.with_descendants(self.turns_with_parent(None, true), true)
     }
 
     pub(super) fn descendants(&self, parent: &TurnContext) -> Vec<TurnContext> {
-        self.with_descendants(self.active_with_parent(Some(parent)))
+        self.with_descendants(self.turns_with_parent(Some(parent), true), true)
     }
 
-    fn with_descendants(&self, roots: Vec<TurnContext>) -> Vec<TurnContext> {
+    fn with_descendants(&self, roots: Vec<TurnContext>, open_only: bool) -> Vec<TurnContext> {
         let mut waiting = VecDeque::from(roots);
         let mut visited = Vec::new();
         while let Some(turn) = waiting.pop_front() {
-            waiting.extend(self.active_with_parent(Some(&turn)));
+            waiting.extend(self.turns_with_parent(Some(&turn), open_only));
             visited.push(turn);
         }
         visited
     }
 
-    pub(crate) fn announce_open_children(
+    pub(crate) fn announce_children(
         &mut self,
         time: Timestamp,
         pending: &VecDeque<EventEnvelope>,
     ) -> Result<(), Error> {
         let mut threads = BTreeSet::new();
-        let mut starts = BTreeSet::new();
+        let mut starts = BTreeMap::new();
         for event in pending {
             match &event.event {
                 Event::Builtin(BuiltinEvent::ThreadStarted(thread)) => {
                     threads.insert(&thread.thread_id);
                 }
                 Event::Builtin(BuiltinEvent::TurnStarted(start)) => {
-                    starts.insert((&start.turn.thread_id, &start.turn.turn_id));
+                    starts.insert((&start.turn.thread_id, &start.turn.turn_id), &start.choice);
                 }
                 _ => {}
             }
         }
-        for turn in self.open_turns() {
+        for turn in self.with_descendants(self.turns_with_parent(None, false), false) {
             if threads.contains(&turn.thread_id) {
                 continue;
             }
@@ -189,16 +188,24 @@ impl State {
             else {
                 continue;
             };
-            let Some(TurnRecord::Open(open)) = self.turn(&turn) else {
+            if let Some(choice) = starts.get(&(&turn.thread_id, &turn.turn_id)) {
+                self.announce_child_thread(&turn, &parent, choice.agent, None, time)?;
                 continue;
-            };
-            let (Some(choice), Some(started)) = (open.child_choice.clone(), open.started_at) else {
-                return Err(Error::InvalidState);
+            }
+            let (choice, started_at) = match self.turn(&turn) {
+                Some(TurnRecord::Open(open)) => open
+                    .child_choice
+                    .clone()
+                    .zip(open.started_at)
+                    .ok_or(Error::InvalidState)?,
+                Some(TurnRecord::Ended(end)) => match &end.child_start {
+                    Some(start) => (start.choice.clone(), start.started_at),
+                    None => continue,
+                },
+                None => continue,
             };
             self.announce_child_thread(&turn, &parent, choice.agent, None, time)?;
-            if !starts.contains(&(&turn.thread_id, &turn.turn_id)) {
-                self.announce_child_turn(&turn, choice, started, time)?;
-            }
+            self.announce_child_turn(&turn, choice, started_at, time)?;
         }
         Ok(())
     }

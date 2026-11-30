@@ -122,7 +122,8 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   took in, before the end of its turn. It suppresses retries through the
   confirmation of `notice.read`, including commands received before that
   confirmation. The backend removes a note from its retry set as soon as
-  it stores `notice.read`.
+  it stores `notice.read`. It sends any already-admitted command carrying
+  that note before it confirms `notice.read`.
 - A note with no `notice.read` at the end of its turn is not read. The
   backend can send it again with a later turn.
 

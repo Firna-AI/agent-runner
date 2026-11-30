@@ -80,7 +80,7 @@ impl State {
                 let TurnRecord::Ended(end) = entry else {
                     return true;
                 };
-                if end.get() > through.get() {
+                if end.event_number.get() > through.get() {
                     return true;
                 }
                 retire(
@@ -121,7 +121,7 @@ impl State {
         for thread in self.threads.values_mut() {
             for turn in thread.turns.values_mut() {
                 if let TurnRecord::Ended(end) = turn {
-                    move_number(end)?;
+                    move_number(&mut end.event_number)?;
                 }
             }
             for number in thread.read_notices.values_mut() {

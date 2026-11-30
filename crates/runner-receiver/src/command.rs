@@ -28,6 +28,7 @@ impl CommandSender {
 
 async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     let stop = matches!(&command, Command::Builtin(BuiltinCommand::Stop(_)));
+    let notice = matches!(&command, Command::Builtin(BuiltinCommand::Notice(_)));
     let target = match &command {
         Command::Builtin(command) => {
             if let Some(capability) = required_capability(command)
@@ -62,11 +63,16 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     } else {
         Some(locks.order.lock().await)
     };
-    let _end = if target.register_turn.is_some() {
-        if let Err(source) = codec::encode(&message) {
-            return Err(Error::CommandEncoding(source));
-        }
-        Some(locks.end.read().await)
+    if target.register_turn.is_some()
+        && let Err(source) = codec::encode(&message)
+    {
+        return Err(Error::CommandEncoding(source));
+    }
+    let _answers = if notice || target.register_turn.is_some() {
+        Some((
+            locks.answers.read().await,
+            connection.pending_resends.read().await,
+        ))
     } else {
         None
     };

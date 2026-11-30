@@ -230,7 +230,7 @@ impl State {
                 turn.clone(),
                 OpenTurn {
                     messages: Vec::new(),
-                    ..open
+                    ..open.clone()
                 },
                 None,
                 now,
@@ -245,7 +245,7 @@ impl State {
             .turns
             .insert(
                 turn.turn_id,
-                TurnRecord::Ended(PositiveCount::new(self.last_event.get())?),
+                TurnRecord::ended(PositiveCount::new(self.last_event.get())?, open),
             );
         Ok(())
     }

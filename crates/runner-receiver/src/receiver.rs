@@ -144,12 +144,12 @@ async fn run(
             }
             Incoming::Event(event) => event,
         };
-        let locks = match event.ended_thread() {
+        let locks = match event.answered_thread() {
             Some(thread) => Some(connection.thread_commands(thread).await),
             None => None,
         };
-        let _end = match &locks {
-            Some(locks) => Some(connection.while_open(locks.end.write()).await?),
+        let _answers = match &locks {
+            Some(locks) => Some(connection.while_open(locks.answers.write()).await?),
             None => None,
         };
         let received = event.event_number().get();
@@ -158,7 +158,18 @@ async fn run(
             .store_event(&connection.hello.runner_id, event)
             .await?;
         match outcome {
-            StoreOutcome::Duplicate(cursor) => confirm(connection, cursor).await?,
+            StoreOutcome::Duplicate(cursor) => {
+                let _pending = if cursor.get() > received {
+                    Some(
+                        connection
+                            .while_open(connection.pending_resends.write())
+                            .await?,
+                    )
+                } else {
+                    None
+                };
+                confirm(connection, cursor).await?;
+            }
             StoreOutcome::Gap(cursor) => {
                 return Err(Error::EventGap {
                     received,

@@ -104,7 +104,7 @@ impl State {
         self.stream_id = stream_id;
         self.last_event = Count::ZERO;
         self.confirmed = Count::ZERO;
-        self.announce_open_children(time, &pending)?;
+        self.announce_children(time, &pending)?;
         self.renumber_guards(old_confirmed, self.last_event)?;
         let mut number = self.last_event.get();
         for mut event in pending {

@@ -36,6 +36,9 @@ These rules apply to a refusal:
   backend stores it in that turn. It never reopens the turn or changes its
   end. Reason: after a reconnect, the runner resends the unconfirmed
   events of ended turns.
+- A carried multipart event or file delta follows the usual rules in the
+  new stream. The receiver refuses it if a required earlier part or base
+  revision is missing. A refused file report can request a full report.
 
 ## Repairs
 

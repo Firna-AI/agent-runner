@@ -17,6 +17,7 @@ pub(crate) struct Connection {
     transport: Box<dyn Transport>,
     closed: watch::Sender<bool>,
     command_order: Mutex<BTreeMap<ThreadId, Weak<ThreadCommands>>>,
+    pub(crate) pending_resends: RwLock<()>,
     pub(crate) store: Arc<dyn RunnerStore>,
     pub(crate) hello: Arc<Hello>,
     pub(crate) welcome: Arc<Welcome>,
@@ -25,7 +26,7 @@ pub(crate) struct Connection {
 #[derive(Default)]
 pub(crate) struct ThreadCommands {
     pub(crate) order: Mutex<()>,
-    pub(crate) end: RwLock<()>,
+    pub(crate) answers: RwLock<()>,
 }
 
 impl Connection {
@@ -39,6 +40,7 @@ impl Connection {
             transport,
             closed: watch::Sender::new(false),
             command_order: Mutex::default(),
+            pending_resends: RwLock::default(),
             store,
             hello,
             welcome,

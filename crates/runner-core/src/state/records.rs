@@ -13,9 +13,9 @@ use crate::agent::Conversation;
 use crate::error::Error;
 
 use super::guards::GuardIndex;
-use super::legacy;
+use super::storage;
 
-const FORMAT: u32 = 2;
+pub(super) const FORMAT: u32 = 1;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,7 +37,7 @@ pub(crate) struct ReportRevisions {
     pub(crate) changes: Option<PositiveCount>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub(crate) struct ThreadRecord {
     pub(crate) agent: Option<Agent>,
     pub(crate) instructions: Option<String>,
@@ -47,10 +47,36 @@ pub(crate) struct ThreadRecord {
     pub(crate) turns: BTreeMap<TurnId, TurnRecord>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub(crate) enum TurnRecord {
     Open(OpenTurn),
-    Ended(PositiveCount),
+    Ended(EndedTurn),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct EndedTurn {
+    pub(crate) event_number: PositiveCount,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_start: Option<ChildStart>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ChildStart {
+    pub(crate) choice: AgentChoice,
+    pub(crate) started_at: Timestamp,
+}
+
+impl TurnRecord {
+    pub(crate) fn ended(event_number: PositiveCount, open: OpenTurn) -> Self {
+        let child_start = open
+            .child_choice
+            .zip(open.started_at)
+            .map(|(choice, started_at)| ChildStart { choice, started_at });
+        Self::Ended(EndedTurn {
+            event_number,
+            child_start,
+        })
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -75,10 +101,7 @@ impl State {
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        let state = match serde_json::from_slice::<Self>(bytes) {
-            Ok(state) if state.format == FORMAT => state,
-            _ => legacy::decode(bytes)?,
-        };
+        let state = storage::decode(bytes)?;
         if state.last_event < state.confirmed
             || state.outbox.len() as u64 != state.last_event.get() - state.confirmed.get()
             || state.outbox.iter().enumerate().any(|(offset, event)| {

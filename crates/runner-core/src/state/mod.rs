@@ -4,10 +4,10 @@ mod budget;
 mod file_deltas;
 mod guards;
 mod journal;
-mod legacy;
 mod outbox;
 mod records;
 mod snapshots;
+mod storage;
 
 pub(crate) use guards::GuardKey;
 pub(crate) use journal::{Change, Journal};

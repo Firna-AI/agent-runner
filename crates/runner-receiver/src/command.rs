@@ -65,6 +65,11 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     {
         return Err(Error::CommandEncoding(source));
     }
+    let permit = if stop {
+        None
+    } else {
+        connection.reserve_command().await?
+    };
     match connection
         .store
         .prepare_command(
@@ -81,7 +86,7 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
             return Err(Error::Store(source));
         }
     }
-    connection.send(&message).await
+    connection.send_reserved(&message, permit).await
 }
 
 fn thread_target(command: &BuiltinCommand) -> Option<ThreadCommand> {

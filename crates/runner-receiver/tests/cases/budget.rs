@@ -5,10 +5,11 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
 
-use runner_receiver::protocol::codec::Message;
+use runner_receiver::protocol::codec::{self, Message};
 use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_receiver::protocol::events::BuiltinEvent;
 use runner_receiver::protocol::ids::{CommandId, ThreadId, TurnId};
+use runner_receiver::protocol::turn_events::TurnContext;
 use runner_receiver::protocol::turns::TurnControl;
 use runner_receiver::protocol::wire::Count;
 use runner_receiver::{MemoryStore, Receiver};
@@ -105,4 +106,39 @@ async fn a_complete_report_cancels_a_repair_waiting_for_budget() {
         }
     };
     assert_eq!(command, Some(Message::Command(stats)));
+}
+
+#[tokio::test]
+async fn a_cancelled_turn_waiting_for_budget_is_never_registered() {
+    let mut hello = hello();
+    hello.command_budget = Some(Count::ZERO);
+    let store = Arc::new(MemoryStore::default());
+    let (receiver, _peer) = connected(store.clone(), &hello).await;
+    let bytes = br#"{"type":"turn","commandId":"start","threadId":"thread","turnId":"turn",
+      "choice":{"agent":"codex","model":"test","effort":"low","fast":false},
+      "message":{"id":"message","text":"test"},
+      "credential":{"gatewayUrl":"https://example.invalid","token":"example","loginKind":"api-key"}}"#;
+    let Message::Command(command) = codec::decode(bytes).unwrap() else {
+        panic!("expected turn command");
+    };
+    let sender = receiver.commands();
+    {
+        let mut waiting = pin!(sender.send(command));
+        assert!(
+            waiting
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+    let turn = TurnContext {
+        thread_id: ThreadId::new("thread").unwrap(),
+        turn_id: TurnId::new("turn").unwrap(),
+    };
+    assert_eq!(
+        store
+            .turn_status(&hello.runner_id, &hello.stream_id, &turn)
+            .unwrap(),
+        None
+    );
 }

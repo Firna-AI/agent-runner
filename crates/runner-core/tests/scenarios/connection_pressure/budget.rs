@@ -11,11 +11,14 @@ use runner_core::protocol::ids::StreamId;
 use runner_core::protocol::stats::StatsUpdated;
 use runner_core::protocol::wire::{Count, Timestamp};
 use runner_core::transport::Transport;
-use runner_core::{MemoryDisk, RootSettings, ServiceError, Services, StatsReader, async_trait};
+use runner_core::{
+    Error, MemoryDisk, RootSettings, ServiceError, Services, StatsReader, async_trait,
+};
 use serde_json::Value;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 
-use crate::support::{Host, bounded, builtin, read, stats, welcome};
+use crate::support::{Host, bounded, builtin, read, send_raw, send_wire, stats, welcome};
 
 struct PausedReport {
     samples: AtomicUsize,
@@ -40,18 +43,7 @@ impl StatsReader for PausedReport {
 
 #[tokio::test]
 async fn report_jobs_use_the_budget_until_dequeued_even_across_reconnect() {
-    let paused = Arc::new(PausedReport {
-        samples: AtomicUsize::new(0),
-        entered: Semaphore::new(0),
-        release: Semaphore::new(0),
-    });
-    let host = Host::spawn(
-        Arc::new(MemoryDisk::default()),
-        Services {
-            stats: paused.clone(),
-            ..Services::default()
-        },
-    );
+    let (host, paused) = paused_report_host();
     let old = host.pipe();
     let hello = offer(&*old, 32).await;
     old.send(&accept(&hello)).await.unwrap();
@@ -89,6 +81,54 @@ async fn report_jobs_use_the_budget_until_dequeued_even_across_reconnect() {
     }
     assert_eq!(renewed, 32);
     host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_ordinary_command_over_the_budget_closes_the_connection() {
+    for negotiates in [true, false] {
+        let (host, paused) = paused_report_host();
+        let (reader, mut writer) = host.stdio_pipe();
+        let hello = offer(&*reader, 32).await;
+        let welcome = if negotiates {
+            accept(&hello)
+        } else {
+            welcome(&hello, 0)
+        };
+        send_wire(&mut writer, welcome).await;
+        for _ in 0..3 {
+            builtin(&*reader).await;
+        }
+        send_raw(&mut writer, stats("held")).await;
+        bounded(paused.entered.acquire()).await.unwrap().forget();
+        if negotiates {
+            assert_eq!(grant(&*reader).await, 1);
+        }
+        for index in 0..=32 {
+            send_raw(&mut writer, stats(&format!("queued-{index}"))).await;
+        }
+        writer.shutdown().await.unwrap();
+        let result = host.result().await;
+        assert!(
+            matches!(result, Err(Error::CommandBudget)),
+            "negotiates={negotiates}: {result:?}"
+        );
+    }
+}
+
+fn paused_report_host() -> (Host, Arc<PausedReport>) {
+    let paused = Arc::new(PausedReport {
+        samples: AtomicUsize::new(0),
+        entered: Semaphore::new(0),
+        release: Semaphore::new(0),
+    });
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            stats: paused.clone(),
+            ..Services::default()
+        },
+    );
+    (host, paused)
 }
 
 fn accept(hello: &Hello) -> Message {

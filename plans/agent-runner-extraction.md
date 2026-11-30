@@ -942,7 +942,7 @@ primary branch and merge back. Each applied item deletes its follow-up
 item in the same commit.
 
 - [ ] Stream and replay: items 10, 12, 13, and 15.
-- [x] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
+- [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
       Branch: `calummoore/answers-commands-and-wire-rules-jagm`.
 - [ ] Credentials and secrets: items 9, 14, and 23, and close item 21.
 - [ ] Reports, docs, and tests: items 17, 18, 19, and 20.

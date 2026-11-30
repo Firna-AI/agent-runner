@@ -51,6 +51,7 @@ fn turn_files(end: &mut TurnCompleted) -> Result<(), Error> {
 
 fn ports(report: &mut PortsUpdated) -> Result<(), Error> {
     report.ports.sort_by_key(|port| port.port);
+    report.ports.dedup_by_key(|port| port.port);
     report.ports.truncate(MAX_PORTS);
     let labels: Vec<_> = report
         .ports
@@ -73,6 +74,7 @@ fn skills(report: &mut SkillsUpdated) -> Result<(), Error> {
     for skills in [&mut report.claude, &mut report.codex] {
         skills.retain(valid_skill_name);
         skills.sort_by(|left, right| left.name.cmp(&right.name));
+        skills.dedup_by(|left, right| left.name == right.name);
         skills.truncate(MAX_SKILLS_PER_AGENT);
     }
     let descriptions: Vec<_> = report

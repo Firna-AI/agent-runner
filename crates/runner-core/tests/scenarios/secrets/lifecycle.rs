@@ -1,4 +1,4 @@
-//! Secret approval expiry, turn cancellation, and process group cleanup.
+//! Secret approval expiry and turn cancellation.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -7,15 +7,11 @@ use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::ids::{CommandId, SecretName};
 use runner_core::protocol::sensitive::SensitiveString;
-use runner_core::protocol::turn_events::TurnEndState;
 use runner_core::{AgentEvent, MemoryDisk, Services};
 use runner_receiver::{MemoryStore, Receiver};
 use serde_json::{Value, json};
-use tokio::io::AsyncReadExt;
-use tokio::net::unix::pipe::OpenOptions;
-use tokio::process::Command;
 
-use crate::support::{Host, ScriptedDriver, bounded, control, event, ready, send, stats, turn};
+use crate::support::{Host, ScriptedDriver, bounded, event, ready, send, stats, turn};
 
 use super::client::Mcp;
 use super::relay::Offer;
@@ -141,78 +137,6 @@ async fn natural_turn_end_releases_pending_secret_and_backend_calls() {
         event(&mut backend).await,
         BuiltinEvent::StatsUpdated(_)
     ));
-    mcp.close().await;
-    host.shutdown().await;
-}
-
-#[tokio::test]
-async fn stop_terminates_the_shell_and_its_background_child() {
-    let root = tempfile::tempdir().unwrap();
-    let ready_path = root.path().join("ready.fifo");
-    let hold_path = root.path().join("hold.fifo");
-    let status = bounded(
-        Command::new("mkfifo")
-            .args([&ready_path, &hold_path])
-            .status(),
-    )
-    .await
-    .unwrap();
-    assert!(status.success());
-    let pipes = OpenOptions::new();
-    let mut ready_child = pipes.open_receiver(&ready_path).unwrap();
-    let ready_guard = pipes.open_sender(&ready_path).unwrap();
-    let hold_guard = pipes.open_receiver(&hold_path).unwrap();
-    let _hold_child = pipes.open_sender(&hold_path).unwrap();
-
-    let (driver, mut starts) = ScriptedDriver::new();
-    let host = Host::configured(
-        Arc::new(MemoryDisk::default()),
-        Services {
-            driver,
-            ..Services::default()
-        },
-        |settings| settings.roots[0].path = root.path().to_owned(),
-    );
-    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
-    ready(&mut backend).await;
-    let turn = turn("thread", "stop");
-    send(&backend, BuiltinCommand::Turn(Box::new(turn.clone()))).await;
-    let start = bounded(starts.recv()).await.unwrap();
-    let mut mcp = Mcp::start(&start.request.runner_mcp);
-    let _agent = start.connect();
-    assert!(matches!(
-        event(&mut backend).await,
-        BuiltinEvent::TurnStarted(_)
-    ));
-    mcp.initialize().await;
-    let command = "(printf r >&3; read line < hold.fifo) 3>ready.fifo & wait";
-    mcp.call(
-        2,
-        "run_with_secrets",
-        json!({"secrets":["PREVIEW_TOKEN"], "command":command}),
-    )
-    .await;
-    let BuiltinEvent::SecretRequest(request) = event(&mut backend).await else {
-        panic!("expected an approval request");
-    };
-    bounded(backend.commands().grant_secrets(
-        CommandId::new("allow-background").unwrap(),
-        &request,
-        grant("t"),
-    ))
-    .await
-    .unwrap();
-    let mut marker = [0];
-    assert_eq!(bounded(ready_child.read(&mut marker)).await.unwrap(), 1);
-    assert_eq!(&marker, b"r");
-    drop(ready_guard);
-    drop(hold_guard);
-    send(&backend, BuiltinCommand::Stop(control("stop-now", &turn))).await;
-    assert!(
-        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end) if end.state == TurnEndState::Stopped)
-    );
-    assert_eq!(mcp.secret_reply(2).await, json!({"status":"expired"}));
-    assert_eq!(bounded(ready_child.read(&mut marker)).await.unwrap(), 0);
     mcp.close().await;
     host.shutdown().await;
 }

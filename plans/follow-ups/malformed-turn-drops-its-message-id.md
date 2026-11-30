@@ -29,6 +29,6 @@
 - **Previous examples:** Commit `83206bc` made a `turn` whose message ID fails the identity check end with `turn.failed` and `invalid_command`.
 - **Related:**
   - `plans/follow-ups/unrelated-fields-hide-refused-turn-ends.md`: same pattern. The receiver reads the hints of a refused event with one struct, and this runner path reads the hints of a malformed command with one struct. Option B of both items reads each hint alone.
-  - `plans/follow-ups/short-mcp-values-become-secrets.md`: same code. Its short MCP values make ordinary message IDs fail the identity check in `Shared::screen_turn`.
+  - The [MCP masking rule](../../docs/secrets.md#the-output-filter) limits registration to values of at least eight Unicode scalar values. Matching longer values can still affect the identity check in `Shared::screen_turn`.
 - **Recommendation:** B. It restores the documented failed end, also when an unrelated hint key repeats, for the same small effort as A.
 - **Action:** fix after merge, apply B, because only a backend that sends a malformed `turn` meets it, and the fix stays in the command path of the runner.

@@ -20,7 +20,7 @@
 - **Wider fix:** B. An enforceable scope can cover descendants that leave the original group.
 - **Previous examples:** `crates/runner-agents/src/process.rs:71` checks group liveness during the existing graceful wait.
 - **Related:**
-  - [`contain-approved-command-descendants.md`](contain-approved-command-descendants.md) covers approved secret commands and descendants that leave their process group. This item covers waiting for descendants of the agent that stay in its group.
+  - [Approved secret commands](../../docs/secrets.md#the-run) use a process scope for each run. This item covers waiting for descendants that stay in the agent's process group.
   - [`stop-drops-detached-turn-saves.md`](stop-drops-detached-turn-saves.md) changes supervision around the same session close and turn end.
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its options change the close contract, `AgentClose` and `Session::close`, that option A here extends with a cleanup deadline.
 - **Recommendation:** A. It closes the gap in the existing Unix shutdown path on both supported platforms.

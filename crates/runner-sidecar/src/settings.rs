@@ -33,6 +33,7 @@ const GITHUB_REFRESH: &str = "https://github.com/login/oauth/access_token";
 #[serde(deny_unknown_fields)]
 struct Settings {
     listen: SocketAddr,
+    revocations_file: Option<PathBuf>,
     keys: BTreeMap<String, String>,
     #[serde(default)]
     logins: Vec<Model>,
@@ -64,7 +65,7 @@ struct GitHub {
     refresh_url: Option<String>,
 }
 
-pub(crate) async fn load(path: &Path) -> Result<(SocketAddr, Keyring, Logins), Error> {
+pub(crate) async fn load(path: &Path) -> Result<(SocketAddr, Keyring, Logins, PathBuf), Error> {
     let path = tokio::fs::canonicalize(path)
         .await
         .or(Err(Error::SettingsFile))?;
@@ -79,6 +80,14 @@ pub(crate) async fn load(path: &Path) -> Result<(SocketAddr, Keyring, Logins), E
         .or(Err(Error::SettingsFile))?;
     let settings: Settings = toml::from_str(&source).or(Err(Error::Settings))?;
     let directory = path.parent().ok_or(Error::SettingsFile)?;
+    let revocations = match settings.revocations_file {
+        Some(file) => directory.join(file),
+        None => {
+            let mut file = path.as_os_str().to_owned();
+            file.push(".revocations.json");
+            PathBuf::from(file)
+        }
+    };
     let keys = Keyring::load(settings.keys)?;
     let mut models = BTreeMap::new();
     for settings in settings.logins {
@@ -94,7 +103,12 @@ pub(crate) async fn load(path: &Path) -> Result<(SocketAddr, Keyring, Logins), E
             return Err(Error::Settings);
         }
     }
-    Ok((settings.listen, keys, Logins { models, github }))
+    Ok((
+        settings.listen,
+        keys,
+        Logins { models, github },
+        revocations,
+    ))
 }
 
 impl Model {

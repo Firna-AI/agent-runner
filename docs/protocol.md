@@ -34,6 +34,8 @@ One protocol runs over each transport (Decision 3). The
 - The upgrade request carries the runner token as a bearer token in
   `Authorization`. The runner reads the token from the file of the
   `connection.token_file` setting. Each text frame holds one message.
+- The receiver refuses a WebSocket upgrade request with more than one
+  `Authorization` header.
 - With stdio, a host program starts the runner. Commands come on standard
   input. Events and replies go to standard output. Logs go to standard
   error. With a Unix socket, the runner connects to `connection.socket`.

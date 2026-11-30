@@ -12,6 +12,9 @@ pub enum Error {
     /// A private credential file could not be read or saved.
     #[error("[runner-sidecar] could not access the login store")]
     Store,
+    /// The sidecar could not load or save its turn-token deny list.
+    #[error("[runner-sidecar] could not access the turn revocation store")]
+    Revocations,
     /// The sidecar could not configure its HTTP client.
     #[error("[runner-sidecar] could not start the HTTP client")]
     Client,

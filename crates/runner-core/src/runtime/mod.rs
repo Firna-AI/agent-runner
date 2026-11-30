@@ -14,6 +14,7 @@ mod output;
 mod prepare;
 mod priority;
 mod reports;
+mod revocation;
 pub(crate) mod stats;
 mod steering;
 mod turn;
@@ -47,6 +48,7 @@ use crate::state::{Change, Journal};
 
 use self::engine::Engine;
 use self::priority::Commands;
+use self::revocation::TurnCredentials;
 use self::update::{UpdateRun, shutdown_for_updates};
 
 /// A host's signal to stop active turns and flush their durable ends.
@@ -110,6 +112,7 @@ pub(crate) struct Shared {
     pub(crate) journal: Journal,
     pub(crate) commands: Commands,
     pub(crate) tools: Tools,
+    turn_credentials: TurnCredentials,
     offers: Vec<AgentOffer>,
     update: UpdateRun,
 }
@@ -135,6 +138,7 @@ impl Runner for Runtime {
             journal,
             commands: Commands::default(),
             tools: Tools::new(mcp_program, socket.path().to_owned()),
+            turn_credentials: TurnCredentials::default(),
             offers,
             update,
         });

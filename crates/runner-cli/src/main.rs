@@ -4,6 +4,7 @@ mod connection;
 mod git_credential;
 #[cfg(feature = "live")]
 mod measure;
+mod revoke_turn;
 mod update;
 
 use std::env;
@@ -123,6 +124,10 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         .map(|client| Arc::new(git_credential::Gateway(client)) as _);
     let services = Services {
         git_credentials,
+        turn_revoker: Some(Arc::new(revoke_turn::Gateway(
+            runner_sidecar::revocation::Client::new()
+                .or(Err(Error::Settings("revocation client")))?,
+        ))),
         stats: Arc::new(SystemStats::default()),
         ..Services::default()
     };

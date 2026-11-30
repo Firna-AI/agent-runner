@@ -16,6 +16,7 @@ pub(crate) enum Refusal {
     TooLarge,
     Upstream,
     Login,
+    RevocationStore,
 }
 
 #[derive(Serialize)]
@@ -79,6 +80,12 @@ impl Refusal {
                 "permission_error",
                 "login_unavailable",
                 "The login is unavailable.",
+            ),
+            Self::RevocationStore => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                "revocation_unavailable",
+                "The gateway could not save the turn revocation.",
             ),
         };
         (

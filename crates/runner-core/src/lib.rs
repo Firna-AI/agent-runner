@@ -8,6 +8,7 @@ pub mod file_service;
 mod filter;
 pub mod git_credentials;
 mod link;
+pub mod revocation;
 mod runtime;
 mod secrets;
 mod services;

@@ -983,7 +983,7 @@ item in the same commit.
       Branch: `calummoore/sidecar-credential-gateway-knml`.
 - [x] Reports, docs, and tests: items 17, 18, 19, and 20.
       Branch: `calummoore/answers-reports-docs-and-tests-mqdr`.
-- [ ] Review the merged answers with the `implementation-review` skill,
+- [x] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.
 
 ## Milestone 17: Verification, commit, review, and pull request

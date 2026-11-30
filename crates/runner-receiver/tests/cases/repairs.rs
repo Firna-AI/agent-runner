@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use runner_receiver::protocol::events::BuiltinEvent;
 use runner_receiver::protocol::files::reports::{
-    FileSnapshot, RefreshReport, ReportPart, SnapshotReport, TreeReport,
+    FileSnapshot, RefreshReport, ReportPart, ReportRefresh, SnapshotReport, TreeReport,
 };
 use runner_receiver::protocol::handshake::{Capability, KnownCapability};
 use runner_receiver::protocol::ids::{CommandId, RootId};
@@ -223,9 +223,11 @@ async fn optional_report_kinds_repair_independently() {
             .load_stream(&hello.runner_id, &hello.stream_id)
             .await
             .unwrap()
-            .pending_repairs
-            .len(),
-        2
+            .pending_repairs,
+        vec![ReportRefresh {
+            command_id: requests[1].clone(),
+            report: RefreshReport::Skills,
+        }]
     );
 
     let skills_id = serde_json::to_string(&requests[1]).unwrap();
@@ -241,10 +243,12 @@ async fn optional_report_kinds_repair_independently() {
     assert!(marker.repair_failed.is_some());
     peer.confirm(&hello, 4).await;
 
-    let ports_id = serde_json::to_string(&requests[0]).unwrap();
-    let valid_ports =
-        format!(r#"{{"type":"ports.updated","refreshCommandId":{ports_id},"ports":[]}}"#);
-    peer.send_event_json(&hello, 5, &valid_ports).await;
+    peer.send_event_json(
+        &hello,
+        5,
+        r#"{"type":"skills.updated","claude":[],"codex":[]}"#,
+    )
+    .await;
     assert!(matches!(
         delivery(&mut receiver).await.event,
         StoredEvent::Builtin(_)
@@ -258,6 +262,17 @@ async fn optional_report_kinds_repair_independently() {
             .pending_repairs
             .is_empty()
     );
+    peer.send_event_json(&hello, 6, &invalid_skills).await;
+    let marker = refused(
+        delivery(&mut receiver).await,
+        "skills.updated",
+        RefusalReason::Invalid,
+    );
+    assert!(marker.repair_failed.is_none());
+    peer.confirm(&hello, 6).await;
+    let repair = peer.repair().await;
+    assert_eq!(repair.report, RefreshReport::Skills);
+    assert_ne!(repair.command_id, requests[1]);
     drop(receiver);
     assert!(peer.read().await.is_none());
 }

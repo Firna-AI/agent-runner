@@ -64,6 +64,7 @@ impl Link {
                         .await
                     {
                         Ok(Exit::Drained) => return Ok(()),
+                        Ok(Exit::Rotate) if local => return Err(Error::RestartRequired),
                         Ok(Exit::Rotate) => continue,
                         Ok(Exit::Eof) => {}
                         Err(Error::Disconnected) if local => return Ok(()),

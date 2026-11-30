@@ -67,7 +67,7 @@ pub struct Connected {
     pub transport: Box<dyn Transport>,
     /// The bearer used by this connection. Local transports pass `None`.
     pub bearer: Option<SensitiveString>,
-    /// Shut down after EOF, as with inherited standard input.
+    /// Shut down after EOF and require a host restart after stream rotation.
     pub shutdown_on_eof: bool,
 }
 

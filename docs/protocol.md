@@ -42,6 +42,10 @@ One protocol runs over each transport (Decision 3). The
   first delay is 1 second. Each later delay doubles, up to 30 seconds. A
   `welcome` resets the delay.
 - The end of standard input ends a stdio runner, as a shutdown does.
+- When a stdio runner saves a new stream after rotation, it closes its
+  pipes and exits with code `75`. The host must launch it again with the
+  same state file and fresh pipes. The new process sends the new stream ID
+  in its `hello`.
 
 ## Handshake
 
@@ -186,8 +190,9 @@ The runner sends each event in an envelope:
   Backend turn identities and stored ends still apply across streams of
   the same runner. Subagent turn identities use their announcements in the
   new stream. The usual [refusal rules](refusals.md#refusals) apply.
-- After either rotation, the runner closes the connection. It connects
-  again with a fresh `hello` that names the new stream.
+- After either rotation, the runner saves the new stream and closes the
+  connection. A runner that dials its backend connects again with a fresh
+  `hello`. A [stdio runner](#transports) exits for the host to restart it.
 - File results and skill reads are replies outside the outbox. A reply
   goes only on the connection of its request. A lost reply is not sent
   again.

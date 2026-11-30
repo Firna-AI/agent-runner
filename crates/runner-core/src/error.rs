@@ -70,6 +70,9 @@ pub enum Error {
     /// The peer acknowledged an event outside the active stream or counter.
     #[error("[runner-core] invalid event confirmation")]
     Confirm,
+    /// The new stream was saved and needs a fresh connection from the host.
+    #[error("[runner-core] restart required after stream rotation")]
+    RestartRequired,
     /// The transport ended before the handshake.
     #[error("[runner-core] transport closed during handshake")]
     Disconnected,

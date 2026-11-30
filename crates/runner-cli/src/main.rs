@@ -30,6 +30,8 @@ use crate::connection::ConfiguredConnector;
 use crate::measure::MeasureArgs;
 use crate::update::UpdateArgs;
 
+const RESTART_REQUIRED: u8 = 75;
+
 #[derive(Parser)]
 #[command(
     name = "agent-runner",
@@ -75,7 +77,10 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let exit = match cli.command {
-        Command::Run { settings } => exit(runtime.block_on(run(settings))),
+        Command::Run { settings } => match runtime.block_on(run(settings)) {
+            Err(Error::RestartRequired) => ExitCode::from(RESTART_REQUIRED),
+            result => exit(result),
+        },
         Command::Mcp => exit(runtime.block_on(mcp())),
         Command::GitCredential { operation } => {
             exit(runtime.block_on(git_credential::run(&operation)))

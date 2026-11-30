@@ -90,6 +90,11 @@ impl Shared {
         capture: Capture<'_>,
         history: &mut FileHistory,
     ) -> Result<(), Error> {
+        if let Capture::Optional(target) = capture
+            && !allows_report(target, &negotiated)
+        {
+            return Ok(());
+        }
         let (kind, id) = match capture {
             Capture::Refresh(request) => (
                 ReportKind::Refresh(&request.report),
@@ -99,12 +104,6 @@ impl Shared {
             Capture::Full => (ReportKind::Full, None),
             Capture::Watch(_) => (ReportKind::Watch, None),
         };
-        if kind
-            .target()
-            .is_some_and(|target| !allows_report(target, &negotiated))
-        {
-            return Ok(());
-        }
         let request = ReportRequest {
             roots,
             kind,

@@ -20,7 +20,7 @@ use runner_protocol::wire::Count;
 use crate::error::Error;
 use crate::file_service::{CapturedDiff, CapturedFile, PatchLine, mask_ranges, unavailable_file};
 use crate::filter::OutputFilter;
-use crate::link::{Negotiated, ReplyActivity};
+use crate::link::{CommandPermit, Negotiated, ReplyActivity};
 use crate::settings::RootSettings;
 
 use super::Shared;
@@ -39,6 +39,7 @@ impl Engine {
         job: FileReadJob,
         negotiated: Arc<Negotiated>,
         jobs: &ServiceJobs,
+        permit: CommandPermit,
     ) -> Result<(), Error> {
         if self
             .shared
@@ -56,6 +57,7 @@ impl Engine {
                 let Ok(_slot) = negotiated.reply_slots.acquire().await else {
                     return Ok(());
                 };
+                drop(permit);
                 let reply = shared.read_reply(job).await?;
                 let _ = negotiated.replies.send(activity.with_reply(reply)).await;
                 Ok(())

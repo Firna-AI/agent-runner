@@ -390,6 +390,14 @@ depends on `runner-core`.
 
 ### Protocol
 
+- My calls, 30 November 2026. Use `CapabilityNotAccepted` for a command
+  that requires a capability absent from `welcome`. The same error covers
+  an unoffered capability. Offer 32 command slots across connections, as
+  the first inbox did. The runner advertises free slots in `hello`, and
+  `welcome` echoes the offer to activate connection-local grants. This
+  preserves the handshake directions and lets older peers connect. Close
+  a connection that exceeds its allowance to keep the queue bounded.
+
 - One JSON message per frame. `hello` from the runner carries the protocol
   version, capabilities, the runner ID, and the process-start ID.
   `welcome` from the backend accepts the version and the capabilities.
@@ -934,7 +942,8 @@ primary branch and merge back. Each applied item deletes its follow-up
 item in the same commit.
 
 - [ ] Stream and replay: items 10, 12, 13, and 15.
-- [ ] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
+- [x] Commands, repairs, and wire rules: items 11, 16, 24, and 25.
+      Branch: `calummoore/answers-commands-and-wire-rules-jagm`.
 - [ ] Credentials and secrets: items 9, 14, and 23, and close item 21.
 - [ ] Reports, docs, and tests: items 17, 18, 19, and 20.
 - [ ] Review the merged answers with the `implementation-review` skill,

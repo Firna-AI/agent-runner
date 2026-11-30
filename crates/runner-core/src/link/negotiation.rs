@@ -22,6 +22,7 @@ pub(crate) struct Negotiated {
     pub(crate) extensions: Vec<ExtensionName>,
     pub(crate) tools: Arc<[BackendTool]>,
     pub(crate) dropped_tools: bool,
+    pub(super) renews_commands: bool,
     pub(crate) replies: mpsc::Sender<PendingReply>,
     pub(crate) reply_slots: Semaphore,
     open: AtomicBool,
@@ -36,6 +37,7 @@ impl Negotiated {
     ) -> Result<Self, Error> {
         if welcome.stream_id != hello.stream_id
             || welcome.protocol_version != hello.protocol_version
+            || (welcome.command_budget.is_some() && welcome.command_budget != hello.command_budget)
             || !welcome
                 .accepted_protocol_versions
                 .contains(&hello.protocol_version)
@@ -68,6 +70,7 @@ impl Negotiated {
             extensions: welcome.extensions,
             tools: welcome.tools.into(),
             dropped_tools,
+            renews_commands: welcome.command_budget.is_some(),
             replies,
             reply_slots: Semaphore::new(4),
             open: AtomicBool::new(true),

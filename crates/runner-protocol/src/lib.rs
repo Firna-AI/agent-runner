@@ -2,6 +2,7 @@
 
 pub mod backend_tools;
 pub mod codec;
+pub mod command_budget;
 pub mod commands;
 pub mod credentials;
 pub mod envelope;

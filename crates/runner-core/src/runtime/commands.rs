@@ -6,11 +6,11 @@ use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::handshake::KnownCapability;
 use runner_protocol::ids::{CommandId, ThreadId};
 use runner_protocol::turn_events::TurnContext;
-use runner_protocol::turns::{AgentChoice, TurnControl};
+use runner_protocol::turns::TurnControl;
 
 use crate::agent::AgentInput;
 use crate::error::Error;
-use crate::link::{IncomingCommand, Negotiated, command_id};
+use crate::link::{CommandPermit, IncomingCommand, Negotiated, command_id};
 
 use super::Shared;
 use super::end::End;
@@ -46,7 +46,7 @@ impl Engine {
             if let Command::Extension(command) = command
                 && negotiated.active(command.message_type.extension_name())
             {
-                return jobs.send(ReportJob::Extension(command, negotiated));
+                return jobs.send(ReportJob::Extension(command, negotiated), files.permit);
             }
             return self.shared.invalid(Some(id)).await;
         };
@@ -80,7 +80,9 @@ impl Engine {
             }
             BuiltinCommand::Stop(command) => return self.stop(command).await,
             BuiltinCommand::Interrupt(command) => {
-                return self.steer(context(&command), Steering::Interrupt, id).await;
+                return self
+                    .steer(context(&command), Steering::Interrupt, id, files.permit)
+                    .await;
             }
             BuiltinCommand::Message(command) => {
                 return self.file_message(command, files, id).await;
@@ -100,27 +102,30 @@ impl Engine {
                             ..Default::default()
                         }),
                         id,
+                        files.permit,
                     )
                     .await;
             }
             BuiltinCommand::Settings(command) => {
-                return self.settings(command.thread_id, command.choice, id).await;
+                return self
+                    .settings(command.thread_id, command.choice, id, files.permit)
+                    .await;
             }
             BuiltinCommand::FileRead(command) => {
                 return self
-                    .file_reply(FileReadJob::Read(command), negotiated, jobs)
+                    .file_reply(FileReadJob::Read(command), negotiated, jobs, files.permit)
                     .await;
             }
             BuiltinCommand::FileDiff(command) => {
                 return self
-                    .file_reply(FileReadJob::Diff(command), negotiated, jobs)
+                    .file_reply(FileReadJob::Diff(command), negotiated, jobs, files.permit)
                     .await;
             }
             BuiltinCommand::SkillRead(command)
                 if negotiated.capabilities.contains(&KnownCapability::Skills) =>
             {
                 return self
-                    .file_reply(FileReadJob::Skill(command), negotiated, jobs)
+                    .file_reply(FileReadJob::Skill(command), negotiated, jobs, files.permit)
                     .await;
             }
             BuiltinCommand::ReportRefresh(command)
@@ -129,15 +134,15 @@ impl Engine {
                 if filter.identity(id.as_str()).is_err() {
                     return self.shared.invalid(None).await;
                 }
-                return jobs.send(ReportJob::Refresh(command, negotiated));
+                return jobs.send(ReportJob::Refresh(command, negotiated), files.permit);
             }
             BuiltinCommand::StatsRead(_) => {
-                return jobs.send(ReportJob::Stats);
+                return jobs.send(ReportJob::Stats, files.permit);
             }
             BuiltinCommand::UpdateCheck(_)
                 if negotiated.capabilities.contains(&KnownCapability::Update) =>
             {
-                return jobs.check(id);
+                return jobs.check(id, files.permit);
             }
             _ => {
                 let id = filter.identity(id.as_str()).is_ok().then_some(id);
@@ -188,6 +193,7 @@ impl Engine {
         turn: TurnContext,
         work: Steering,
         id: CommandId,
+        permit: CommandPermit,
     ) -> Result<(), Error> {
         if self.shared.read_only(&turn.thread_id).await? {
             return self.shared.read_only_warning(Some(id)).await;
@@ -195,6 +201,7 @@ impl Engine {
         let work = Steered {
             command_id: id,
             work,
+            permit,
         };
         let warning = work.warning_id().cloned();
         let running = self.shared.turn_started(&turn).await;
@@ -210,41 +217,6 @@ impl Engine {
             self.shared.not_running(id).await?;
         }
         Ok(())
-    }
-
-    async fn settings(
-        &self,
-        thread: ThreadId,
-        choice: AgentChoice,
-        id: CommandId,
-    ) -> Result<(), Error> {
-        if self.shared.read_only(&thread).await? {
-            return self.shared.read_only_warning(Some(id)).await;
-        }
-        let Some(active) = self.active.get(&thread) else {
-            return Ok(());
-        };
-        let agent = self
-            .shared
-            .journal
-            .inspect(|state| state.threads.get(&thread).and_then(|record| record.agent))
-            .await;
-        if agent.is_some_and(|agent| agent != choice.agent) {
-            return self
-                .shared
-                .warn(
-                    "agent_mismatch",
-                    "The thread belongs to a different agent.",
-                    None,
-                    None,
-                )
-                .await;
-        }
-        let turn = TurnContext {
-            thread_id: thread,
-            turn_id: active.id.clone(),
-        };
-        self.steer(turn, Steering::Settings(choice), id).await
     }
 }
 

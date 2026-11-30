@@ -5,11 +5,14 @@ use std::future::Future;
 use std::sync::{Arc, Weak};
 
 use runner_protocol::codec::Message;
+use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::handshake::{Hello, Welcome};
 use runner_protocol::ids::ThreadId;
+use runner_protocol::wire::PositiveCount;
 use runner_transport::{Frame, Transport, error};
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
+use crate::budget::{Budget, Permit};
 use crate::error::Error;
 use crate::store::RunnerStore;
 
@@ -17,6 +20,7 @@ pub(crate) struct Connection {
     transport: Box<dyn Transport>,
     closed: watch::Sender<bool>,
     command_order: Mutex<BTreeMap<ThreadId, Weak<Mutex<()>>>>,
+    budget: Option<Budget>,
     pub(crate) store: Arc<dyn RunnerStore>,
     pub(crate) hello: Arc<Hello>,
     pub(crate) welcome: Arc<Welcome>,
@@ -33,6 +37,7 @@ impl Connection {
             transport,
             closed: watch::Sender::new(false),
             command_order: Mutex::default(),
+            budget: welcome.command_budget.map(Budget::new),
             store,
             hello,
             welcome,
@@ -75,6 +80,35 @@ impl Connection {
     }
 
     pub(crate) async fn send(&self, message: &Message) -> Result<(), Error> {
+        let permit = if matches!(message, Message::Command(command)
+            if !matches!(command, Command::Builtin(BuiltinCommand::Stop(_))))
+        {
+            self.reserve_command().await?
+        } else {
+            None
+        };
+        self.send_reserved(message, permit).await
+    }
+
+    pub(crate) async fn reserve_command(&self) -> Result<Option<Permit<'_>>, Error> {
+        match &self.budget {
+            Some(budget) => self.while_open(budget.reserve()).await?.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn renew_commands(&self, commands: PositiveCount) -> Result<(), Error> {
+        self.budget
+            .as_ref()
+            .ok_or(Error::UnexpectedMessage)?
+            .renew(commands)
+    }
+
+    pub(crate) async fn send_reserved(
+        &self,
+        message: &Message,
+        permit: Option<Permit<'_>>,
+    ) -> Result<(), Error> {
         let result = self
             .while_open(async {
                 let mut write = WriteGuard {
@@ -91,6 +125,9 @@ impl Connection {
                 self.close();
             }
             return Err(Error::Transport(source));
+        }
+        if let Some(permit) = permit {
+            permit.spend();
         }
         Ok(())
     }

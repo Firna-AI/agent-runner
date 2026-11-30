@@ -8,7 +8,7 @@ use runner_protocol::ids::ThreadId;
 use runner_protocol::turn_events::TurnContext;
 
 use crate::error::Error;
-use crate::link::{IncomingCommand, Negotiated};
+use crate::link::{CommandPermit, IncomingCommand, Negotiated};
 use crate::state::TurnRecord;
 
 use super::super::Shared;
@@ -21,6 +21,7 @@ pub(super) struct Input {
     pub(super) command: IncomingCommand,
     pub(super) negotiated: Arc<Negotiated>,
     pub(super) reservation: Option<ReservedMessage>,
+    pub(super) permit: CommandPermit,
 }
 
 impl Input {
@@ -38,6 +39,7 @@ impl Input {
                 FileInputs {
                     attachments,
                     reservation: self.reservation,
+                    permit: self.permit,
                 },
             )
             .await

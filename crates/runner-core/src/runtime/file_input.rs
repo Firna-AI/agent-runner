@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use crate::agent::{AgentInput, AgentStart};
 use crate::error::Error;
 use crate::file_service::TurnSkills;
-use crate::link::Negotiated;
+use crate::link::{CommandPermit, Negotiated};
 use crate::services::FileCheckpoint;
 use crate::state::{Change, TurnRecord};
 
@@ -33,6 +33,7 @@ impl Engine {
     pub(super) async fn reserve_file_message(
         &self,
         command: &MessageCommand,
+        permit: &CommandPermit,
     ) -> Result<Option<ReservedMessage>, Error> {
         let Some(active) = self
             .active
@@ -59,7 +60,7 @@ impl Engine {
         let reserved =
             active
                 .intake
-                .reserve_message(&command.command_id, started, *stop.borrow())?;
+                .reserve_message(&command.command_id, started, *stop.borrow(), permit)?;
         Ok(reserved.then(|| ReservedMessage {
             intake: active.intake.clone(),
             stop,
@@ -98,6 +99,7 @@ impl Engine {
                 Steered {
                     command_id: id,
                     work,
+                    permit: files.permit,
                 },
                 *reserved.stop.borrow(),
             );
@@ -109,6 +111,7 @@ impl Engine {
             },
             work,
             id,
+            files.permit,
         )
         .await
     }

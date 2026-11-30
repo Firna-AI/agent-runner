@@ -1,27 +1,27 @@
 //! Reconnect, process confirmations, and send only committed envelopes.
 
-use std::borrow::Cow;
 use std::future::pending;
 use std::sync::Arc;
 
 use runner_protocol::codec::{self, Message};
 use runner_protocol::handshake::{Hello, Welcome};
-use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::wire::Count;
+use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
-use runner_transport::{Frame, Transport};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::Error;
 use crate::runtime::Shared;
 use crate::services::{Connected, Connector};
 
-use super::command::IncomingCommand;
+use super::command::{IncomingCommand, repair_frame};
+use super::command_budget::{CommandBudget, CommandPermit};
 use super::negotiation::{Negotiated, PendingReply, Scope};
+use super::recoverable;
 
 pub(crate) enum Inbound {
     Welcome(Arc<Negotiated>),
-    Command(IncomingCommand, Arc<Negotiated>),
+    Command(IncomingCommand, Arc<Negotiated>, CommandPermit),
     TimedStats(Arc<Negotiated>, oneshot::Sender<()>),
 }
 
@@ -29,6 +29,7 @@ pub(crate) struct Link {
     pub(crate) shared: Arc<Shared>,
     pub(crate) connector: Arc<dyn Connector>,
     pub(crate) hello: Hello,
+    pub(crate) command_budget: CommandBudget,
     pub(crate) engine: mpsc::UnboundedSender<Inbound>,
     pub(crate) stop_engine: watch::Sender<bool>,
 }
@@ -58,6 +59,7 @@ impl Link {
             match connected {
                 Ok(connection) => {
                     self.hello.stream_id = self.shared.journal.stream_id().await;
+                    self.hello.command_budget = Some(self.command_budget.offer()?);
                     let local = connection.shutdown_on_eof;
                     match self
                         .session(connection, drain.clone(), &mut backoff, &mut recovered)
@@ -198,10 +200,13 @@ impl Link {
                         return pending().await;
                     }
                     let command = IncomingCommand::from_frame(&frame, message);
+                    let permit = self
+                        .command_budget
+                        .admit(&command, negotiated.renews_commands)?;
                     if self.shared.receive_command(&command)? {
-                        let _ = self
-                            .engine
-                            .send(Inbound::Command(command, negotiated.clone()));
+                        let _ =
+                            self.engine
+                                .send(Inbound::Command(command, negotiated.clone(), permit));
                     }
                 }
             }
@@ -250,8 +255,8 @@ impl Link {
             changed.borrow_and_update();
             let event = tokio::select! {
                 event = self.shared.journal.next(&negotiated.stream, sent) => event?,
-                Some(reply) = replies.recv() => {
-                    reply.send(transport).await?;
+                output = self.command_budget.outbound(negotiated.renews_commands, &mut replies) => {
+                    output?.send(transport).await?;
                     continue;
                 }
             };
@@ -273,27 +278,13 @@ impl Link {
             }
             tokio::select! {
                 result = changed.changed() => result.or(Err(Error::Task))?,
-                Some(reply) = replies.recv() => reply.send(transport).await?,
+                output = self.command_budget.outbound(negotiated.renews_commands, &mut replies) => output?.send(transport).await?,
                 _ = drained(drain) => {},
             }
         }
     }
 }
 
-fn repair_frame(frame: Frame) -> Result<Frame, runner_transport::error::Error> {
-    match repair_lone_surrogates(frame.as_bytes()) {
-        Cow::Borrowed(_) => Ok(frame),
-        Cow::Owned(bytes) => Frame::new(bytes),
-    }
-}
-
 async fn drained(signal: &mut watch::Receiver<bool>) {
     let _ = signal.wait_for(|value| *value).await;
-}
-
-fn recoverable(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Transport(_) | Error::Welcome | Error::Confirm | Error::Replay | Error::Disconnected
-    )
 }

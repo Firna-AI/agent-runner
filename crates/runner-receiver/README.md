@@ -22,6 +22,11 @@ a local transport. Use `Receiver::next` for committed event notifications
 and connection-local replies. Clone `CommandSender` to send typed commands
 while reading notifications.
 
+The receiver handles command grants and shares them with automatic report
+repairs. `CommandSender::send` can wait for a grant. Continue calling
+`Receiver::next` while a send is pending. Stop can send without a grant.
+[Command budget](../../docs/protocol.md#command-budget)
+
 Advertise backend tools in `WelcomeOptions::tools`. Handle committed
 `SecretRequest` and `ToolCall` events with backend policy. Send the result
 using `CommandSender::grant_secrets`, `deny_secrets`, or `reply_to_tool`.

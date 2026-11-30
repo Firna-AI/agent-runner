@@ -62,6 +62,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `roots` | array | The ID of each root. The repository comes first. |
 | `capabilities` | array | The capabilities that the runner offers. |
 | `extensions` | array | The extension names that the runner offers. |
+| `commandBudget` | integer | Optional. The number of ordinary commands the runner has room for when this connection opens. |
 
 | `welcome` field | Type | Meaning |
 | --- | --- | --- |
@@ -72,6 +73,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `capabilities` | array | The offered capabilities that the backend accepts. |
 | `extensions` | array | The offered extensions that the backend accepts. |
 | `tools` | array | The [backend tools](secrets.md#backend-tools). |
+| `commandBudget` | integer | Optional. Echoes the offered budget to activate it on this connection. |
 
 ```json
 {"type":"hello","protocolVersion":1,"runnerId":"runner-7f3a",
@@ -79,13 +81,13 @@ answers with `welcome`. The runner takes commands only after `welcome`.
  "release":{"version":"1.4.0","target":"x86_64-unknown-linux-musl","features":["boat"]},
  "agents":[{"agent":"claude","version":"2.1.318","loginKinds":["token","api-key"]}],
  "roots":["repo","notes"],"capabilities":["attachments","skills","update"],
- "extensions":[]}
+ "extensions":[],"commandBudget":32}
 ```
 
 ```json
 {"type":"welcome","protocolVersion":1,"acceptedProtocolVersions":[1],
  "streamId":"0b9c2e4a","confirmedThrough":41,
- "capabilities":["attachments","skills"],"extensions":[],"tools":[]}
+ "capabilities":["attachments","skills"],"extensions":[],"tools":[],"commandBudget":32}
 ```
 
 - The receiver gives the runner ID, the release, and the runner token of
@@ -236,6 +238,30 @@ turn records keep a resent `turn` or `stop` from acting twice.
   `invalid_command`. A `turn` with usable `threadId` and `turnId` gets
   `turn.failed` with that code instead. If the message ID is unusable,
   the failed end omits it.
+
+### Command budget
+
+- The runner offers its current command budget in `hello`. The backend
+  echoes that value in `welcome`. The initial budget can be zero.
+- The backend spends one slot for each command it sends, including a
+  repeated command or a report repair. It waits for a grant when its
+  remaining budget is zero. `stop` and `confirm` use no slot and can
+  always be sent.
+- The backend discards a repair still waiting to send when a complete
+  report ends it. See [Repairs](refusals.md#repairs).
+- The runner renews slots as commands leave their last runner queue.
+  A command that waits for a report worker or for agent input still uses
+  its slot. The runner can grant several available slots in one message.
+  It sends each grant as a connection-local `command.budget` with a
+  positive integer `commands`. The backend adds that number to its
+  remaining budget.
+- Grants have no event number and need no confirmation. The next
+  connection starts with its own offer. Commands that still wait in
+  the runner reduce that offer.
+- A runner sends grants only after a `welcome` echoes its offer. The
+  runner still limits its queues when an older backend omits the echo.
+  The runner closes the connection if the backend exceeds its active
+  budget or fills those queues and sends another ordinary command.
 
 ## Events
 

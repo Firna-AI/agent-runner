@@ -150,6 +150,7 @@ impl Runner for Runtime {
                         shared: shared.clone(),
                         connector: connector.clone(),
                         hello: hello.clone(),
+                        command_budget: Default::default(),
                         engine: inbox,
                         stop_engine: stop_engine.clone(),
                     }
@@ -220,6 +221,7 @@ impl Shared {
                 .map(|root| root.id.clone())
                 .collect(),
             capabilities,
+            command_budget: None,
             extensions: self
                 .services
                 .extensions

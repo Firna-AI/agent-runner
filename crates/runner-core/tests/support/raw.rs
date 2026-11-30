@@ -20,6 +20,7 @@ pub(crate) fn welcome(hello: &Hello, through: u64) -> Message {
         capabilities: hello.capabilities.clone(),
         extensions: Vec::new(),
         tools: Vec::new(),
+        command_budget: None,
     })
 }
 

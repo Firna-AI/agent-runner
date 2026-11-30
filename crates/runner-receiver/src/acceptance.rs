@@ -40,6 +40,7 @@ impl WelcomeOptions {
             capabilities: intersect(self.capabilities, &hello.capabilities),
             extensions: intersect(self.extensions, &hello.extensions),
             tools: self.tools,
+            command_budget: hello.command_budget,
         }
     }
 }

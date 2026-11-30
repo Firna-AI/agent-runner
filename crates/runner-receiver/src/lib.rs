@@ -1,6 +1,7 @@
 //! Backend connection handling, event delivery, and runner commands.
 
 mod acceptance;
+mod budget;
 mod command;
 mod connection;
 mod delivery;

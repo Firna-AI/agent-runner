@@ -7,15 +7,84 @@ use std::sync::Arc;
 
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::BuiltinEvent;
-use runner_core::protocol::ids::MessageId;
+use runner_core::protocol::ids::{CommandId, MessageId, NoticeId};
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turn_events::TurnEndState;
+use runner_core::protocol::turns::{Notice, NoticeCommand, SettingsCommand};
 use runner_core::{AgentEvent, ChildEvent, ChildId, Disk, MemoryDisk, ReplyOutput, Services};
 use runner_receiver::MemoryStore;
 
 use crate::support::{
-    Call, Host, ScriptedDriver, TOKEN, bounded, choice, control, event, ready, send, turn,
+    Call, Host, ScriptedDriver, TOKEN, begin_stdio, bounded, builtin, choice, control, event,
+    ready, send, send_raw, turn,
 };
+
+#[tokio::test]
+async fn standalone_notice_with_a_saved_read_receipt_sends_no_agent_input() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            ..Services::default()
+        },
+    );
+    let (reader, mut writer) = begin_stdio(&host).await;
+    let note = Notice {
+        id: NoticeId::new("read-note").unwrap(),
+        text: "App note".to_owned(),
+    };
+    let mut first = turn("thread", "first");
+    first.notices = Some(vec![note.clone()]);
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(first))).await;
+    let agent = bounded(starts.recv()).await.unwrap().connect();
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    agent.event(AgentEvent::InputConsumed {
+        command_id: None,
+        notices: vec![note.id.clone()],
+    });
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::NoticeRead(read) if read.notice_ids == [note.id.clone()]
+    ));
+    agent.event(AgentEvent::Idle);
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnCompleted(_)
+    ));
+
+    let next = turn("thread", "next");
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(next.clone()))).await;
+    let mut agent = bounded(starts.recv()).await.unwrap().connect();
+    assert!(matches!(
+        builtin(&*reader).await,
+        BuiltinEvent::TurnStarted(_)
+    ));
+    send_raw(
+        &mut writer,
+        BuiltinCommand::Notice(NoticeCommand {
+            command_id: CommandId::new("repeat-note").unwrap(),
+            thread_id: next.thread_id.clone(),
+            turn_id: next.turn_id,
+            notices: vec![note],
+        }),
+    )
+    .await;
+    let settings = SettingsCommand {
+        command_id: CommandId::new("settings-after-notice").unwrap(),
+        thread_id: next.thread_id,
+        choice: choice(),
+    };
+    send_raw(&mut writer, BuiltinCommand::Settings(settings.clone())).await;
+    assert!(
+        matches!(agent.call().await, Call::Settings(choice) if choice == settings.choice),
+        "expected settings as the first agent call after the notice"
+    );
+    host.shutdown().await;
+}
 
 #[tokio::test]
 async fn credentials_split_across_chunks_are_masked_before_the_wire_and_state_file() {

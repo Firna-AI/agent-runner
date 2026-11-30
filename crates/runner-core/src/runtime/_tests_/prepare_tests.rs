@@ -1,4 +1,4 @@
-//! Turn admission rechecks note receipts after dispatch.
+//! Turn admission checks note receipts confirmed while commands are queued.
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use unimock::{MockFn, Unimock, matching};
 
 use crate::disk::MemoryDisk;
-use crate::link::{IncomingCommand, Negotiated};
+use crate::link::Negotiated;
 use crate::secrets::Tools;
 use crate::services::{Clock, ClockMock, Services};
 use crate::state::{GuardKey, Journal};
@@ -25,7 +25,7 @@ use super::steering::Inputs;
 use super::update::UpdateRun;
 
 #[tokio::test]
-async fn admission_omits_a_note_confirmed_after_dispatch_checked_it() {
+async fn admission_omits_a_note_confirmed_while_the_turn_is_queued() {
     let stream = StreamId::new("stream").unwrap();
     let clock = Arc::new(Unimock::new(
         ClockMock::now
@@ -104,21 +104,6 @@ async fn admission_omits_a_note_confirmed_after_dispatch_checked_it() {
             read.id.clone(),
         )])
         .unwrap();
-    let mut incoming = IncomingCommand::Valid(Box::new(Command::Builtin(BuiltinCommand::Turn(
-        Box::new(queued),
-    ))));
-    incoming.retain_unread_notices(&shared.journal).await;
-    let IncomingCommand::Valid(command) = incoming else {
-        panic!("expected a valid turn command");
-    };
-    let Command::Builtin(BuiltinCommand::Turn(queued)) = *command else {
-        panic!("expected a turn command");
-    };
-    assert_eq!(
-        queued.notices.as_deref(),
-        Some(&[read.clone(), unread.clone()][..])
-    );
-
     inputs
         .consumed(&shared, &first.turn, None, vec![read.id])
         .await
@@ -135,7 +120,7 @@ async fn admission_omits_a_note_confirmed_after_dispatch_checked_it() {
         .unwrap();
 
     let next = shared
-        .prepare(*queued, &negotiated, None)
+        .prepare(queued, &negotiated, None)
         .await
         .unwrap()
         .unwrap();

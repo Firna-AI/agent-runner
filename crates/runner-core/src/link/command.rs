@@ -1,7 +1,6 @@
 //! Typed command identity and minimal recovery for an unreadable turn.
 
 use std::borrow::Cow;
-use std::mem;
 use std::sync::Arc;
 
 use runner_protocol::codec::Message;
@@ -126,24 +125,6 @@ impl IncomingCommand {
             },
             negotiated.clone(),
         ))
-    }
-
-    pub(crate) async fn retain_unread_notices(&mut self, journal: &Journal) {
-        let Self::Valid(command) = self else { return };
-        let (thread, notices) = match &mut **command {
-            Command::Builtin(BuiltinCommand::Turn(turn)) => {
-                (&turn.thread_id, turn.notices.as_mut())
-            }
-            Command::Builtin(BuiltinCommand::Notice(notice)) => {
-                (&notice.thread_id, Some(&mut notice.notices))
-            }
-            _ => return,
-        };
-        if let Some(notices) = notices.filter(|notes| !notes.is_empty()) {
-            *notices = journal
-                .inspect(|state| state.unread_notices(thread, mem::take(notices)))
-                .await;
-        }
     }
 }
 

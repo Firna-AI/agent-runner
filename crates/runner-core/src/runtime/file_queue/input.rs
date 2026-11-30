@@ -26,15 +26,12 @@ pub(super) struct Input {
 
 impl Input {
     pub(super) async fn dispatch(
-        mut self,
+        self,
         engine: &mut Engine,
         jobs: &ServiceJobs,
         attachments: ResolvedAttachments,
     ) -> Result<(), Error> {
         let _guards = self.guards;
-        self.command
-            .retain_unread_notices(&engine.shared.journal)
-            .await;
         engine
             .command(
                 self.command,

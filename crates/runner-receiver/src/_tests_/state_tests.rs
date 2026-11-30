@@ -13,7 +13,7 @@ use runner_protocol::wire::{Count, PositiveCount, Timestamp};
 use runner_transport::Frame;
 
 use crate::incoming::{Incoming, IncomingEvent};
-use crate::{RunnerState, StoreOutcome, StoredEvent, ThreadCommand};
+use crate::{CommandPreparation, RunnerState, StoreOutcome, StoredEvent, ThreadCommand};
 
 #[test]
 fn a_reloaded_tool_detail_assembly_enforces_the_total_utf8_byte_limit() {
@@ -46,10 +46,13 @@ fn a_reloaded_tool_detail_assembly_enforces_the_total_utf8_byte_limit() {
             &welcome.stream_id,
             &ThreadCommand {
                 thread_id: turn.thread_id.clone(),
-                register_turn: Some(turn.turn_id.clone())
+                register_turn: Some(turn.turn_id.clone()),
+                notice_ids: Vec::new(),
             }
         ),
-        super::super::CommandPreparation::Ready
+        CommandPreparation::Ready {
+            read_notice_ids: Default::default(),
+        }
     );
 
     for part in 1..=4 {

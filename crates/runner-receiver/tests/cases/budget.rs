@@ -10,15 +10,20 @@ use runner_receiver::protocol::backend_tools::ToolResult;
 use runner_receiver::protocol::codec::{self, Message};
 use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_receiver::protocol::events::BuiltinEvent;
-use runner_receiver::protocol::ids::{CallId, CommandId, RequestId, SecretName, ThreadId, TurnId};
+use runner_receiver::protocol::ids::{
+    CallId, CommandId, NoticeId, RequestId, SecretName, ThreadId, TurnId,
+};
 use runner_receiver::protocol::secrets::{SecretDeny, SecretGrant};
 use runner_receiver::protocol::sensitive::SensitiveString;
-use runner_receiver::protocol::turn_events::TurnContext;
-use runner_receiver::protocol::turns::TurnControl;
+use runner_receiver::protocol::turn_events::{NoticeRead, TurnContext};
+use runner_receiver::protocol::turns::{Notice, TurnControl};
 use runner_receiver::protocol::wire::Count;
-use runner_receiver::{Error, MemoryStore, Receiver};
+use runner_receiver::{Error, MemoryStore, Receiver, StoredEvent};
 
 use crate::support::{Accept, bounded, connected, delivery, envelope, hello, pipe};
+
+use super::confirm_order::end;
+use super::turns::{register, send_start, turn};
 
 #[tokio::test]
 async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
@@ -213,6 +218,61 @@ async fn an_ended_turn_returns_its_budget_slot_and_allows_confirmation_while_wai
     bounded(sender.send(stats.clone())).await.unwrap();
     assert_eq!(peer.read().await, Some(Message::Command(stats)));
     assert_eq!(bounded(sender.send(stop)).await, Err(Error::TurnEnded));
+}
+
+#[tokio::test]
+async fn a_turn_waiting_for_budget_omits_notes_confirmed_before_the_grant() {
+    let mut hello = hello();
+    hello.command_budget = Some(Count::new(1).unwrap());
+    let (mut receiver, mut peer) = connected(Arc::new(MemoryStore::default()), &hello).await;
+    let prior = turn("thread", "prior");
+    register(&receiver, &peer, &prior).await;
+    send_start(&mut receiver, &mut peer, &hello, 1, &prior).await;
+
+    let Command::Builtin(BuiltinCommand::Turn(mut next)) = start_turn() else {
+        panic!("expected a turn command");
+    };
+    let read = Notice {
+        id: NoticeId::new("note-1").unwrap(),
+        text: "Already read".to_owned(),
+    };
+    let unread = Notice {
+        id: NoticeId::new("note-2").unwrap(),
+        text: "Still unread".to_owned(),
+    };
+    next.notices = Some(vec![read.clone(), unread.clone()]);
+    let sender = receiver.commands();
+    let mut waiting = pin!(sender.send(Command::Builtin(BuiltinCommand::Turn(next.clone()))));
+    assert!(
+        waiting
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    let receipt = BuiltinEvent::NoticeRead(NoticeRead {
+        turn: prior.clone(),
+        notice_ids: vec![read.id],
+    });
+    peer.send(&envelope(&hello, 2, receipt.clone())).await;
+    peer.confirm(&hello, 2).await;
+    assert!(
+        matches!(delivery(&mut receiver).await.event, StoredEvent::Builtin(event)
+        if event.event == receipt)
+    );
+    peer.send(&envelope(&hello, 3, end(&prior))).await;
+    peer.confirm(&hello, 3).await;
+    assert_eq!(delivery(&mut receiver).await.ended_turn, Some(prior));
+
+    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
+        .await;
+    bounded(waiting).await.unwrap();
+    next.notices = Some(vec![unread]);
+    assert_eq!(
+        peer.read().await,
+        Some(Message::Command(Command::Builtin(BuiltinCommand::Turn(
+            next
+        ))))
+    );
 }
 
 fn start_turn() -> Command {

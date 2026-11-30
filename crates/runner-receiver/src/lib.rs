@@ -25,15 +25,13 @@ pub use runner_protocol as protocol;
 pub use runner_transport as transport;
 
 pub use acceptance::{Acceptance, WelcomeOptions};
-pub use command::CommandSender;
+pub use command::{CommandPreparation, CommandSender, ThreadCommand};
 pub use delivery::{EventDelivery, Received, StoredEvent, StoredReceipt};
 pub use error::{Error, StoreError};
 pub use incoming::IncomingEvent;
 pub use memory::MemoryStore;
 pub use receiver::Receiver;
-pub use store::{
-    CommandPreparation, RunnerState, RunnerStore, StoreOutcome, StreamPosition, ThreadCommand,
-};
+pub use store::{RunnerState, RunnerStore, StoreOutcome, StreamPosition};
 pub use turns::TurnStatus;
 
 #[cfg(test)]

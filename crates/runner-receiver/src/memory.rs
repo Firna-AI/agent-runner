@@ -7,12 +7,11 @@ use async_trait::async_trait;
 use runner_protocol::ids::{RunnerId, StreamId};
 use runner_protocol::turn_events::TurnContext;
 
+use crate::command::{CommandPreparation, ThreadCommand};
 use crate::delivery::StoredReceipt;
 use crate::error::StoreError;
 use crate::incoming::IncomingEvent;
-use crate::store::{
-    CommandPreparation, RunnerState, RunnerStore, StoreOutcome, StreamPosition, ThreadCommand,
-};
+use crate::store::{RunnerState, RunnerStore, StoreOutcome, StreamPosition};
 use crate::turns::TurnStatus;
 
 /// A store that keeps all state and receipts in memory for the life of the process.

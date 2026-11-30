@@ -1,17 +1,18 @@
 //! Atomic receipt storage and reusable runner state transitions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use runner_protocol::envelope::EventEnvelope;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::files::reports::ReportRefresh;
-use runner_protocol::ids::{RunnerId, StreamId, ThreadId, TurnId};
+use runner_protocol::ids::{NoticeId, RunnerId, StreamId, ThreadId};
 use runner_protocol::refusals::{RefusalMarker, RefusalReason};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::wire::{Count, PositiveCount, True};
 use serde::{Deserialize, Serialize};
 
+use crate::command::{CommandPreparation, ThreadCommand};
 use crate::delivery::{EventDelivery, StoredEvent, StoredReceipt};
 use crate::error::StoreError;
 use crate::event_hints::EventHints;
@@ -33,6 +34,8 @@ pub trait RunnerStore: Send + Sync {
 
     /// Check that the target is writable and its turn has no stored end.
     /// Register a new turn identity if needed, and preserve existing turn state.
+    /// Return the command's note IDs that already have a committed read receipt
+    /// for this runner and thread, including receipts from earlier streams.
     /// Calls for different threads must be able to proceed independently.
     /// A Stop can prepare while an earlier command for the same thread is pending.
     async fn prepare_command(
@@ -51,26 +54,6 @@ pub trait RunnerStore: Send + Sync {
         runner: &RunnerId,
         event: IncomingEvent,
     ) -> Result<StoreOutcome, StoreError>;
-}
-
-/// The identity information needed before sending a thread command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadCommand {
-    /// The target thread.
-    pub thread_id: ThreadId,
-    /// The turn identity to register for a `turn` or `stop` command.
-    pub register_turn: Option<TurnId>,
-}
-
-/// The result of checking a thread command against stored state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandPreparation {
-    /// The command can be sent.
-    Ready,
-    /// The thread belongs to a subagent.
-    ReadOnlyThread,
-    /// The target of `turn` or `stop` already has a stored end.
-    TurnEnded,
 }
 
 /// The durable position of one runner stream.
@@ -109,6 +92,8 @@ pub enum StoreOutcome {
 pub struct RunnerState {
     turns: Turns,
     streams: BTreeMap<StreamId, StreamState>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    read_notices: BTreeMap<ThreadId, BTreeSet<NoticeId>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -130,7 +115,7 @@ impl RunnerState {
             })
     }
 
-    /// Check a thread command and register its `turn` or `stop` identity.
+    /// Register the turn identity and look up any note IDs with committed receipts.
     pub fn prepare_command(
         &mut self,
         stream: &StreamId,
@@ -154,7 +139,19 @@ impl RunnerState {
                 return CommandPreparation::TurnEnded;
             }
         }
-        CommandPreparation::Ready
+        let read_notice_ids = self
+            .read_notices
+            .get(&command.thread_id)
+            .map(|read| {
+                command
+                    .notice_ids
+                    .iter()
+                    .filter(|id| read.contains(*id))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        CommandPreparation::Ready { read_notice_ids }
     }
 
     /// Look up a backend turn or a subagent turn in the given stream.
@@ -189,6 +186,17 @@ impl RunnerState {
                 let hints = EventHints::from_event(&envelope.event);
                 match state.accept_event(&mut self.turns, *envelope) {
                     Ok(delivery) => {
+                        if let Some(EventDelivery {
+                            event: StoredEvent::Builtin(event),
+                            ..
+                        }) = &delivery
+                            && let BuiltinEvent::NoticeRead(read) = &event.event
+                        {
+                            self.read_notices
+                                .entry(read.turn.thread_id.clone())
+                                .or_default()
+                                .extend(read.notice_ids.iter().cloned());
+                        }
                         return Ok(state.commit(stream_id, event_number, delivery, None));
                     }
                     Err(reason) => (hints, reason),

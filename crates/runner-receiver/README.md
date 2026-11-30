@@ -34,9 +34,9 @@ using `CommandSender::grant_secrets`, `deny_secrets`, or `reply_to_tool`.
 Give each answer a command ID and keep that ID when retrying an answer.
 
 Implement `RunnerStore` with a transaction per receipt. `RunnerState`
-provides the transitions for the cursor, turn identities, pending tool
-details, file report revisions, and repair commands. Commit the updated
-state and `StoredReceipt` together. The receipt history is the durable
+provides the transitions for the cursor, turn identities, read app notes,
+pending tool details, file report revisions, and repair commands. Commit
+the updated state and `StoredReceipt` together. The receipt history is the durable
 source for application processing after a restart and across overlapping
 connections. Apply a multipart file report when its final accepted part
 arrives, using the stored parts of that revision. `EventDelivery::ended_turn`
@@ -44,6 +44,9 @@ identifies the first end, including one recorded by a refusal.
 `CommandSender::send` returns `Error::TurnEnded` for a `turn` or `stop`
 whose end the backend already stored. A `RunnerStore` reports this outcome
 from `prepare_command` using `CommandPreparation::TurnEnded`.
+`prepare_command` also returns note IDs already covered by committed
+`notice.read` receipts. The sender omits those notes and skips a `notice`
+whose notes are all read.
 
 ## Quick Start
 

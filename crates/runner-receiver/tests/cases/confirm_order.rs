@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
 use runner_receiver::protocol::codec::Message;
-use runner_receiver::protocol::commands::{BuiltinCommand, Command};
+use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_receiver::protocol::events::BuiltinEvent;
 use runner_receiver::protocol::handshake::Hello;
 use runner_receiver::protocol::ids::{CommandId, DiagnosticCode, NoticeId};
@@ -189,6 +189,44 @@ async fn a_note_confirmation_waits_for_an_already_prepared_notice() {
     assert_eq!(bounded(sending).await.unwrap(), Ok(()));
 }
 
+#[tokio::test]
+async fn a_notice_with_only_confirmed_notes_sends_nothing_and_preserves_the_slot() {
+    let mut hello = hello();
+    hello.command_budget = Some(Count::new(1).unwrap());
+    let (mut receiver, mut peer) = connected(Arc::new(MemoryStore::default()), &hello).await;
+    let turn = turn("thread", "notes");
+    register(&receiver, &peer, &turn).await;
+    let id = NoticeId::new("read").unwrap();
+    peer.send(&envelope(
+        &hello,
+        1,
+        BuiltinEvent::NoticeRead(NoticeRead {
+            turn: turn.clone(),
+            notice_ids: vec![id.clone()],
+        }),
+    ))
+    .await;
+    peer.confirm(&hello, 1).await;
+    delivery(&mut receiver).await;
+
+    let sender = receiver.commands();
+    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
+        .await;
+    bounded(sender.send(notice(&turn, &id))).await.unwrap();
+    {
+        let mut frame = pin!(peer.read());
+        assert_eq!(
+            frame.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        );
+    }
+    let stats = Command::Builtin(BuiltinCommand::StatsRead(CommandIdentity {
+        command_id: CommandId::new("after-notice").unwrap(),
+    }));
+    bounded(sender.send(stats.clone())).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(stats)));
+}
+
 fn notice(turn: &TurnContext, id: &NoticeId) -> Command {
     Command::Builtin(BuiltinCommand::Notice(NoticeCommand {
         command_id: CommandId::new("send-note").unwrap(),
@@ -237,7 +275,7 @@ fn stop(turn: &TurnContext) -> Command {
     }))
 }
 
-fn end(turn: &TurnContext) -> BuiltinEvent {
+pub(super) fn end(turn: &TurnContext) -> BuiltinEvent {
     BuiltinEvent::TurnFailed(TurnFailed {
         turn: turn.clone(),
         duration_ms: Count::ZERO,

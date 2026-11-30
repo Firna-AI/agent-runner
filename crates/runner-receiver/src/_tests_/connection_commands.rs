@@ -18,10 +18,10 @@ use tokio::sync::Notify;
 use unimock::{MockFn, Unimock, matching};
 
 use crate::connection::Connection;
-use crate::store::{StoreMock, ThreadCommand};
+use crate::store::StoreMock;
 use crate::{
     CommandPreparation, CommandSender, Error, IncomingEvent, MemoryStore, RunnerStore, StoreError,
-    StoreOutcome, StreamPosition, WelcomeOptions,
+    StoreOutcome, StreamPosition, ThreadCommand, WelcomeOptions,
 };
 
 use super::{MockTransport, WireMock, hello};
@@ -58,11 +58,15 @@ async fn stalled_command_only_holds_up_its_own_thread() {
         StoreMock::prepare_command
             .next_call(matching!((_, _, target)
             if target.thread_id.as_str() == "first" && target.register_turn.is_none()))
-            .returns(Ok(CommandPreparation::Ready)),
+            .returns(Ok(CommandPreparation::Ready {
+                read_notice_ids: Default::default(),
+            })),
         StoreMock::prepare_command
             .next_call(matching!((_, _, target)
             if target.thread_id.as_str() == "second" && target.register_turn.is_none()))
-            .returns(Ok(CommandPreparation::Ready)),
+            .returns(Ok(CommandPreparation::Ready {
+                read_notice_ids: Default::default(),
+            })),
         WireMock::send
             .next_call(
                 matching!((Message::Command(Command::Builtin(BuiltinCommand::Message(message))),)
@@ -84,7 +88,9 @@ async fn stalled_command_only_holds_up_its_own_thread() {
         StoreMock::prepare_command
             .next_call(matching!((_, _, target)
             if target.thread_id.as_str() == "first" && target.register_turn.is_none()))
-            .returns(Ok(CommandPreparation::Ready)),
+            .returns(Ok(CommandPreparation::Ready {
+                read_notice_ids: Default::default(),
+            })),
         WireMock::send
             .next_call(
                 matching!((Message::Command(Command::Builtin(BuiltinCommand::Message(message))),)
@@ -137,15 +143,15 @@ async fn stalled_command_only_holds_up_its_own_thread() {
 async fn stop_registers_and_sends_while_an_earlier_command_is_blocked() {
     let mock = Arc::new(Unimock::new((
         StoreMock::prepare_command.next_call(matching!((_, _, target)
-            if target.thread_id.as_str() == "first" && target.register_turn.is_none())).returns(Ok(CommandPreparation::Ready)),
+            if target.thread_id.as_str() == "first" && target.register_turn.is_none())).returns(Ok(CommandPreparation::Ready { read_notice_ids: Default::default() })),
         StoreMock::prepare_command.next_call(matching!((_, _, target)
-            if target.thread_id.as_str() == "first" && target.register_turn.as_ref().is_some_and(|turn| turn.as_str() == "turn"))).returns(Ok(CommandPreparation::Ready)),
+            if target.thread_id.as_str() == "first" && target.register_turn.as_ref().is_some_and(|turn| turn.as_str() == "turn"))).returns(Ok(CommandPreparation::Ready { read_notice_ids: Default::default() })),
         WireMock::send.next_call(matching!((Message::Command(Command::Builtin(BuiltinCommand::Stop(stop))),)
             if stop.command_id.as_str() == "stop-during-store")).returns(Ok(())),
         WireMock::send.next_call(matching!((Message::Command(Command::Builtin(BuiltinCommand::Message(message))),)
             if message.command_id.as_str() == "held")).returns(Ok(())),
         StoreMock::prepare_command.next_call(matching!((_, _, target)
-            if target.thread_id.as_str() == "first" && target.register_turn.as_ref().is_some_and(|turn| turn.as_str() == "turn"))).returns(Ok(CommandPreparation::Ready)),
+            if target.thread_id.as_str() == "first" && target.register_turn.as_ref().is_some_and(|turn| turn.as_str() == "turn"))).returns(Ok(CommandPreparation::Ready { read_notice_ids: Default::default() })),
         WireMock::send.next_call(matching!((Message::Command(Command::Builtin(BuiltinCommand::Stop(stop))),)
             if stop.command_id.as_str() == "stop-during-write")).returns(Ok(())),
     )));

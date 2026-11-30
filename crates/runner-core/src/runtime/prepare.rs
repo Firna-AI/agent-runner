@@ -17,6 +17,7 @@ use super::Shared;
 use super::end::Failure;
 use super::file_input::missing_attachments;
 use super::file_queue::ResolvedAttachments;
+use super::revocation::{Bearer, bearer};
 
 const MIN_MCP_SECRET_SCALARS: usize = 8;
 
@@ -48,6 +49,7 @@ impl Shared {
                 &turn,
                 Some(command.command_id.clone()),
                 Some(command.message.id.clone()),
+                Some(bearer(&command.credential)),
             )
             .await?
         else {
@@ -58,8 +60,13 @@ impl Shared {
                 && offer.login_kinds.contains(&command.credential.login_kind)
         });
         if !offered {
-            self.reject(turn, Some(message), Failure::Agent(AgentError::Unavailable))
-                .await?;
+            self.reject(
+                turn,
+                Some(message),
+                Failure::Agent(AgentError::Unavailable),
+                Some(bearer(&command.credential)),
+            )
+            .await?;
             return Ok(None);
         }
         let attachment_missing =
@@ -81,15 +88,28 @@ impl Shared {
             Ok(Admission::Start(saved)) => saved,
             Ok(Admission::Skip) => return Ok(None),
             Ok(Admission::Deny(failure)) => {
-                self.reject(turn, Some(message), failure).await?;
+                self.reject(
+                    turn,
+                    Some(message),
+                    failure,
+                    Some(bearer(&command.credential)),
+                )
+                .await?;
                 return Ok(None);
             }
             Err(Error::Disk(DiskError::Write)) => {
-                self.reject(turn, Some(message), Failure::Save).await?;
+                self.reject(
+                    turn,
+                    Some(message),
+                    Failure::Save,
+                    Some(bearer(&command.credential)),
+                )
+                .await?;
                 return Ok(None);
             }
             Err(error) => return Err(error),
         };
+        self.remember_credential(&turn, &command.credential).await;
 
         let mut mcp_servers = command.mcp_servers.unwrap_or_default();
         if mcp_servers.remove(RunnerMcp::NAME).is_some() {
@@ -128,6 +148,7 @@ impl Shared {
         turn: &TurnContext,
         command: Option<CommandId>,
         message: Option<MessageId>,
+        credential: Option<Bearer<'_>>,
     ) -> Result<Option<MessageId>, Error> {
         match self.check_turn(turn) {
             Ok(()) => {}
@@ -149,7 +170,7 @@ impl Shared {
                 Err(error) => return Err(error),
             }
         }
-        self.reject(turn.clone(), None, Failure::InvalidCommand)
+        self.reject(turn.clone(), None, Failure::InvalidCommand, credential)
             .await?;
         Ok(None)
     }

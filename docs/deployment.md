@@ -19,8 +19,9 @@ reach it on the same host.
   account. Use mode `0600` for those files and `0700` for their private
   directories. Put the rotating credential files in
   `/var/lib/agent-runner-sidecar` and give the sidecar write access to
-  that directory so it can replace them. Keep both the settings and the
-  state directory inaccessible to the runner and its agents.
+  that directory so it can replace them. Set `revocations_file` in
+  `sidecar.toml` to a path in the same state directory. Keep both the
+  settings and the state directory inaccessible to the runner and its agents.
 - Keep all logins out of the runner's environment and `agents.env_file`.
   Provision GitHub and provider logins in the credential sidecar. The
   runner warns once at startup if either environment source defines a

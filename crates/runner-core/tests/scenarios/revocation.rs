@@ -1,0 +1,101 @@
+//! Turn termination revokes the credential even without a successful agent run.
+
+use std::sync::Arc;
+
+use runner_core::protocol::commands::BuiltinCommand;
+use runner_core::protocol::events::BuiltinEvent;
+use runner_core::protocol::ids::MessageId;
+use runner_core::protocol::sensitive::SensitiveString;
+use runner_core::protocol::turn_events::TurnEndState;
+use runner_core::revocation::{Revoker, Unavailable};
+use runner_core::{AgentError, AgentEvent, MemoryDisk, Services, async_trait};
+use runner_receiver::MemoryStore;
+use tokio::sync::mpsc;
+
+use crate::support::{Host, ScriptedDriver, TOKEN, bounded, control, event, ready, send, turn};
+
+const GATEWAY: &str = "https://gateway.example/v1/model/codex";
+
+struct Calls(mpsc::UnboundedSender<(String, SensitiveString)>);
+
+#[async_trait]
+impl Revoker for Calls {
+    async fn revoke(&self, gateway: &str, token: &SensitiveString) -> Result<(), Unavailable> {
+        self.0.send((gateway.to_owned(), token.clone())).unwrap();
+        Err(Unavailable)
+    }
+}
+
+#[tokio::test]
+async fn each_terminal_outcome_attempts_revocation_before_publishing_the_end() {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let (calls, mut received) = mpsc::unbounded_channel();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            turn_revoker: Some(Arc::new(Calls(calls))),
+            ..Services::default()
+        },
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    for id in ["finished", "stopped", "start-failed", "refused"] {
+        let mut request = turn("thread", id);
+        request.credential.gateway_url = GATEWAY.to_owned();
+        if id == "refused" {
+            request.message.id = MessageId::new(TOKEN).unwrap();
+        }
+        send(&backend, BuiltinCommand::Turn(Box::new(request.clone()))).await;
+        let result = match id {
+            "start-failed" => {
+                bounded(starts.recv())
+                    .await
+                    .unwrap()
+                    .fail(AgentError::Failed);
+                event(&mut backend).await
+            }
+            "refused" => event(&mut backend).await,
+            _ => {
+                let agent = bounded(starts.recv()).await.unwrap().connect();
+                assert!(matches!(
+                    event(&mut backend).await,
+                    BuiltinEvent::TurnStarted(_)
+                ));
+                if id == "stopped" {
+                    send(&backend, BuiltinCommand::Stop(control("stop", &request))).await;
+                } else {
+                    agent.event(AgentEvent::Idle);
+                }
+                event(&mut backend).await
+            }
+        };
+        let (turn_id, outcome) = match result {
+            BuiltinEvent::TurnCompleted(completed) => (
+                completed.turn.turn_id,
+                match completed.state {
+                    TurnEndState::Finished => "finished".to_owned(),
+                    TurnEndState::Stopped => "stopped".to_owned(),
+                },
+            ),
+            BuiltinEvent::TurnFailed(failed) => {
+                (failed.turn.turn_id, failed.error.code.as_str().to_owned())
+            }
+            other => panic!("expected a terminal event, got {other:?}"),
+        };
+        let expected = match id {
+            "start-failed" => "agent_failed",
+            "refused" => "invalid_command",
+            _ => id,
+        };
+        assert_eq!(turn_id, request.turn_id);
+        assert_eq!(outcome, expected);
+        assert_eq!(
+            received.try_recv(),
+            Ok((GATEWAY.to_owned(), request.credential.token)),
+            "{id}"
+        );
+    }
+    assert_eq!(received.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    host.shutdown().await;
+}

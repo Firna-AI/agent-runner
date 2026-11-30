@@ -11,6 +11,7 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use runner_sidecar::Gateway;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 pub const FUTURE: i64 = 4_102_444_800_000;
@@ -19,6 +20,7 @@ pub const OPENAI_KEY: &str = "test-openai-key";
 
 pub struct Server {
     addr: SocketAddr,
+    shutdown: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
 }
 
@@ -26,14 +28,29 @@ impl Server {
     pub async fn start(app: Router) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let (shutdown, signal) = oneshot::channel();
         let task = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = signal.await;
+                })
+                .await
+                .unwrap();
         });
-        Self { addr, task }
+        Self {
+            addr,
+            shutdown: Some(shutdown),
+            task,
+        }
     }
 
     pub fn url(&self) -> String {
         format!("http://{}", self.addr)
+    }
+
+    pub async fn stop(mut self) {
+        self.shutdown.take().unwrap().send(()).unwrap();
+        (&mut self.task).await.unwrap();
     }
 }
 

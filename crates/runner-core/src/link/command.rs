@@ -19,6 +19,7 @@ pub(crate) struct MalformedTurn {
     pub(crate) turn: TurnContext,
     pub(crate) command_id: Option<CommandId>,
     pub(crate) token: Option<SensitiveString>,
+    pub(crate) gateway_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -35,8 +36,11 @@ struct Hints<'a> {
 }
 
 #[derive(Deserialize)]
-struct Credential {
+#[serde(rename_all = "camelCase")]
+struct Credential<'a> {
     token: SensitiveString,
+    #[serde(borrow)]
+    gateway_url: Option<&'a RawValue>,
 }
 
 impl IncomingCommand {
@@ -66,7 +70,7 @@ fn malformed(frame: &Frame) -> Option<MalformedTurn> {
     if hints.kind != "turn" {
         return None;
     }
-    let credential: Option<Credential> = hints
+    let credential: Option<Credential<'_>> = hints
         .credential
         .and_then(|raw| serde_json::from_str(raw.get()).ok());
     Some(MalformedTurn {
@@ -77,6 +81,11 @@ fn malformed(frame: &Frame) -> Option<MalformedTurn> {
         command_id: hints
             .command_id
             .and_then(|raw| serde_json::from_str(raw.get()).ok()),
+        gateway_url: credential.as_ref().and_then(|value| {
+            value
+                .gateway_url
+                .and_then(|raw| serde_json::from_str(raw.get()).ok())
+        }),
         token: credential.map(|value| value.token),
     })
 }

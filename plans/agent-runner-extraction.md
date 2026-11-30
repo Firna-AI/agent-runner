@@ -267,8 +267,8 @@ Status: answered. The options check of 27 November 2026 found this gap. On
 
 ### Decision 9. How a turn token stops working after its turn
 
-Status: open. The Milestone 1 docs implementor found this gap on 28
-November 2026.
+Status: option B chosen on 30 November 2026. The Milestone 1 docs
+implementor found this gap on 28 November 2026.
 
 - **Severity:** High. **Effort:** Medium.
 - **Source:** Implementation.
@@ -306,8 +306,8 @@ November 2026.
   turn token".
 - **Recommendation:** B. It closes the gap in the normal case with no new
   backend duty. C can come later on top of B.
-- **Action:** Ask the user, because this sets the security model of the
-  logins.
+- **Decision:** B. Revoke a token at turn end and retain the deny-list
+  entry until expiry.
 
 ### Decisions of 30 November 2026
 
@@ -524,6 +524,10 @@ depends on `runner-core`.
 - My call, 28 November 2026: hold the authenticated session's work guard
   through the Git credential reply. Closing the turn cancels the lookup
   or socket write before publishing the terminal event.
+- My call, 30 November 2026: send revocation to the configured model
+  gateway origin before the terminal event. Bound the wait to two
+  seconds. Persist SHA-256 digests and expiries in the sidecar so revoked
+  tokens stay revoked across restarts.
 
 ### Secrets
 
@@ -835,7 +839,8 @@ Depends on: 6
 - [x] Document how logins and their first sign-in reach the sidecar, in
       `docs/credential-sidecar.md`. Branch:
       `calummoore/sidecar-credential-gateway-knml`.
-- [ ] Add the token revoke that Decision 9 chooses.
+- [x] Add the token revoke that Decision 9 chooses. Branch:
+      `calummoore/sidecar-credential-gateway-knml`.
 - [x] Add the GitHub credential helper, in the sidecar (F19 Side). Branch:
       `calummoore/sidecar-credential-gateway-knml`.
 

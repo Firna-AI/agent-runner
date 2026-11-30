@@ -16,6 +16,9 @@ The binary loads its listen address, public keys, and logins from private
 settings. It serves HTTP so that deployments can terminate TLS at an
 edge they control. The model gateway bases are `/v1/model/claude` and
 `/v1/model/codex`. The runner uses `POST /v1/git/credential` for GitHub.
+It uses `POST /v1/turn/revoke` when a turn ends. The sidecar saves revoked
+token digests until expiry. Configure `revocations_file` when the
+settings directory is read only.
 
 Backends can use `runner_sidecar::token::sign` to issue a signed `tt1`
 token. Use the prefix that matches the client and login kind.
@@ -81,6 +84,7 @@ cargo test --locked -p runner-sidecar
 - [Token](src/token.rs) defines the signed format and validates claims.
 - [OAuth](src/oauth/mod.rs) serializes and saves credential rotations.
 - [Git client](src/git/client.rs) relays a runner request to the sidecar.
+- [Revocation](src/revocation/mod.rs) persists the deny list and exposes the client.
 
 ### Related Docs
 

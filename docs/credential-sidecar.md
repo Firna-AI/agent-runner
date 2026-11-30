@@ -97,7 +97,8 @@ connection to the backend for each request.
 ## Checks of each request
 
 - At each request, the sidecar checks the form of the token, the
-  signature with the key of `kid`, and the expiry.
+  signature with the key of `kid`, and the expiry. Model and Git requests
+  also check the turn revocation list.
 - The agent of the route must be the `agent` of the claims. The `loginId`
   must name a login of that agent. The prefix must be the prefix of the
   kind of that login.
@@ -113,8 +114,8 @@ connection to the backend for each request.
   | Anthropic API key | `x-api-key` or `Authorization: Bearer` | `x-api-key` |
   | OpenAI API key or ChatGPT sign-in | `Authorization: Bearer` | `Authorization: Bearer` |
 
-- After its expiry, a token starts no new request. A request that started
-  before the expiry runs to its end.
+- An expired or revoked token starts no new model or Git request.
+  A request authorized before expiry or revocation runs to its end.
 
 ## Gateway routes
 
@@ -132,8 +133,10 @@ forwards only these routes relative to those bases:
 - A login can name its own upstream base in place of the provider API.
 - Upstream requests use HTTPS, with HTTP allowed on numeric loopback
   addresses for local testing. The sidecar follows no redirects.
-- The sidecar refuses each other route and method, and each WebSocket
-  upgrade, with no upstream call. Codex then uses HTTP streaming.
+- The sidecar serves the model routes above, the
+  [Git credential route](#github-credentials), and the
+  [turn revoke route](#turn-revocation). It refuses other routes, methods,
+  and WebSocket upgrades without an upstream call. Codex uses HTTP streaming.
 - On the Claude routes, the sidecar refuses a request without the markers
   of the `claude` program, with HTTP 403 and `model_client_not_allowed`.
   The markers are the item `claude-code-20250219` of `anthropic-beta`,
@@ -169,6 +172,22 @@ forwards only these routes relative to those bases:
   their own models.
 - The sidecar keeps no copy of a request or an answer. It writes no body
   and no header value to a log.
+
+## Turn revocation
+
+- At turn end the runner sends `POST /v1/turn/revoke` with the turn token
+  in `Authorization: Bearer` and an empty body. It replaces the model base
+  suffix of `gatewayUrl` with the revoke path on the same origin.
+- The runner attempts the call before publishing the terminal event when
+  it has the gateway URL and token. A failed call still lets the turn end.
+- The sidecar checks the signature and expiry and records the token's
+  SHA-256 digest until its expiry. It replies with HTTP 204 after saving
+  the record. A repeated call for the same unexpired token can also
+  return 204. Revocation only removes access and makes no provider call.
+- The sidecar loads the deny list on restart and drops expired entries
+  when it loads or updates the list. The private settings can name a
+  writable `revocations_file`. The default appends `.revocations.json`
+  to the settings path. The file holds digests and expiries.
 
 ## Logins
 
@@ -257,10 +276,9 @@ forwards only these routes relative to those bases:
 - Each process of the agent user can read the turn token of a running
   turn. It can then spend the login through the gateway while the token
   works.
-- A copy of a turn token works until its expiry, also after its turn ends
-  and also from another machine. The sidecar cannot tell that a turn
-  ended.
-- Decision 9 of the plan may change the risk of a copied turn token.
+- A lost revoke call leaves a copied turn token usable until its expiry.
+  This includes a runner crash before the call, since restart recovery
+  has no token.
 - A settings file of the repository, such as `.claude/settings.json`, can
   send the model requests of Claude and the turn token to another
   address.

@@ -43,18 +43,12 @@ async fn revoked_turn_loses_model_and_git_access_across_restart() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    Client::new()
-        .unwrap()
-        .revoke(
-            &format!("{}/v1/model/codex", sidecar.url()),
-            &SensitiveString::new(&turn),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        invoke(sidecar.url(), revoke, &turn).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
+    let revocation = Client::new().unwrap();
+    let model_url = format!("{}/v1/model/codex", sidecar.url());
+    let token = SensitiveString::new(&turn);
+    for _ in 0..2 {
+        revocation.revoke(&model_url, &token).await.unwrap();
+    }
     assert_eq!(
         invoke(sidecar.url(), git, &turn).await.unwrap().status(),
         StatusCode::UNAUTHORIZED

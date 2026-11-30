@@ -1,12 +1,13 @@
 //! Read-only child turns and parent-before-child stream announcements.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use runner_protocol::envelope::EventEnvelope;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::ids::{ThreadId, TurnId};
 use runner_protocol::turn_events::{ThreadStarted, TurnContext, TurnStarted};
-use runner_protocol::turns::AgentChoice;
+use runner_protocol::turns::{Agent, AgentChoice};
 use runner_protocol::wire::Timestamp;
 use uuid::Uuid;
 
@@ -101,7 +102,8 @@ impl Shared {
                 if !matches!(state.turn(&parent), Some(TurnRecord::Open(_))) {
                     return Ok(Change::Skip(false));
                 }
-                state.announce_child(&turn, &parent, choice.clone(), description, time, time)?;
+                state.announce_child_thread(&turn, &parent, choice.agent, description, time)?;
+                state.announce_child_turn(&turn, choice.clone(), time, time)?;
                 let mut thread = ThreadRecord::new(Some(choice.agent), None);
                 thread.child_of = Some(parent);
                 thread.turns.insert(
@@ -156,8 +158,28 @@ impl State {
         visited
     }
 
-    pub(crate) fn announce_open_children(&mut self, time: Timestamp) -> Result<(), Error> {
+    pub(crate) fn announce_open_children(
+        &mut self,
+        time: Timestamp,
+        pending: &VecDeque<EventEnvelope>,
+    ) -> Result<(), Error> {
+        let mut threads = BTreeSet::new();
+        let mut starts = BTreeSet::new();
+        for event in pending {
+            match &event.event {
+                Event::Builtin(BuiltinEvent::ThreadStarted(thread)) => {
+                    threads.insert(&thread.thread_id);
+                }
+                Event::Builtin(BuiltinEvent::TurnStarted(start)) => {
+                    starts.insert((&start.turn.thread_id, &start.turn.turn_id));
+                }
+                _ => {}
+            }
+        }
         for turn in self.open_turns() {
+            if threads.contains(&turn.thread_id) {
+                continue;
+            }
             let Some(parent) = self
                 .threads
                 .get(&turn.thread_id)
@@ -171,18 +193,20 @@ impl State {
             let (Some(choice), Some(started)) = (open.child_choice.clone(), open.started_at) else {
                 return Err(Error::InvalidState);
             };
-            self.announce_child(&turn, &parent, choice, None, started, time)?;
+            self.announce_child_thread(&turn, &parent, choice.agent, None, time)?;
+            if !starts.contains(&(&turn.thread_id, &turn.turn_id)) {
+                self.announce_child_turn(&turn, choice, started, time)?;
+            }
         }
         Ok(())
     }
 
-    fn announce_child(
+    fn announce_child_thread(
         &mut self,
         turn: &TurnContext,
         parent: &TurnContext,
-        choice: AgentChoice,
+        agent: Agent,
         description: Option<String>,
-        started: Timestamp,
         time: Timestamp,
     ) -> Result<(), Error> {
         self.try_append(
@@ -190,11 +214,20 @@ impl State {
                 thread_id: turn.thread_id.clone(),
                 parent_thread_id: parent.thread_id.clone(),
                 parent_turn_id: parent.turn_id.clone(),
-                agent: choice.agent,
+                agent,
                 description,
             })),
             time,
-        )?;
+        )
+    }
+
+    fn announce_child_turn(
+        &mut self,
+        turn: &TurnContext,
+        choice: AgentChoice,
+        started: Timestamp,
+        time: Timestamp,
+    ) -> Result<(), Error> {
         self.try_append(
             Event::Builtin(BuiltinEvent::TurnStarted(TurnStarted {
                 turn: turn.clone(),

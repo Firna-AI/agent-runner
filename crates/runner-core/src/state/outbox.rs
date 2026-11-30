@@ -1,5 +1,7 @@
 //! Number, confirm, and rotate durable event streams.
 
+use std::mem;
+
 use runner_protocol::envelope::{EventEnvelope, EventHeader};
 use runner_protocol::error::Error as ProtocolError;
 use runner_protocol::events::{BuiltinEvent, Event, RunnerWarning};
@@ -48,9 +50,12 @@ impl Journal {
             if state.stream_id != stream {
                 return Err(Error::Welcome);
             }
-            if through > state.last_event {
-                state.rotate(StreamId::new(Uuid::new_v4().to_string())?);
-                state.announce_open_children(time)?;
+            if through < state.confirmed || through > state.last_event {
+                state.rotate(
+                    StreamId::new(Uuid::new_v4().to_string())?,
+                    time,
+                    through < state.confirmed,
+                )?;
                 return Ok(Change::Save(true));
             }
             if state.confirm(through)? {
@@ -84,12 +89,25 @@ impl Journal {
 }
 
 impl State {
-    pub(crate) fn rotate(&mut self, stream_id: StreamId) {
+    fn rotate(&mut self, stream_id: StreamId, time: Timestamp, carry: bool) -> Result<(), Error> {
+        let mut pending = mem::take(&mut self.outbox);
+        if !carry {
+            pending.clear();
+            self.reports.clear();
+        }
         self.stream_id = stream_id;
         self.last_event = Count::ZERO;
         self.confirmed = Count::ZERO;
-        self.outbox.clear();
-        self.reports.clear();
+        self.announce_open_children(time, &pending)?;
+        let mut number = self.last_event.get();
+        for mut event in pending {
+            number += 1;
+            event.header.stream_id = self.stream_id.clone();
+            event.header.event_number = PositiveCount::new(number)?;
+            self.outbox.push_back(event);
+        }
+        self.last_event = Count::new(number)?;
+        Ok(())
     }
 
     fn confirm(&mut self, through: Count) -> Result<bool, Error> {

@@ -162,7 +162,7 @@ The runner sends each event in an envelope:
   As later sends complete, it applies the rest of the confirmation.
 - A confirmation for a different stream or above the last saved event
   number closes the connection.
-- After each `welcome`, the runner removes each event through
+- After a `welcome` in the saved stream's replay range, the runner removes each event through
   `confirmedThrough`. It then sends each later event in number order, with
   its first number and payload. If the `welcome` declines an event's
   capability or extension, the runner saves `runner.warning` with code
@@ -177,7 +177,16 @@ The runner sends each event in an envelope:
   whose `confirmedThrough` is above the last event number of the stream.
   Reason: a restored copy of an old state file must not reuse numbers
   that the backend stored.
-- After such a `welcome`, the runner closes the connection. It connects
+- A `welcome` below the runner's saved confirmation also starts a new
+  stream. The runner carries its unconfirmed events into the new stream in
+  order with their original payloads and occurrence times. It first announces
+  any open subagent threads and turns whose start events the replay needs.
+  Events already confirmed by the runner are outside the replay range.
+- The backend stores carried events under the new stream ID and numbers.
+  Backend turn identities and stored ends still apply across streams of
+  the same runner. Subagent turn identities use their announcements in the
+  new stream. The usual [refusal rules](refusals.md#refusals) apply.
+- After either rotation, the runner closes the connection. It connects
   again with a fresh `hello` that names the new stream.
 - File results and skill reads are replies outside the outbox. A reply
   goes only on the connection of its request. A lost reply is not sent

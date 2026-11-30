@@ -93,7 +93,9 @@ Three events carry the file reports of each root:
 ### Parts and revisions
 
 - The tree and the changes report of each root have their own revisions.
-  A new stream starts each at 1 with a full report.
+  A new stream starts each at 1 with a full report. During
+  [recovery from a lower cursor](protocol.md#the-outbox), report revisions
+  continue so that new full reports can follow the carried events.
 - Parts run from 1 to the fixed `partCount`, in order, from one captured
   state. A single or empty report has one part. The runner does not
   interleave revisions of one report.

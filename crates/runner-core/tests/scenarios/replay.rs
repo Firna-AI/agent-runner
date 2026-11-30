@@ -3,11 +3,14 @@
 use std::sync::Arc;
 
 use runner_core::protocol::codec::Message;
+use runner_core::protocol::commands::{BuiltinCommand, Command};
 use runner_core::protocol::envelope::EventEnvelope;
 use runner_core::protocol::events::{BuiltinEvent, Event};
+use runner_core::protocol::turn_events::TurnContext;
 use runner_core::{Disk, MemoryDisk, Services};
+use runner_receiver::{MemoryStore, Received, RunnerStore, StoredEvent, ThreadCommand, TurnStatus};
 
-use crate::support::{Host, read, welcome};
+use crate::support::{Host, bounded, control, read, turn, welcome};
 
 use super::services::Extension;
 
@@ -66,5 +69,93 @@ async fn declined_extension_is_replaced_at_its_saved_number_and_replay_continues
     let saved: serde_json::Value =
         serde_json::from_slice(&disk.load().await.unwrap().unwrap()).unwrap();
     assert_eq!(saved["outbox"][2]["event"]["code"], "event_withheld");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn lower_welcome_rotates_and_delivers_the_unconfirmed_suffix_in_order() {
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), Services::default());
+    let first = host.pipe();
+    let Some(Message::Hello(old)) = read(&*first).await else {
+        panic!("expected hello");
+    };
+    first.send(&welcome(&old, 0)).await.unwrap();
+    for _ in 0..3 {
+        assert!(matches!(read(&*first).await, Some(Message::Event(_))));
+    }
+    drop(first);
+    host.allow_reconnect();
+
+    let second = host.pipe();
+    assert!(matches!(read(&*second).await, Some(Message::Hello(hello)) if hello == old));
+    second.send(&welcome(&old, 3)).await.unwrap();
+    let command = turn("thread", "carried-stop");
+    let id = TurnContext {
+        thread_id: command.thread_id.clone(),
+        turn_id: command.turn_id.clone(),
+    };
+    let store = Arc::new(MemoryStore::default());
+    assert!(
+        store
+            .prepare_command(
+                &old.runner_id,
+                &old.stream_id,
+                &ThreadCommand {
+                    thread_id: id.thread_id.clone(),
+                    register_turn: Some(id.turn_id.clone()),
+                }
+            )
+            .await
+            .unwrap()
+    );
+    second
+        .send(&Message::Command(Command::Builtin(BuiltinCommand::Stop(
+            control("stop-carried", &command),
+        ))))
+        .await
+        .unwrap();
+    let mut suffix = Vec::new();
+    for number in 4..=7 {
+        let Some(Message::Event(event)) = read(&*second).await else {
+            panic!("expected an unconfirmed event");
+        };
+        assert_eq!(event.header.event_number.get(), number);
+        suffix.push(event);
+    }
+    assert!(suffix.iter().any(|event| matches!(&event.event,
+        Event::Builtin(BuiltinEvent::TurnCompleted(end)) if end.turn == id)));
+    drop(second);
+    host.allow_reconnect();
+
+    let stale = host.pipe();
+    assert!(matches!(read(&*stale).await, Some(Message::Hello(hello)) if hello == old));
+    stale.send(&welcome(&old, 1)).await.unwrap();
+    let after_stale = read(&*stale).await;
+    assert!(
+        after_stale.is_none(),
+        "expected rotation, got {after_stale:?}"
+    );
+
+    let mut backend = host.backend(store.clone()).await;
+    assert_ne!(backend.hello().stream_id, old.stream_id);
+    assert_eq!(backend.hello().process_start_id, old.process_start_id);
+    for (number, previous) in (1..).zip(suffix) {
+        let Some(Ok(Received::Event(delivery))) = bounded(backend.next()).await else {
+            panic!("expected a carried event");
+        };
+        let StoredEvent::Builtin(event) = delivery.event else {
+            panic!("expected a carried builtin event");
+        };
+        assert_eq!(event.header.stream_id, backend.hello().stream_id);
+        assert_eq!(event.header.event_number.get(), number);
+        assert_eq!(event.header.occurred_at, previous.header.occurred_at);
+        assert_eq!(Event::Builtin(event.event), previous.event);
+    }
+    assert_eq!(
+        store
+            .turn_status(&old.runner_id, &old.stream_id, &id)
+            .unwrap(),
+        Some(TurnStatus::Ended)
+    );
     host.shutdown().await;
 }

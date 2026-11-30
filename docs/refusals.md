@@ -18,7 +18,8 @@ The receiver refuses an event for good for one of three reasons:
   not accept.
 - `turn_not_active`: the event names a turn that the backend does not
   know. The backend knows each turn that it sent, and each subagent turn
-  after its `turn.started`.
+  after its `turn.started` in this stream. This rule also applies to
+  events carried into a fresh stream after a lower cursor.
 
 These rules apply to a refusal:
 

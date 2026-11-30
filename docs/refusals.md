@@ -5,6 +5,8 @@ events. It covers the events that the receiver refuses for good, and the
 repair of a refused report. The terms are those of the
 [architecture doc](architecture.md#terms). The
 [outbox](protocol.md#the-outbox) gives the confirms and the cursor.
+It also defines the `event_withheld` warning that the runner sends when a
+queued event's capability or extension is declined.
 
 ## Refusals
 

@@ -17,6 +17,27 @@ use super::journal::{Change, Journal};
 use super::records::State;
 
 impl Journal {
+    pub(crate) async fn withhold(&self, header: EventHeader) -> Result<EventEnvelope, Error> {
+        self.edit(move |state| {
+            if state.stream_id != header.stream_id {
+                return Err(Error::Disconnected);
+            }
+            let offset = header
+                .event_number
+                .get()
+                .checked_sub(state.confirmed.get() + 1)
+                .and_then(|offset| usize::try_from(offset).ok())
+                .ok_or(Error::InvalidState)?;
+            let event = state.outbox.get_mut(offset).ok_or(Error::InvalidState)?;
+            event.event = warning(
+                "event_withheld",
+                "An event belonged to a feature the backend declined.",
+            )?;
+            Ok(Change::Save(event.clone()))
+        })
+        .await
+    }
+
     pub(crate) async fn welcome(
         &self,
         stream: StreamId,
@@ -104,15 +125,10 @@ impl State {
 
     pub(super) fn append_size_warning(&mut self, time: Timestamp) -> Result<(), Error> {
         self.try_append(
-            Event::Builtin(BuiltinEvent::RunnerWarning(RunnerWarning {
-                diagnostic: Diagnostic {
-                    code: DiagnosticCode::new("event_too_large")?,
-                    message: "An event exceeded the protocol size limit.".to_owned(),
-                },
-                thread_id: None,
-                turn_id: None,
-                command_id: None,
-            })),
+            warning(
+                "event_too_large",
+                "An event exceeded the protocol size limit.",
+            )?,
             time,
         )
     }
@@ -147,4 +163,16 @@ impl State {
         self.last_event = last;
         Ok(())
     }
+}
+
+fn warning(code: &str, message: &str) -> Result<Event, Error> {
+    Ok(Event::Builtin(BuiltinEvent::RunnerWarning(RunnerWarning {
+        diagnostic: Diagnostic {
+            code: DiagnosticCode::new(code)?,
+            message: message.to_owned(),
+        },
+        thread_id: None,
+        turn_id: None,
+        command_id: None,
+    })))
 }

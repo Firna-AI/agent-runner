@@ -33,7 +33,6 @@
 - **Wider fix:** C. Both ends then read one rule for each optional command, so the send paths cannot drift apart.
 - **Previous examples:** Commit `a578cbd` made full refresh replies carry their request ID, so that the receiver can match a reply to its refresh.
 - **Related:**
-  - `plans/follow-ups/withheld-optional-event-blocks-later-events.md`: same doc section. Both items change the rules under "Capabilities" in `docs/protocol.md` for a feature that the `welcome` declines. That item covers events, and this item covers commands.
   - `plans/follow-ups/repairs-end-only-on-matching-replies.md`: same code. `send_repair` already skips a declined kind, so the repairs of that item never get the warning of D.
   - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: same code. Option D of that item also adds a refusal to `CommandSender::send`, so both changes meet in one function.
 - **Recommendation:** D. Events, extensions, and capability commands then follow one acceptance rule, and each declined command gets an answer that the runner already sends for other commands. The first recommendation was A. C best protects against later drift between the send paths.

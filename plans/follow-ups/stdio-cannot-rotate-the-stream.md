@@ -30,6 +30,5 @@
 - **Previous examples:** The rotation design call of 28 November 2026, recorded in commit `8d0f669`, and the test `stale_welcome_closes_the_old_pipe_and_offers_a_fresh_stream` in `crates/runner-core/tests/scenarios/link.rs` both assume a fresh connection.
 - **Related:**
   - `plans/follow-ups/lower-backend-cursor-traps-reconnects.md`: work that waits for the answer. Its option B starts a fresh stream, which needs the answer of this item on stdio.
-  - `plans/follow-ups/withheld-optional-event-blocks-later-events.md`: work that waits for the answer. Its option F starts a new stream, which needs the answer of this item on stdio.
 - **Recommendation:** A. It keeps the fresh-connection rule and uses the existing receiver. B best supports a host that must keep the same process alive.
 - **Action:** ask the user, because the protocol promises a fresh handshake but does not say whether a stdio host relaunches or supports an in-pipe reset.

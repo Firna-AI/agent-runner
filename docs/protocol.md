@@ -164,7 +164,9 @@ The runner sends each event in an envelope:
   number closes the connection.
 - After each `welcome`, the runner removes each event through
   `confirmedThrough`. It then sends each later event in number order, with
-  its first number and payload.
+  its first number and payload. If the `welcome` declines an event's
+  capability or extension, the runner saves `runner.warning` with code
+  `event_withheld` at that event's number and sends the warning in its place.
 - A dropped connection loses no event. A resent event shows once: the
   receiver confirms an event at or below its cursor again, and does not
   give it to the backend again.
@@ -271,6 +273,7 @@ The runner sends these codes in `runner.warning`.
 | Code | Meaning |
 | --- | --- |
 | `command_unavailable` | The runner cannot perform the requested operation on this connection. |
+| `event_withheld` | The backend declined the capability or extension of a queued event. |
 | `service_failed` | A runner service could not complete a request or a report. |
 | `read_only_thread` | The command targets a read-only subagent thread. |
 | `attachment_transfer_failed` | The runner could not store the attachment part. |

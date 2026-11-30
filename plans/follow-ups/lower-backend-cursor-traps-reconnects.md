@@ -33,7 +33,6 @@
 - **Wider fix:** C. It makes incompatible replay positions explicit before either peer starts delivery.
 - **Previous examples:** Commit `8d0f669` recorded the rotation for a backend cursor ahead of restored runner state. The scenario `restart_rotation_checks_the_old_counter_before_numbering_recovery_ends` in `crates/runner-core/tests/scenarios/link.rs` covers that case.
 - **Related:**
-  - `plans/follow-ups/withheld-optional-event-blocks-later-events.md`: same code. Option B here and option F there both need one rotation that carries unconfirmed events into a new stream.
   - `plans/follow-ups/stdio-cannot-rotate-the-stream.md`: work that waits for the answer. Option B starts a fresh stream, and a stdio host can take a fresh stream only as that item decides.
   - `plans/follow-ups/ended-turn-records-grow-for-ever.md`: options that conflict. A backend restored from an older snapshot can lose the ended turn statuses that option D of that item relies on.
 - **Recommendation:** B. It can resume delivery for the events that the runner still holds. It also frees a runner that moves to a new backend or gets a new `runner.id`. C best protects later recovery paths.

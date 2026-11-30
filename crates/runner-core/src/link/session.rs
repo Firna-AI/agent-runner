@@ -255,9 +255,9 @@ impl Link {
                     continue;
                 }
             };
-            if let Some(event) = event {
+            if let Some(mut event) = event {
                 if !negotiated.allows(&event.event) {
-                    return Err(Error::Replay);
+                    event = self.shared.journal.withhold(event.header).await?;
                 }
                 let number = event.header.event_number.get();
                 transport.send(&Message::Event(event)).await?;
@@ -294,6 +294,6 @@ async fn drained(signal: &mut watch::Receiver<bool>) {
 fn recoverable(error: &Error) -> bool {
     matches!(
         error,
-        Error::Transport(_) | Error::Welcome | Error::Confirm | Error::Replay | Error::Disconnected
+        Error::Transport(_) | Error::Welcome | Error::Confirm | Error::Disconnected
     )
 }

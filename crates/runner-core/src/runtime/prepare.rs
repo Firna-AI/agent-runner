@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use runner_protocol::credentials::parse_gateway_url;
 use runner_protocol::ids::{CommandId, MessageId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{Agent, McpServer, Notice, TurnCommand};
@@ -54,6 +55,26 @@ impl Shared {
         else {
             return Ok(None);
         };
+        let credential = &command.credential;
+        let valid_gateway = match &self.services.turn_revoker {
+            Some(revoker) => revoker.revocation_url(&credential.gateway_url).is_ok(),
+            None => parse_gateway_url(&credential.gateway_url).is_some(),
+        };
+        if !valid_gateway
+            || credential
+                .git_credential_url
+                .as_deref()
+                .is_some_and(|url| parse_gateway_url(url).is_none())
+        {
+            self.reject(
+                turn,
+                Some(message),
+                Failure::InvalidCommand,
+                valid_gateway.then(|| bearer(credential)),
+            )
+            .await?;
+            return Ok(None);
+        }
         let offered = self.offers.iter().any(|offer| {
             offer.agent == command.choice.agent
                 && offer.login_kinds.contains(&command.credential.login_kind)

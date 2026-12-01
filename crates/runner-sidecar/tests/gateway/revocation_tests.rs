@@ -33,7 +33,10 @@ async fn revoked_turn_loses_model_and_git_access_across_restart() {
     let git = "/v1/git/credential";
     let revoke = "/v1/turn/revoke";
     assert_eq!(
-        invoke(sidecar.url(), model, &turn).await.unwrap().status(),
+        invoke(sidecar.localhost_url(), model, &turn)
+            .await
+            .unwrap()
+            .status(),
         StatusCode::OK
     );
     assert_eq!(
@@ -44,10 +47,12 @@ async fn revoked_turn_loses_model_and_git_access_across_restart() {
         StatusCode::UNAUTHORIZED
     );
     let revocation = Client::new().unwrap();
-    let model_url = format!("{}/v1/model/codex", sidecar.url());
     let token = SensitiveString::new(&turn);
-    for _ in 0..2 {
-        revocation.revoke(&model_url, &token).await.unwrap();
+    for base in [sidecar.localhost_url(), sidecar.url()] {
+        let result = revocation
+            .revoke(&format!("{base}/v1/model/codex"), &token)
+            .await;
+        assert!(result.is_ok(), "revocation at {base} returned {result:?}");
     }
     assert_eq!(
         invoke(sidecar.url(), git, &turn).await.unwrap().status(),

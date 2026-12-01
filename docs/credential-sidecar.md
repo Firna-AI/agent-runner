@@ -30,7 +30,7 @@ The `credential` of each `turn` command holds these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `gatewayUrl` | string | The base URL of the gateway routes of the agent of the turn. |
+| `gatewayUrl` | string | The model [gateway base URL](#gateway-routes) for the agent of the turn. |
 | `token` | string | The turn token. |
 | `loginKind` | string | `token` or `api-key`. |
 | `account` | object | For a Codex `token` login only: `accountId`, and optional `email`, `planType`, and `userId`. |
@@ -43,6 +43,9 @@ The `credential` of each `turn` command holds these fields:
  "loginKind":"token"}
 ```
 
+- Both URLs use HTTP or HTTPS on any host. They omit user information
+  and queries. The runner ignores fragments. HTTPS connections verify
+  certificates against trusted roots and verify server hostnames.
 - No command carries a real login. The `account` fields are public claims,
   not a login.
 - The runner keeps the token in memory and in the private files that
@@ -119,8 +122,9 @@ connection to the backend for each request.
 
 ## Gateway routes
 
-The `gatewayUrl` of a turn is the base of the routes of its agent. The
-model bases are `/v1/model/claude` and `/v1/model/codex`. The sidecar
+The path of `gatewayUrl` must end in `/v1/model/claude` or
+`/v1/model/codex`, with optional trailing slashes. The runner uses that
+suffix to build the revoke URL before it starts an agent. The sidecar
 forwards only these routes relative to those bases:
 
 | Agent and login | Method and route | Upstream base |
@@ -179,7 +183,8 @@ forwards only these routes relative to those bases:
   in `Authorization: Bearer` and an empty body. It replaces the model base
   suffix of `gatewayUrl` with the revoke path on the same origin.
 - The runner attempts the call before publishing the terminal event when
-  it has the gateway URL and token. A failed call still lets the turn end.
+  it has a usable gateway URL and the token. A failed call still lets the
+  turn end.
 - The sidecar checks the signature and expiry and records the token's
   SHA-256 digest until its expiry. It replies with HTTP 204 after saving
   the record. A repeated call for the same unexpired token can also

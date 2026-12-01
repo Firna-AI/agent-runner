@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use http::Uri;
 use runner_core::AgentError;
-use runner_core::protocol::credentials::{AccountClaims, LoginKind};
+use runner_core::protocol::credentials::{AccountClaims, LoginKind, parse_gateway_url};
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::McpServer;
 use serde::Serialize;
@@ -19,7 +18,7 @@ const CUSTOM_PROVIDER: &str = "runner_gateway";
 
 pub(super) struct Login {
     pub(super) provider: &'static str,
-    pub(super) chatgpt_url: Option<Uri>,
+    pub(super) chatgpt_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -69,7 +68,7 @@ impl Login {
         chatgpt: Option<(&SensitiveString, &AccountClaims)>,
         servers: BTreeMap<String, McpServer>,
     ) -> Result<Self, AgentError> {
-        let gateway = gateway_uri(gateway_url).ok_or(AgentError::Failed)?;
+        let gateway = parse_gateway_url(gateway_url).ok_or(AgentError::Failed)?;
         let mut config = Config {
             model_provider: CUSTOM_PROVIDER,
             model_providers: BTreeMap::new(),
@@ -87,18 +86,22 @@ impl Login {
         };
         let chatgpt_url = if let Some((token, account)) = chatgpt {
             write_auth(home, token, account)?;
-            let endpoint = format!("{}/backend-api", gateway.to_string().trim_end_matches('/'));
+            let endpoint = format!("{}/backend-api", gateway.as_str().trim_end_matches('/'));
             config.model_provider = "openai";
             config.chatgpt_base_url = Some(endpoint.clone());
             config.openai_base_url = Some(format!("{endpoint}/codex"));
             config.cli_auth_credentials_store = "file";
-            Some(gateway_uri(&endpoint).ok_or(AgentError::Failed)?)
+            Some(endpoint)
         } else {
             config.model_providers.insert(
                 CUSTOM_PROVIDER,
                 ModelProvider {
                     name: "Runner gateway",
-                    base_url: gateway.to_string(),
+                    base_url: if gateway.path().trim_end_matches('/').is_empty() {
+                        format!("{}/", gateway.as_str().trim_end_matches('/'))
+                    } else {
+                        gateway.as_str().trim_end_matches('/').to_owned()
+                    },
                     wire_api: "responses",
                     requires_openai_auth: true,
                 },
@@ -120,17 +123,6 @@ impl Login {
             LoginKind::ApiKey
         }
     }
-}
-
-pub(super) fn gateway_uri(value: &str) -> Option<Uri> {
-    let uri: Uri = value.trim_end_matches('/').parse().ok()?;
-    if !matches!(uri.scheme_str(), Some("http" | "https"))
-        || uri.authority()?.as_str().contains('@')
-        || uri.query().is_some()
-    {
-        return None;
-    }
-    Some(uri)
 }
 
 fn write_auth(

@@ -578,6 +578,13 @@ depends on `runner-core`.
   gateway origin before the terminal event. Bound the wait to two
   seconds. Persist SHA-256 digests and expiries in the sidecar so revoked
   tokens stay revoked across restarts.
+- My call, 1 December 2026. Use `invalid_command` for an unusable turn
+  URL so the backend can handle it as an existing admission failure.
+- My call, 1 December 2026. Parse turn gateway URLs in `runner-protocol`
+  so the drivers and both gateway clients use the same origin. Drop URL
+  fragments when parsing because HTTP requests omit them.
+- My call, 1 December 2026. Apply the URL syntax rule when an embedder
+  configures no revoker. The revoker owns the route suffix when present.
 
 ### Secrets
 

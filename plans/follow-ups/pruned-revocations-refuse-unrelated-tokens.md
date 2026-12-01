@@ -34,7 +34,6 @@
 - **Wider fix:** B. It ties the rollback protection to the identity of each revoked token.
 - **Previous examples:** Commit `f1e6fc0` fixed an expiry check after the wait on the deny list. Commit `717d9e6` extended the protection across a backward clock correction.
 - **Related:**
-  - `plans/follow-ups/revocation-skips-loopback-and-http-gateways.md`: same doc section. Both items change the rules of "Turn revocation" in `docs/credential-sidecar.md`, which apply the user's choice of 30 November 2026. Their options do not conflict.
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same doc section. Its option D changes the order rule at `docs/credential-sidecar.md:181` to `:182`, and D or E here changes the rules at `:183` to `:191`. Their options do not conflict.
 - **Recommendation:** D. The review recommended B, and the round 5 check changed it to D. D gets the result of B with a change of the prune condition and one setting. B needs a second record set and its own retention limit, and past that limit it falls back in the same way. B is better only for jumps larger than any margin that an operator would set.
 - **Action:** ask the user, because D changes the user's choice of 30 November 2026 to keep each entry until its expiry.

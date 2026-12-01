@@ -48,6 +48,10 @@ impl Server {
         format!("http://{}", self.addr)
     }
 
+    pub fn localhost_url(&self) -> String {
+        format!("http://localhost:{}", self.addr.port())
+    }
+
     pub async fn stop(mut self) {
         self.shutdown.take().unwrap().send(()).unwrap();
         (&mut self.task).await.unwrap();

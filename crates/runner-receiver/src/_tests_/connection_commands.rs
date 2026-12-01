@@ -187,7 +187,10 @@ async fn stop_registers_and_sends_while_an_earlier_command_is_blocked() {
     write_release.notify_one();
     stalled.await.unwrap();
 
-    stop_slots::pending_lookups_leave_space_for_a_registered_stop();
+    tokio::task::unconstrained(async {
+        stop_slots::pending_lookups_leave_space_for_a_registered_stop();
+    })
+    .await;
 }
 
 fn connected(

@@ -11,7 +11,7 @@ use runner_protocol::handshake::PROTOCOL_VERSION;
 use runner_protocol::ids::{RunnerId, StreamId};
 use runner_protocol::stop::{MAX_STOP_REQUESTS, StopCancelResult};
 use runner_protocol::wire::{Count, True};
-use tokio::sync::mpsc;
+use tokio::sync::mpsc::{self, error::TryRecvError};
 use unimock::{MockFn, Unimock, matching};
 
 use crate::connection::Connection;
@@ -33,14 +33,14 @@ pub(super) fn pending_lookups_leave_space_for_a_registered_stop() {
             .returns(Ok(CommandPreparation::Ready {
                 read_notice_ids: Default::default(),
             }))
-            .once(),
+            .n_times(MAX_STOP_REQUESTS + 1),
         WireMock::send
             .some_call(matching!(Message::StopCancel(_)))
             .answers_arc(Arc::new(move |_, message| {
                 sent.send(message).unwrap();
                 Ok(())
             }))
-            .once(),
+            .n_times(MAX_STOP_REQUESTS + 1),
     )));
     let Message::Hello(mut hello) = hello(PROTOCOL_VERSION).decode().unwrap() else {
         panic!("expected hello");
@@ -77,6 +77,35 @@ pub(super) fn pending_lookups_leave_space_for_a_registered_stop() {
         })
         .unwrap();
     assert_eq!(priority.as_mut().poll(&mut context), Poll::Ready(Ok(())));
+
+    let mut on_wire: Vec<_> = (0..MAX_STOP_REQUESTS)
+        .map(|number| Box::pin(sender.send(stop("first", &format!("in-flight-{number}")))))
+        .collect();
+    let mut request_numbers = Vec::new();
+    for send in &mut on_wire {
+        assert_eq!(send.as_mut().poll(&mut context), Poll::Pending);
+        let Message::StopCancel(request) = wire.try_recv().unwrap() else {
+            panic!("expected a cancellation request");
+        };
+        request_numbers.push(request.request);
+    }
+
+    let mut late = pin!(sender.send(stop("other-missing", "while-full")));
+    assert_eq!(late.as_mut().poll(&mut context), Poll::Pending);
+    assert_eq!(
+        lookups.try_recv(),
+        Err(TryRecvError::Empty),
+        "a saturated cancellation window must not start another lookup under the end lock"
+    );
+    connection
+        .stop_requests
+        .resolve(StopCancelResult {
+            request: request_numbers[0],
+            known: true,
+        })
+        .unwrap();
+    assert_eq!(late.as_mut().poll(&mut context), Poll::Pending);
+    assert_eq!(lookups.try_recv(), Ok(()));
 }
 
 struct PausedLookups {
@@ -100,7 +129,7 @@ impl RunnerStore for PausedLookups {
         stream: &StreamId,
         command: &ThreadCommand,
     ) -> Result<CommandPreparation, StoreError> {
-        if command.check_turn_only && command.thread_id.as_str() == "missing" {
+        if command.check_turn_only && command.thread_id.as_str() != "first" {
             self.entered.send(()).unwrap();
             pending().await
         } else {

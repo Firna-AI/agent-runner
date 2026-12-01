@@ -103,6 +103,15 @@ async fn send_fallback_stop(writer: &mut WriteHalf<DuplexStream>) {
 
 #[tokio::test]
 async fn shutdown_ends_an_acknowledged_stop_behind_an_attachment_upload() {
+    shutdown_behind_an_attachment_upload(false).await;
+}
+
+#[tokio::test]
+async fn shutdown_ends_a_pending_turn_when_a_queued_stop_is_retried() {
+    shutdown_behind_an_attachment_upload(true).await;
+}
+
+async fn shutdown_behind_an_attachment_upload(retry_stop: bool) {
     let files = Arc::new(HeldFiles::default());
     let (driver, mut starts) = ScriptedDriver::new();
     let host = Host::configured(
@@ -118,8 +127,14 @@ async fn shutdown_ends_an_acknowledged_stop_behind_an_attachment_upload() {
     send_raw(&mut writer, upload("thread")).await;
     bounded(files.entered.notified()).await;
     let target = turn("thread", "held-upload");
+    let mut request = PositiveCount::ONE;
+    if retry_stop {
+        send_raw(&mut writer, BuiltinCommand::Stop(control("stop", &target))).await;
+        assert_stop_result(&*reader, &mut writer, &target, request, false).await;
+        request = request.next().unwrap();
+    }
     send_raw(&mut writer, BuiltinCommand::Turn(Box::new(target.clone()))).await;
-    acknowledge_stop(&*reader, &mut writer, &target).await;
+    assert_stop_result(&*reader, &mut writer, &target, request, true).await;
 
     writer.shutdown().await.unwrap();
     assert_stopped_end(&*reader, &target).await;
@@ -153,7 +168,7 @@ async fn shutdown_ends_an_acknowledged_stop_for_a_turn_in_the_engine_inbox() {
         BuiltinCommand::Turn(Box::new(turn("other", "unacknowledged"))),
     )
     .await;
-    acknowledge_stop(&*reader, &mut writer, &target).await;
+    assert_stop_result(&*reader, &mut writer, &target, PositiveCount::ONE, true).await;
 
     disk.release.notify_one();
     assert_stopped_end(&*reader, &target).await;
@@ -164,15 +179,17 @@ async fn shutdown_ends_an_acknowledged_stop_for_a_turn_in_the_engine_inbox() {
     ));
 }
 
-async fn acknowledge_stop(
+async fn assert_stop_result(
     reader: &dyn Transport,
     writer: &mut WriteHalf<DuplexStream>,
     turn: &TurnCommand,
+    request: PositiveCount,
+    known: bool,
 ) {
     send_wire(
         writer,
         Message::StopCancel(StopCancel {
-            request: PositiveCount::ONE,
+            request,
             stop: control("stop", turn),
         }),
     )
@@ -180,8 +197,8 @@ async fn acknowledge_stop(
     assert_eq!(
         read(reader).await,
         Some(Message::StopCancelResult(StopCancelResult {
-            request: PositiveCount::ONE,
-            known: true,
+            request,
+            known
         }))
     );
 }

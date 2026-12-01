@@ -76,7 +76,7 @@ impl IncomingCommand {
         }
     }
 
-    fn stop(&self) -> Option<&TurnControl> {
+    pub(crate) fn stop(&self) -> Option<&TurnControl> {
         if let Self::Valid(command) = self
             && let Command::Builtin(BuiltinCommand::Stop(stop)) = &**command
         {

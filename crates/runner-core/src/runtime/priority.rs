@@ -24,6 +24,7 @@ pub(crate) struct Commands(Arc<Mutex<Tracked>>);
 #[derive(Default)]
 struct Tracked {
     seen: BTreeSet<CommandId>,
+    queued_stops: BTreeMap<CommandId, TurnKey>,
     turns: BTreeMap<TurnKey, TrackedTurn>,
 }
 
@@ -57,16 +58,16 @@ impl Shared {
             }
             IncomingCommand::Invalid => None,
         };
-        if let Some(id) = id
-            && !self
-                .commands
-                .0
-                .lock()
-                .or(Err(Error::Task))?
-                .seen
-                .insert(id.clone())
-        {
-            return Ok(false);
+        if let Some(id) = id {
+            let mut tracked = self.commands.0.lock().or(Err(Error::Task))?;
+            if !tracked.seen.insert(id.clone()) {
+                return Ok(false);
+            }
+            if let Some(stop) = input.stop() {
+                tracked
+                    .queued_stops
+                    .insert(id.clone(), (stop.thread_id.clone(), stop.turn_id.clone()));
+            }
         }
         if let IncomingCommand::Valid(command) = input
             && let Command::Builtin(command) = &**command
@@ -103,16 +104,26 @@ impl Commands {
 
     pub(crate) fn stop(&self, command: &TurnControl) -> Result<bool, Error> {
         let mut tracked = self.0.lock().or(Err(Error::Task))?;
-        if tracked.seen.contains(&command.command_id) {
+        let key = (command.thread_id.clone(), command.turn_id.clone());
+        let duplicate = tracked.seen.contains(&command.command_id);
+        if duplicate && tracked.queued_stops.get(&command.command_id) != Some(&key) {
             return Ok(true);
         }
-        let key = (command.thread_id.clone(), command.turn_id.clone());
         let Some(turn) = tracked.turns.get(&key) else {
             return Ok(false);
         };
         turn.stop.send_replace(true);
-        tracked.seen.insert(command.command_id.clone());
+        if duplicate {
+            tracked.queued_stops.remove(&command.command_id);
+        } else {
+            tracked.seen.insert(command.command_id.clone());
+        }
         Ok(true)
+    }
+
+    pub(super) fn stop_dispatched(&self, id: &CommandId) -> Result<(), Error> {
+        self.0.lock().or(Err(Error::Task))?.queued_stops.remove(id);
+        Ok(())
     }
 
     pub(super) fn pending_stopped(&self, turn: &TurnContext) -> Result<bool, Error> {
@@ -164,7 +175,11 @@ impl Commands {
     }
 
     pub(super) fn shutdown(&self) -> Result<Vec<(TurnContext, PendingTurn)>, Error> {
-        let turns = std::mem::take(&mut self.0.lock().or(Err(Error::Task))?.turns);
+        let turns = {
+            let mut tracked = self.0.lock().or(Err(Error::Task))?;
+            tracked.queued_stops.clear();
+            std::mem::take(&mut tracked.turns)
+        };
         let mut stopped = Vec::new();
         for ((thread_id, turn_id), turn) in turns {
             if *turn.stop.borrow()

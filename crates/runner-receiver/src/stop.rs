@@ -33,9 +33,13 @@ impl StopRequests {
         self.released.subscribe()
     }
 
+    pub(crate) fn has_capacity(&self) -> Result<bool, Error> {
+        Ok(self.requests.lock().or(Err(Error::Closed))?.has_capacity())
+    }
+
     pub(crate) fn try_begin(&self) -> Result<Option<StopRequest<'_>>, Error> {
         let mut requests = self.requests.lock().or(Err(Error::Closed))?;
-        if requests.pending.len() >= MAX_STOP_REQUESTS {
+        if !requests.has_capacity() {
             return Ok(None);
         }
         let number = PositiveCount::new(requests.last + 1).map_err(Error::CommandEncoding)?;
@@ -68,6 +72,12 @@ impl StopRequests {
             self.released.send_replace(());
         }
         Ok(pending)
+    }
+}
+
+impl Requests {
+    fn has_capacity(&self) -> bool {
+        self.pending.len() < MAX_STOP_REQUESTS
     }
 }
 

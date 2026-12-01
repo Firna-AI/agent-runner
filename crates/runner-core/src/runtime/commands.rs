@@ -85,7 +85,10 @@ impl Engine {
                     self.shared.commands.dispatched(&turn, false)?;
                 }
             }
-            BuiltinCommand::Stop(command) => return self.stop(command).await,
+            BuiltinCommand::Stop(command) => {
+                self.stop(command).await?;
+                return self.shared.commands.stop_dispatched(&id);
+            }
             BuiltinCommand::Interrupt(command) => {
                 return self
                     .steer(context(&command), Steering::Interrupt, id, files.permit)

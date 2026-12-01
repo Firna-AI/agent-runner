@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 use crate::clock::{Clock, WallClock};
 use crate::error::Error;
 use crate::http;
+use crate::jobs::Jobs;
 use crate::logins::LoginStore;
 use crate::oauth::OAuth;
 use crate::oauth::provider::HttpRefresh;
@@ -69,11 +70,13 @@ impl Gateway {
         let client = http::client()?;
         let clock: Arc<dyn Clock> = Arc::new(WallClock);
         let refresher = Arc::new(HttpRefresh(client.clone(), clock.clone()));
+        let jobs = Jobs::default();
         let state = Arc::new(State {
             keys,
             http: Arc::new(client),
-            oauth: Arc::new(OAuth::new(clock, refresher, logins)),
+            oauth: Arc::new(OAuth::new(clock, refresher, logins, jobs.clone())),
             revocations,
+            jobs,
         });
         Ok(Self { listen, state })
     }
@@ -93,9 +96,10 @@ impl Gateway {
         self.state.oauth.renew().await;
     }
 
-    /// Wait for tracked rotations after the server and renewal loop have stopped.
+    /// Drain rotations and revocations after stopping the server and renewal loop.
+    /// Pending rotation saves make a final attempt before the gateway finishes.
     pub async fn finish(&self) {
-        self.state.oauth.finish().await;
+        self.state.jobs.finish().await;
     }
 
     /// Serve requests, renew idle logins, and finish rotations on shutdown.

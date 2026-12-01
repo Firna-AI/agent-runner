@@ -126,7 +126,7 @@ async fn added_logins_work_and_removed_logins_are_refused() {
 
 #[tokio::test]
 async fn two_gateways_sharing_an_expired_login_refresh_once() {
-    let logins = Arc::new(MemoryLogins::rendezvous_on_read());
+    let logins = Arc::new(MemoryLogins::rendezvous_on_lock());
     let refreshes = Arc::new(AtomicUsize::new(0));
     let (observed, mut requests) = mpsc::unbounded_channel();
     let upstream = Server::start(Router::new().fallback({
@@ -186,7 +186,7 @@ async fn two_gateways_sharing_an_expired_login_refresh_once() {
     );
 }
 
-fn claude_request(
+pub(super) fn claude_request(
     client: &reqwest::Client,
     sidecar: &Server,
     turn: &SensitiveString,

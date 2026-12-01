@@ -68,10 +68,16 @@ pub struct Tokens {
     pub expires_at: Timestamp,
 }
 
-/// A login store operation failed.
+/// The result of a failed login store operation.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
-#[error("[runner-sidecar/logins] login store unavailable")]
-pub struct LoginStoreError;
+pub enum LoginStoreError {
+    /// The operation could not complete.
+    #[error("[runner-sidecar/logins] login store unavailable")]
+    Unavailable,
+    /// The login or its expected credentials have been replaced or removed.
+    #[error("[runner-sidecar/logins] login superseded")]
+    Superseded,
+}
 
 /// Read the current records and coordinate OAuth rotation across gateways.
 #[cfg_attr(test, unimock::unimock(api = LoginStoreMock))]
@@ -83,8 +89,9 @@ pub trait LoginStore: Send + Sync {
     /// Read a GitHub login and its latest saved credentials.
     async fn github_login(&self, id: &str) -> Result<Option<GitHubLogin>, LoginStoreError>;
 
-    /// Wait for the exclusive right to rotate this login across all gateways
-    /// that share the store. Login reads must remain available while it is held.
+    /// Wait for the exclusive right to rotate this login across all gateways.
+    /// Reads and rotation of other login IDs remain available while it is held.
+    /// Dropping an acquisition future must release any right it acquired.
     async fn lock_tokens(&self, id: &LoginId) -> Result<Box<dyn TokenLock>, LoginStoreError>;
 
     /// List the OAuth login IDs that the gateway should renew while idle.
@@ -97,9 +104,9 @@ pub trait LoginStore: Send + Sync {
 #[cfg_attr(test, unimock::unimock(api = TokenLockMock))]
 #[async_trait::async_trait]
 pub trait TokenLock: Send + Sync {
-    /// Read the latest saved tokens under the rotation right.
-    async fn tokens(&self) -> Result<Tokens, LoginStoreError>;
-
-    /// Save the rotated tokens. Return success after the save is durable.
-    async fn save(&mut self, tokens: &Tokens) -> Result<(), LoginStoreError>;
+    /// Atomically compare the stored tokens with `expected` and save `tokens`.
+    /// Return success after the new tokens are durable and visible to readers.
+    /// Return `Superseded` when the record is absent or the comparison fails.
+    /// Keep the right valid for another attempt after `Unavailable`.
+    async fn save(&mut self, expected: &Tokens, tokens: &Tokens) -> Result<(), LoginStoreError>;
 }

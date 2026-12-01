@@ -37,17 +37,21 @@ impl FileLoginStore {
 #[async_trait::async_trait]
 impl LoginStore for FileLoginStore {
     async fn model_login(&self, id: &str) -> Result<Option<ModelLogin>, LoginStoreError> {
-        let records = self.records.read().or(Err(LoginStoreError))?;
+        let records = self.records.read().or(Err(LoginStoreError::Unavailable))?;
         Ok(records.models.get(id).cloned())
     }
 
     async fn github_login(&self, id: &str) -> Result<Option<GitHubLogin>, LoginStoreError> {
-        let records = self.records.read().or(Err(LoginStoreError))?;
+        let records = self.records.read().or(Err(LoginStoreError::Unavailable))?;
         Ok(records.github.get(id).cloned())
     }
 
     async fn lock_tokens(&self, id: &LoginId) -> Result<Box<dyn TokenLock>, LoginStoreError> {
-        let file = self.files.get(id).ok_or(LoginStoreError)?.clone();
+        let file = self
+            .files
+            .get(id)
+            .ok_or(LoginStoreError::Unavailable)?
+            .clone();
         let rotation = file.lock_tokens().await;
         Ok(Box::new(FileTokenLock {
             id: id.clone(),
@@ -69,40 +73,40 @@ struct FileTokenLock {
     _rotation: OwnedMutexGuard<()>,
 }
 
-#[async_trait::async_trait]
-impl TokenLock for FileTokenLock {
-    async fn tokens(&self) -> Result<Tokens, LoginStoreError> {
-        let records = self.records.read().or(Err(LoginStoreError))?;
-        match &self.id {
-            LoginId::Model(id) => {
-                let login = records.models.get(id).ok_or(LoginStoreError)?;
-                match &login.credential {
-                    ModelCredential::OAuth { tokens, .. } => Ok(tokens.clone()),
-                    ModelCredential::ApiKey(_) => Err(LoginStoreError),
-                }
-            }
-            LoginId::GitHub(id) => Ok(records
-                .github
-                .get(id)
-                .ok_or(LoginStoreError)?
-                .tokens
-                .clone()),
+impl Records {
+    fn tokens_mut(&mut self, id: &LoginId) -> Option<&mut Tokens> {
+        match id {
+            LoginId::Model(id) => match &mut self.models.get_mut(id)?.credential {
+                ModelCredential::OAuth { tokens, .. } => Some(tokens),
+                ModelCredential::ApiKey(_) => None,
+            },
+            LoginId::GitHub(id) => Some(&mut self.github.get_mut(id)?.tokens),
         }
     }
 
-    async fn save(&mut self, tokens: &Tokens) -> Result<(), LoginStoreError> {
-        self.file.save(tokens).await?;
-        let mut records = self.records.write().or(Err(LoginStoreError))?;
-        let saved = match &self.id {
-            LoginId::Model(id) => {
-                let login = records.models.get_mut(id).ok_or(LoginStoreError)?;
-                match &mut login.credential {
-                    ModelCredential::OAuth { tokens, .. } => tokens,
-                    ModelCredential::ApiKey(_) => return Err(LoginStoreError),
-                }
+    fn tokens(&self, id: &LoginId) -> Option<&Tokens> {
+        match id {
+            LoginId::Model(id) => self.models.get(id)?.oauth_tokens(),
+            LoginId::GitHub(id) => Some(&self.github.get(id)?.tokens),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TokenLock for FileTokenLock {
+    async fn save(&mut self, expected: &Tokens, tokens: &Tokens) -> Result<(), LoginStoreError> {
+        {
+            let records = self.records.read().or(Err(LoginStoreError::Unavailable))?;
+            if records.tokens(&self.id) != Some(expected) {
+                return Err(LoginStoreError::Superseded);
             }
-            LoginId::GitHub(id) => &mut records.github.get_mut(id).ok_or(LoginStoreError)?.tokens,
-        };
+        }
+        // Only this lock can change the record. Readers may access it during disk I/O.
+        self.file.save(tokens).await?;
+        let mut records = self.records.write().or(Err(LoginStoreError::Unavailable))?;
+        let saved = records
+            .tokens_mut(&self.id)
+            .ok_or(LoginStoreError::Superseded)?;
         *saved = tokens.clone();
         Ok(())
     }

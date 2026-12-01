@@ -4,11 +4,10 @@ use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
 
-use crate::error::Error;
 use crate::logins::{GitHubLogin, ModelCredential, ModelLogin, Tokens};
 use crate::oauth::provider::RefreshRequest;
 
-use super::{Credential, LoginRecord, check_login};
+use super::{InvalidLogin, LoginRecord, check_login};
 
 #[test]
 fn omitted_oauth_settings_resolve_provider_defaults() {
@@ -28,9 +27,7 @@ fn omitted_oauth_settings_resolve_provider_defaults() {
     ] {
         let login = model_login(agent, account_id, None);
         check_login(LoginRecord::Model(&login)).unwrap();
-        let Credential::OAuth(request, _) = login.credential().unwrap() else {
-            panic!("expected an OAuth request for {agent:?}");
-        };
+        let request = login.refresh_request().unwrap();
         assert_eq!(request.endpoint.as_str(), url, "{agent:?}");
         assert_eq!(request.client_id, client_id, "{agent:?}");
     }
@@ -50,7 +47,7 @@ fn explicitly_empty_oauth_client_ids_fail_record_validation() {
     let model = model_login(Agent::Claude, None, Some(""));
     let github = github_login("");
     for login in [LoginRecord::Model(&model), LoginRecord::GitHub(&github)] {
-        assert!(matches!(check_login(login), Err(Error::Settings)));
+        assert!(matches!(check_login(login), Err(InvalidLogin::Metadata)));
     }
 }
 

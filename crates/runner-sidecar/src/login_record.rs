@@ -8,7 +8,7 @@ use url::Url;
 use crate::endpoint::{check_endpoint, resolve_endpoint};
 use crate::error::Error;
 use crate::logins::{
-    GitHubLogin, LoginId, LoginStore, LoginStoreError, ModelCredential, ModelLogin, Tokens,
+    GitHubLogin, LoginStore, LoginStoreError, ModelCredential, ModelLogin, Tokens,
 };
 use crate::oauth::LoginUnavailable;
 use crate::oauth::provider::RefreshRequest;
@@ -22,15 +22,23 @@ pub(crate) enum LoginRecord<'a> {
     GitHub(&'a GitHubLogin),
 }
 
-pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), Error> {
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum InvalidLogin {
+    #[error("[runner-sidecar/logins] invalid login metadata")]
+    Metadata,
+    #[error("[runner-sidecar/logins] invalid OAuth token values")]
+    Tokens,
+}
+
+pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), InvalidLogin> {
     match record {
         LoginRecord::Model(login) => {
             if let Some(upstream) = &login.upstream {
-                check_endpoint(upstream)?;
+                check_endpoint(upstream).or(Err(InvalidLogin::Metadata))?;
             }
             match &login.credential {
                 ModelCredential::ApiKey(key) if valid_secret(key) => Ok(()),
-                ModelCredential::ApiKey(_) => Err(Error::Settings),
+                ModelCredential::ApiKey(_) => Err(InvalidLogin::Metadata),
                 ModelCredential::OAuth {
                     tokens,
                     account_id,
@@ -40,7 +48,7 @@ pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), Error> {
                     match (login.agent, account_id) {
                         (Agent::Codex, Some(account)) if visible(account) => {}
                         (Agent::Claude, None) => {}
-                        _ => return Err(Error::Settings),
+                        _ => return Err(InvalidLogin::Metadata),
                     }
                     check_oauth(tokens, client_id.as_deref(), refresh_url.as_ref())
                 }
@@ -48,7 +56,7 @@ pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), Error> {
         }
         LoginRecord::GitHub(login) => {
             if !valid_secret(&login.client_secret) {
-                return Err(Error::Settings);
+                return Err(InvalidLogin::Metadata);
             }
             check_oauth(
                 &login.tokens,
@@ -63,12 +71,15 @@ fn check_oauth(
     tokens: &Tokens,
     client_id: Option<&str>,
     refresh_url: Option<&Url>,
-) -> Result<(), Error> {
-    if client_id.is_some_and(str::is_empty) || !tokens.valid() {
-        return Err(Error::Settings);
+) -> Result<(), InvalidLogin> {
+    if client_id.is_some_and(str::is_empty) {
+        return Err(InvalidLogin::Metadata);
     }
     if let Some(url) = refresh_url {
-        check_endpoint(url)?;
+        check_endpoint(url).or(Err(InvalidLogin::Metadata))?;
+    }
+    if !tokens.valid() {
+        return Err(InvalidLogin::Tokens);
     }
     Ok(())
 }
@@ -121,11 +132,6 @@ pub(crate) fn store_result<T>(result: Result<T, LoginStoreError>) -> Result<T, L
         .or(Err(LoginUnavailable))
 }
 
-pub(crate) enum Credential<'a> {
-    ApiKey(&'a SensitiveString),
-    OAuth(RefreshRequest, &'a Tokens),
-}
-
 impl ModelLogin {
     pub(crate) fn kind(&self) -> LoginKind {
         match self.credential {
@@ -152,44 +158,50 @@ impl ModelLogin {
         }
     }
 
-    pub(crate) fn credential(&self) -> Result<Credential<'_>, Error> {
-        Ok(match &self.credential {
-            ModelCredential::ApiKey(key) => Credential::ApiKey(key),
+    pub(crate) fn oauth_tokens(&self) -> Option<&Tokens> {
+        match &self.credential {
+            ModelCredential::ApiKey(_) => None,
+            ModelCredential::OAuth { tokens, .. } => Some(tokens),
+        }
+    }
+
+    pub(crate) fn access_value(&self) -> &str {
+        match &self.credential {
+            ModelCredential::ApiKey(key) => key.expose(),
+            ModelCredential::OAuth { tokens, .. } => tokens.access_token.expose(),
+        }
+    }
+
+    pub(crate) fn refresh_request(&self) -> Result<RefreshRequest, LoginUnavailable> {
+        match &self.credential {
             ModelCredential::OAuth {
-                tokens,
                 refresh_url,
                 client_id,
                 ..
-            } => Credential::OAuth(
-                RefreshRequest::model(self.agent, refresh_url.as_ref(), client_id.as_deref())?,
-                tokens,
-            ),
-        })
-    }
-}
-
-pub(crate) enum Access<'a> {
-    Key(&'a SensitiveString),
-    OAuth {
-        id: LoginId,
-        request: &'a RefreshRequest,
-        tokens: Tokens,
-    },
-}
-
-impl Access<'_> {
-    pub(crate) fn value(&self) -> &str {
-        match self {
-            Self::Key(key) => key.expose(),
-            Self::OAuth { tokens, .. } => tokens.access_token.expose(),
+            } => RefreshRequest::model(self.agent, refresh_url.as_ref(), client_id.as_deref())
+                .or(Err(LoginUnavailable)),
+            ModelCredential::ApiKey(_) => Err(LoginUnavailable),
         }
     }
 
-    pub(crate) fn refresh_value(&self) -> Option<&str> {
-        match self {
-            Self::Key(_) => None,
-            Self::OAuth { tokens, .. } => Some(tokens.refresh_token.expose()),
-        }
+    pub(crate) fn same_oauth_settings(&self, other: &Self) -> bool {
+        let ModelCredential::OAuth {
+            account_id,
+            refresh_url,
+            client_id,
+            ..
+        } = &self.credential
+        else {
+            return false;
+        };
+        self.agent == other.agent
+            && self.upstream == other.upstream
+            && matches!(&other.credential, ModelCredential::OAuth {
+                account_id: other_account,
+                refresh_url: other_url,
+                client_id: other_client,
+                ..
+            } if account_id == other_account && refresh_url == other_url && client_id == other_client)
     }
 }
 

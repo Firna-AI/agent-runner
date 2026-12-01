@@ -15,7 +15,7 @@ use serde::Deserialize;
 use crate::endpoint::parse_endpoint;
 use crate::error::Error;
 use crate::file_logins::FileLoginStore;
-use crate::login_record::{LoginRecord, check_login};
+use crate::login_record::{InvalidLogin, LoginRecord, check_login};
 use crate::logins::{GitHubLogin, LoginId, ModelCredential, ModelLogin};
 use crate::oauth::store::CredentialFile;
 use crate::revocation::DEFAULT_RETENTION;
@@ -161,7 +161,7 @@ impl Model {
             upstream,
             credential,
         };
-        check_login(LoginRecord::Model(&login))?;
+        check_file_login(LoginRecord::Model(&login))?;
         Ok((self.id, login, file))
     }
 }
@@ -180,7 +180,15 @@ impl GitHub {
             client_secret: self.client_secret,
             refresh_url,
         };
-        check_login(LoginRecord::GitHub(&login))?;
+        check_file_login(LoginRecord::GitHub(&login))?;
         Ok((self.id, login, file))
+    }
+}
+
+fn check_file_login(record: LoginRecord<'_>) -> Result<(), Error> {
+    match check_login(record) {
+        Ok(()) => Ok(()),
+        Err(InvalidLogin::Metadata) => Err(Error::Settings),
+        Err(InvalidLogin::Tokens) => Err(Error::Store),
     }
 }

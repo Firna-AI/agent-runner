@@ -102,9 +102,9 @@ async fn revoke_retries_a_failed_write_for_the_same_token() {
     assert_eq!(*attempts.lock().unwrap(), [expected.clone(), expected]);
 }
 
-/// Keep the mock on the test thread while the runtime drains detached writes.
+/// Keep the mock on the test thread while the runtime drains disk writes.
 #[test]
-fn queued_revocation_denies_immediately_and_saves_after_disconnect() {
+fn queued_revocation_denies_immediately_and_saves_both_records() {
     let now = Timestamp::from_millis(199).unwrap();
     let expiry = Timestamp::from_millis(200).unwrap();
     let (snapshots, mut writes) = unbounded_channel();
@@ -151,11 +151,9 @@ fn queued_revocation_denies_immediately_and_saves_after_disconnect() {
         let pending_write = revoking.as_mut().poll(&mut context);
         let permits_other = list.permits(&other).await.unwrap();
         let permits_revoked = list.permits(&revoked).await.unwrap();
-        let permits_queued = {
-            let mut waiting = pin!(list.revoke(&queued));
-            assert!(waiting.as_mut().poll(&mut context).is_pending());
-            list.permits(&queued).await.unwrap()
-        };
+        let mut waiting = pin!(list.revoke(&queued));
+        assert!(waiting.as_mut().poll(&mut context).is_pending());
+        let permits_queued = list.permits(&queued).await.unwrap();
         release.send(()).unwrap();
         assert!(pending_write.is_pending());
         revoking.await.unwrap();
@@ -163,18 +161,21 @@ fn queued_revocation_denies_immediately_and_saves_after_disconnect() {
         assert!(!permits_revoked);
         assert!(!permits_queued);
 
-        let second = tokio::time::timeout(Duration::from_secs(10), writes.recv())
-            .await
-            .expect("queued revocation never reached the write")
-            .unwrap();
-        assert_eq!(
-            second,
-            BTreeMap::from([
-                (revoked.digest().to_owned(), expiry),
-                (queued.digest().to_owned(), expiry)
-            ])
-        );
-        release.send(()).unwrap();
+        let (saved, ()) = tokio::join!(waiting, async {
+            let second = tokio::time::timeout(Duration::from_secs(10), writes.recv())
+                .await
+                .expect("queued revocation never reached the write")
+                .unwrap();
+            assert_eq!(
+                second,
+                BTreeMap::from([
+                    (revoked.digest().to_owned(), expiry),
+                    (queued.digest().to_owned(), expiry)
+                ])
+            );
+            release.send(()).unwrap();
+        });
+        saved.unwrap();
     });
 }
 

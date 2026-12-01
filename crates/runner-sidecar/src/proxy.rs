@@ -8,8 +8,8 @@ use url::Url;
 use crate::account;
 use crate::endpoint::append;
 use crate::headers;
-use crate::login_record::{Access, Credential};
-use crate::logins::{LoginId, ModelLogin};
+use crate::logins::ModelLogin;
+use crate::oauth::SelectError;
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
 use crate::route::Route;
@@ -18,33 +18,25 @@ use crate::server::State;
 pub(crate) async fn forward(
     state: &State,
     login_id: &str,
-    login: &ModelLogin,
+    login: ModelLogin,
     route: Route,
     query: Option<&str>,
     headers: &HeaderMap,
     body: Bytes,
 ) -> Result<Response, Refusal> {
-    let credential = login.credential().or(Err(Refusal::Login))?;
-    let access = match &credential {
-        Credential::ApiKey(key) => Access::Key(key),
-        Credential::OAuth(request, observed) => {
-            let id = LoginId::Model(login_id.to_owned());
-            let tokens = state.oauth.current(&id, request, observed).await?;
-            Access::OAuth {
-                id,
-                request,
-                tokens,
-            }
-        }
+    let login = if login.oauth_tokens().is_some() {
+        oauth_login(state, login_id, &login, route, false).await?
+    } else {
+        login
     };
+    let upstream = &login.endpoint().or(Err(Refusal::Login))?;
     let mut proxy = Proxy {
         state,
         login,
+        login_id,
         headers,
-        access,
         renewed: false,
     };
-    let upstream = &login.endpoint().or(Err(Refusal::Login))?;
     let mut override_header = None;
     let mut destination = upstream.clone();
     if matches!(route, Route::ChatGptAccounts | Route::ChatGptResponses) {
@@ -60,9 +52,9 @@ pub(crate) async fn forward(
         if !response.status().is_success() {
             return proxy.answer(route, response);
         }
-        let account = login.account_id().ok_or(Refusal::Login)?;
+        let account = proxy.login.account_id().ok_or(Refusal::Login)?;
         let (routing, sanitized) =
-            account::read(response, upstream, account, login.upstream.is_some()).await?;
+            account::read(response, upstream, account, proxy.login.upstream.is_some()).await?;
         if direct {
             return proxy.answer(route, sanitized);
         }
@@ -77,9 +69,9 @@ pub(crate) async fn forward(
 
 struct Proxy<'a> {
     state: &'a State,
-    login: &'a ModelLogin,
+    login: ModelLogin,
+    login_id: &'a str,
     headers: &'a HeaderMap,
-    access: Access<'a>,
     renewed: bool,
 }
 
@@ -95,7 +87,7 @@ impl Proxy<'_> {
         let url = append(base, route.upstream_path(), query);
         let method = route.method();
         let may_replay = method == axum::http::Method::GET && upload.is_empty();
-        if matches!(self.access, Access::Key(_)) {
+        if self.login.oauth_tokens().is_none() {
             return self.call(method, url, upload, routing_override).await;
         }
         {
@@ -111,21 +103,12 @@ impl Proxy<'_> {
                 return Ok(answer);
             }
         }
-        let Access::OAuth {
-            id,
-            request,
-            tokens,
-        } = &mut self.access
-        else {
-            return Err(Refusal::Upstream);
-        };
-        let oauth = &self.state.oauth;
         if self.renewed {
-            oauth.reject(id, tokens).await;
+            self.state.oauth.reject(self.login_id, &self.login).await;
             return Err(Refusal::Upstream);
         }
         self.renewed = true;
-        *tokens = oauth.refresh_after_rejection(id, request, tokens).await?;
+        self.login = oauth_login(self.state, self.login_id, &self.login, route, true).await?;
         if !may_replay {
             return Err(Refusal::Upstream);
         }
@@ -133,9 +116,7 @@ impl Proxy<'_> {
             .call(method, url, Bytes::new(), routing_override)
             .await?;
         if answer.status() == StatusCode::UNAUTHORIZED {
-            if let Access::OAuth { id, tokens, .. } = &self.access {
-                oauth.reject(id, tokens).await;
-            }
+            self.state.oauth.reject(self.login_id, &self.login).await;
             return Err(Refusal::Upstream);
         }
         Ok(answer)
@@ -150,8 +131,7 @@ impl Proxy<'_> {
     ) -> Result<Response, Refusal> {
         let mut request = Request::new(upload);
         *request.method_mut() = method;
-        *request.headers_mut() =
-            headers::upstream(self.headers, self.login, &self.access, routing_override)?;
+        *request.headers_mut() = headers::upstream(self.headers, &self.login, routing_override)?;
         Ok(self.state.http.send(url, request).await?)
     }
 
@@ -161,9 +141,25 @@ impl Proxy<'_> {
         if !success && account::encoded(&parts.headers) {
             return Err(Refusal::Upstream);
         }
-        let mask = Mask::new(self.login, &self.access)?;
+        let mask = Mask::new(&self.login)?;
         parts.headers = headers::downstream(&parts.headers, route.chatgpt(), &mask);
         let body = if success { body } else { mask.body(body) };
         Ok(Response::from_parts(parts, body))
+    }
+}
+
+async fn oauth_login(
+    state: &State,
+    id: &str,
+    observed: &ModelLogin,
+    route: Route,
+    rejected: bool,
+) -> Result<ModelLogin, Refusal> {
+    match state.oauth.model(id, observed, rejected).await {
+        Ok(login) => Ok(login),
+        Err(SelectError::Unavailable) => Err(Refusal::Login),
+        Err(SelectError::UnknownLogin | SelectError::ChangedKind) => Err(Refusal::InvalidTurn {
+            chatgpt: route.chatgpt(),
+        }),
     }
 }

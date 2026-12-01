@@ -9,6 +9,7 @@ mod gateway;
 pub mod git;
 mod headers;
 mod http;
+mod jobs;
 mod login_record;
 pub mod logins;
 mod oauth;

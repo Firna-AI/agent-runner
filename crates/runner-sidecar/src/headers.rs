@@ -4,7 +4,6 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use runner_protocol::credentials::LoginKind;
 use runner_protocol::turns::Agent;
 
-use crate::login_record::Access;
 use crate::logins::ModelLogin;
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
@@ -90,7 +89,6 @@ pub(crate) fn upgrade(headers: &HeaderMap) -> bool {
 pub(crate) fn upstream(
     incoming: &HeaderMap,
     login: &ModelLogin,
-    access: &Access<'_>,
     routing_override: Option<HeaderValue>,
 ) -> Result<HeaderMap, Refusal> {
     let mut result = HeaderMap::new();
@@ -128,12 +126,12 @@ pub(crate) fn upstream(
     let (auth_header, value) = if anthropic_key {
         (
             HeaderName::from_static("x-api-key"),
-            HeaderValue::from_str(access.value()),
+            HeaderValue::from_str(login.access_value()),
         )
     } else {
         (
             header::AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {}", access.value())),
+            HeaderValue::from_str(&format!("Bearer {}", login.access_value())),
         )
     };
     let mut value = value.or(Err(Refusal::Login))?;

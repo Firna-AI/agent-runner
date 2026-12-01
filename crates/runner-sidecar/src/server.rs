@@ -12,10 +12,10 @@ use runner_protocol::turns::Agent;
 use crate::git::Grant;
 use crate::headers;
 use crate::http::ModelHttp;
-use crate::login_record::{read_github, read_model};
-use crate::logins::{LoginId, ModelLogin};
+use crate::jobs::Jobs;
+use crate::login_record::read_model;
+use crate::logins::ModelLogin;
 use crate::oauth::OAuth;
-use crate::oauth::provider::RefreshRequest;
 use crate::proxy;
 use crate::refusal::Refusal;
 use crate::revocation::{self, RevocationStore, VerifiedToken};
@@ -28,6 +28,7 @@ pub(crate) struct State {
     pub(crate) http: Arc<dyn ModelHttp>,
     pub(crate) oauth: Arc<OAuth>,
     pub(crate) revocations: Arc<dyn RevocationStore>,
+    pub(crate) jobs: Jobs,
 }
 
 impl State {
@@ -98,16 +99,9 @@ impl State {
         let Some(login_id) = &verified.claims().github_login_id else {
             return Ok(StatusCode::NO_CONTENT.into_response());
         };
-        let login = read_github(&*self.oauth.store, login_id)
-            .await?
-            .ok_or(Refusal::Login)?;
-        let spec = RefreshRequest::github(&login).or(Err(Refusal::Login))?;
-        let tokens = self
-            .oauth
-            .current(&LoginId::GitHub(login_id.clone()), &spec, &login.tokens)
-            .await?;
+        let login = self.oauth.github(login_id).await?;
         let mut response = Json(Grant {
-            token: tokens.access_token,
+            token: login.tokens.access_token,
         })
         .into_response();
         response
@@ -130,8 +124,13 @@ async fn handle(state: &State, request: Request) -> Result<Response, Refusal> {
     }
     if request.method() == Method::POST && request.uri().path() == revocation::PATH {
         let (token, _) = state.verify(&request, false, false)?;
-        revocation::revoke(state.revocations.clone(), token)
+        let revocations = state.revocations.clone();
+        state
+            .jobs
+            .tracker
+            .spawn(async move { revocations.revoke(&token).await })
             .await
+            .or(Err(Refusal::RevocationStore))?
             .or(Err(Refusal::RevocationStore))?;
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
@@ -154,7 +153,7 @@ async fn handle(state: &State, request: Request) -> Result<Response, Refusal> {
     proxy::forward(
         state,
         &verified.claims().login_id,
-        &login,
+        login,
         route,
         parts.uri.query(),
         &parts.headers,

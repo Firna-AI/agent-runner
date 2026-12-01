@@ -57,8 +57,10 @@ impl CredentialFile {
     pub(crate) async fn save(&self, tokens: &Tokens) -> Result<(), LoginStoreError> {
         let path = self.path.clone();
         let tokens = tokens.clone();
-        tokio::task::spawn_blocking(move || replace_json(&path, &tokens).or(Err(LoginStoreError)))
-            .await
-            .or(Err(LoginStoreError))?
+        tokio::task::spawn_blocking(move || {
+            replace_json(&path, &tokens).or(Err(LoginStoreError::Unavailable))
+        })
+        .await
+        .or(Err(LoginStoreError::Unavailable))?
     }
 }

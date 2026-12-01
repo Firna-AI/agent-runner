@@ -1,74 +1,45 @@
-//! Coordinate local waiters and hold the store lock until rotation is saved.
+//! Select a whole login under the local mutex and rotate it under the store right.
 
-use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use runner_protocol::wire::Timestamp;
-use tokio::sync::{Mutex, OwnedMutexGuard};
-use tokio_util::task::TaskTracker;
+use tokio::time::{Instant, timeout_at};
 
 use crate::clock::Clock;
+use crate::jobs::Jobs;
 use crate::login_record::store_result;
-use crate::logins::{LoginId, LoginStore, TokenLock, Tokens};
+use crate::logins::{GitHubLogin, LoginId, LoginStore, LoginStoreError, ModelLogin};
 
 use super::LoginUnavailable;
-use super::provider::{Refresh, RefreshRequest};
+use super::provider::Refresh;
+use super::record::OAuthLogin;
+use super::rotation_state::{LockedRotation, PendingSave, Rotations};
 
 const REFRESH_EARLY_MS: i64 = 60_000;
+const ROTATION_WAIT: Duration = Duration::from_secs(60);
 
 pub(crate) struct OAuth {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) store: Arc<dyn LoginStore>,
     refresher: Arc<dyn Refresh>,
-    rotations: Arc<RotationMap>,
-    jobs: TaskTracker,
+    pub(super) rotations: Rotations,
+    pub(super) jobs: Jobs,
 }
 
-type RotationMap = std::sync::Mutex<HashMap<LoginId, Arc<Mutex<RotationState>>>>;
-
-struct RotationEntry {
-    id: LoginId,
-    map: Arc<RotationMap>,
-    state: Arc<Mutex<RotationState>>,
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SelectError {
+    #[error("[runner-sidecar/oauth] login missing")]
+    UnknownLogin,
+    #[error("[runner-sidecar/oauth] login kind or agent changed")]
+    ChangedKind,
+    #[error("[runner-sidecar/oauth] login unavailable")]
+    Unavailable,
 }
 
-impl Drop for RotationEntry {
-    fn drop(&mut self) {
-        if let Ok(mut rotations) = self.map.lock()
-            && Arc::strong_count(&self.state) == 2
-            && self.state.try_lock().is_ok_and(|state| state.is_idle())
-        {
-            rotations.remove(&self.id);
-        }
-    }
-}
-
-/// Release the mutex before the entry checks whether it can remove itself.
-struct LockedRotation {
-    state: OwnedMutexGuard<RotationState>,
-    entry: RotationEntry,
-}
-
-#[derive(Default)]
-struct RotationState {
-    rejected: Vec<Tokens>,
-    pending: Option<PendingSave>,
-}
-
-struct PendingSave {
-    lock: Box<dyn TokenLock>,
-    tokens: Tokens,
-}
-
-impl RotationState {
-    fn is_idle(&self) -> bool {
-        self.rejected.is_empty() && self.pending.is_none()
-    }
-
-    fn reject(&mut self, tokens: &Tokens) {
-        if !self.rejected.contains(tokens) {
-            self.rejected.push(tokens.clone());
-        }
+impl From<LoginUnavailable> for SelectError {
+    fn from(_: LoginUnavailable) -> Self {
+        Self::Unavailable
     }
 }
 
@@ -77,122 +48,168 @@ impl OAuth {
         clock: Arc<dyn Clock>,
         refresher: Arc<dyn Refresh>,
         store: Arc<dyn LoginStore>,
+        jobs: Jobs,
     ) -> Self {
         Self {
             clock,
             store,
             refresher,
-            rotations: Default::default(),
-            jobs: TaskTracker::new(),
+            rotations: Rotations::default(),
+            jobs,
         }
     }
 
-    pub(crate) async fn finish(&self) {
-        self.jobs.close();
-        self.jobs.wait().await;
-    }
-
-    pub(crate) async fn current(
+    pub(crate) async fn model(
         self: &Arc<Self>,
-        id: &LoginId,
-        spec: &RefreshRequest,
-        observed: &Tokens,
-    ) -> Result<Tokens, LoginUnavailable> {
-        self.ensure(id, spec, observed, false).await
-    }
-
-    pub(crate) async fn refresh_after_rejection(
-        self: &Arc<Self>,
-        id: &LoginId,
-        spec: &RefreshRequest,
-        rejected: &Tokens,
-    ) -> Result<Tokens, LoginUnavailable> {
-        self.ensure(id, spec, rejected, true).await
-    }
-
-    pub(crate) async fn reject(&self, id: &LoginId, rejected: &Tokens) {
-        if let Ok(entry) = self.entry(id) {
-            entry.state.lock().await.reject(rejected);
-        }
-    }
-
-    fn entry(&self, id: &LoginId) -> Result<RotationEntry, LoginUnavailable> {
-        let mut rotations = self.rotations.lock().or(Err(LoginUnavailable))?;
-        let state = rotations.entry(id.clone()).or_default().clone();
-        Ok(RotationEntry {
-            id: id.clone(),
-            map: self.rotations.clone(),
-            state,
-        })
-    }
-
-    async fn ensure(
-        self: &Arc<Self>,
-        id: &LoginId,
-        spec: &RefreshRequest,
-        observed: &Tokens,
+        id: &str,
+        observed: &ModelLogin,
         rejected: bool,
-    ) -> Result<Tokens, LoginUnavailable> {
-        let entry = self.entry(id)?;
-        let mut state = entry.state.clone().lock_owned().await;
-        if rejected {
-            state.reject(observed);
+    ) -> Result<ModelLogin, SelectError> {
+        let id = LoginId::Model(id.to_owned());
+        match self.select(id, Some(observed), rejected).await? {
+            OAuthLogin::Model(login) => Ok(login),
+            OAuthLogin::GitHub(_) => Err(SelectError::Unavailable),
         }
+    }
+
+    pub(crate) async fn github(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> Result<GitHubLogin, LoginUnavailable> {
+        let id = LoginId::GitHub(id.to_owned());
+        match self
+            .select(id, None, false)
+            .await
+            .or(Err(LoginUnavailable))?
+        {
+            OAuthLogin::GitHub(login) => Ok(login),
+            OAuthLogin::Model(_) => Err(LoginUnavailable),
+        }
+    }
+
+    pub(crate) async fn reject(&self, id: &str, login: &ModelLogin) {
+        if let Some(tokens) = login.oauth_tokens()
+            && let Ok(entry) = self.rotations.entry(LoginId::Model(id.to_owned()))
+        {
+            let mut rotation = entry.lock().await;
+            if let Some(now) = self.clock.now() {
+                rotation.state.prune(now);
+                rotation.state.reject(tokens, now);
+            }
+        }
+    }
+
+    pub(super) async fn select(
+        self: &Arc<Self>,
+        id: LoginId,
+        observed: Option<&ModelLogin>,
+        rejected: bool,
+    ) -> Result<OAuthLogin, SelectError> {
+        let entry = self.rotations.entry(id)?;
+        if entry.retrying() {
+            return Err(SelectError::Unavailable);
+        }
+        let deadline = Instant::now() + ROTATION_WAIT;
+        let mut rotation = timeout_at(deadline, entry.lock())
+            .await
+            .or(Err(LoginUnavailable))?;
+        let login = OAuthLogin::read(&*self.store, &rotation.entry.id).await;
         let now = self.clock.now().ok_or(LoginUnavailable)?;
-        if state.is_idle() && renew_after(observed, now) {
-            return Ok(observed.clone());
+        rotation.state.prune(now);
+        let login = login?;
+        if let (Some(observed), OAuthLogin::Model(current)) = (observed, &login) {
+            if observed.agent != current.agent || observed.kind() != current.kind() {
+                return Err(SelectError::ChangedKind);
+            }
+            if rejected {
+                if !observed.same_oauth_settings(current) {
+                    return Err(SelectError::Unavailable);
+                }
+                if let Some(tokens) = observed.oauth_tokens() {
+                    rotation.state.reject(tokens, now);
+                }
+            }
+        }
+        if rotation.state.pending.is_some() {
+            return Err(SelectError::Unavailable);
+        }
+        let Some(tokens) = login.tokens() else {
+            return Ok(login);
+        };
+        if !rotation.state.rejected(tokens) && renew_after(tokens.expires_at, now) {
+            return Ok(login);
         }
 
-        let services = self.clone();
-        let mut rotation = LockedRotation { state, entry };
-        let spec = spec.clone();
-        let observed = observed.clone();
+        let oauth = self.clone();
         self.jobs
-            .spawn(async move { services.rotate(&mut rotation, &spec, &observed).await })
+            .tracker
+            .spawn(async move { oauth.rotate(rotation, login, deadline).await })
             .await
             .or(Err(LoginUnavailable))?
     }
 
     async fn rotate(
-        &self,
-        rotation: &mut LockedRotation,
-        spec: &RefreshRequest,
-        observed: &Tokens,
-    ) -> Result<Tokens, LoginUnavailable> {
-        let state = &mut rotation.state;
-        if state.pending.is_none() {
-            let lock = store_result(self.store.lock_tokens(&rotation.entry.id).await)?;
-            let saved = store_result(lock.tokens().await)?;
-            if !saved.valid() {
-                tracing::warn!("Login store returned invalid tokens");
-                return Err(LoginUnavailable);
+        self: &Arc<Self>,
+        mut rotation: LockedRotation,
+        observed: OAuthLogin,
+        deadline: Instant,
+    ) -> Result<OAuthLogin, SelectError> {
+        let id = &rotation.entry.id;
+        let lock = timeout_at(deadline, self.store.lock_tokens(id))
+            .await
+            .or(Err(LoginUnavailable))?;
+        let lock = match lock {
+            Err(LoginStoreError::Superseded) => {
+                OAuthLogin::read(&*self.store, id).await?;
+                return Err(SelectError::Unavailable);
             }
-            state.rejected.retain(|rejected| rejected == &saved);
-            let now = self.clock.now().ok_or(LoginUnavailable)?;
-            if state.rejected.is_empty()
-                && saved.expires_at > now
-                && (&saved != observed || renew_after(&saved, now))
-            {
-                return Ok(saved);
-            }
-            let tokens = self.refresher.refresh(spec, &saved).await?;
-            if !tokens.valid() {
-                return Err(LoginUnavailable);
-            }
-            state.pending = Some(PendingSave { lock, tokens });
+            other => store_result(other)?,
+        };
+        let mut login = OAuthLogin::read(&*self.store, id).await?;
+        if !login.same_settings(&observed) {
+            return Err(SelectError::Unavailable);
         }
-        let pending = state.pending.as_mut().ok_or(LoginUnavailable)?;
-        store_result(pending.lock.save(&pending.tokens).await)?;
-        let saved = state.pending.take().ok_or(LoginUnavailable)?.tokens;
-        state.rejected.clear();
+        let saved = login.tokens().ok_or(LoginUnavailable)?;
         let now = self.clock.now().ok_or(LoginUnavailable)?;
-        if saved.expires_at <= now {
-            return Err(LoginUnavailable);
+        rotation.state.prune(now);
+        if !rotation.state.rejected(saved)
+            && saved.expires_at > now
+            && (Some(saved) != observed.tokens() || renew_after(saved.expires_at, now))
+        {
+            return Ok(login);
         }
-        Ok(saved)
+
+        let request = login.refresh_request()?;
+        let tokens = self.refresher.refresh(&request, saved).await?;
+        if !tokens.valid() {
+            return Err(SelectError::Unavailable);
+        }
+        let mut pending = PendingSave {
+            lock,
+            expected: saved.clone(),
+            tokens,
+        };
+        match pending.save().await {
+            Ok(()) => {
+                rotation.state.clear_rejections();
+                login.replace_tokens(pending.tokens)?;
+                let now = self.clock.now().ok_or(LoginUnavailable)?;
+                if login.tokens().is_none_or(|tokens| tokens.expires_at <= now) {
+                    return Err(SelectError::Unavailable);
+                }
+                Ok(login)
+            }
+            Err(LoginStoreError::Superseded) => Err(SelectError::Unavailable),
+            Err(LoginStoreError::Unavailable) => {
+                tracing::warn!("Could not save rotated OAuth credentials");
+                rotation.set_pending(Some(pending));
+                self.start_retry(rotation.entry.clone());
+                Err(SelectError::Unavailable)
+            }
+        }
     }
 }
 
-fn renew_after(tokens: &Tokens, now: Timestamp) -> bool {
-    tokens.expires_at.as_millis() - now.as_millis() > REFRESH_EARLY_MS
+fn renew_after(expiry: Timestamp, now: Timestamp) -> bool {
+    expiry.as_millis() - now.as_millis() > REFRESH_EARLY_MS
 }

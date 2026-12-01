@@ -25,8 +25,12 @@ the [architecture doc](architecture.md#terms).
   model login and a GitHub login.
 - The gateway reads each login from the login store at each request. So
   a login can appear, change, or go while the gateway runs.
+- Each use of an OAuth login takes its upstream settings and its tokens
+  from one current read of the login.
 - A model `loginId` that the login store does not hold fails the
-  [checks of each request](credential-sidecar.md#checks-of-each-request).
+  [checks of each request](credential-sidecar.md#checks-of-each-request),
+  with `turn_token_invalid`. A model login that goes, or changes its
+  agent or kind, before its use gets the same answer.
 - A `githubLoginId` that the login store does not hold gets HTTP 403
   with `login_unavailable`.
 - A failed read of the login store gets HTTP 403 with
@@ -45,23 +49,37 @@ gives the rotation right.
 - Each login has one refresh at a time, across every gateway that shares
   the login store. A gateway refreshes a login only while it holds the
   rotation right.
-- With the rotation right, the gateway reads the saved tokens again. When
+- A gateway waits at most 60 seconds for the rotation right of a login.
+  It then answers HTTP 403 with `login_unavailable`. The same limit
+  applies to renewal.
+- With the rotation right, the gateway reads the login again. When
   another gateway already saved new tokens, the gateway uses them and
-  makes no refresh.
+  makes no refresh. When this read shows changed login settings, the
+  request gets HTTP 403 with `login_unavailable`.
 - The gateway saves each rotated refresh token in the login store before
   it uses the new access token.
-- When a save fails, the gateway keeps the new tokens and the rotation
-  right. It tries the save again at the next use of the login. So no
-  gateway refreshes again from the old refresh token.
-- A refresh runs to its end, also when its request ends first. The
-  gateway waits for each running refresh before it stops.
+- Each save names the tokens that it replaces. When the store holds other
+  tokens, or no longer holds the login, it reports the save as
+  superseded. A superseded save gets HTTP 403 with `login_unavailable`.
 - A failed refresh or a failed save gets HTTP 403 with
   `login_unavailable`.
+- After a failed save, the gateway keeps the new tokens and the rotation
+  right. It refuses the requests of that login with `login_unavailable`.
+  It tries the save again in the background, with a delay that grows to
+  at most 30 seconds. It does not wait for another request.
+- The gateway releases the right when the save succeeds or the store
+  reports it as superseded. It also releases the right when the store no
+  longer holds the login. While it holds the right, no gateway refreshes
+  again from the old refresh token.
+- A refresh runs to its end, also when its request ends first.
 - The gateway never passes an upstream 401 of an OAuth login on. It
   refreshes the login once, and answers HTTP 502 with
   `model_upstream_unavailable`, so that the agent program sends the
   request again. Reason: a 401 makes the agent program try to renew its
   own placeholder.
+- The gateway keeps no rejected access token. It keeps only a digest of
+  the token and its expiry, so that it does not use that token again. It
+  forgets the digest after the expiry.
 - After a refresh, a body-less `GET` can replay once. A model upload goes
   to the upstream once.
 
@@ -101,6 +119,19 @@ gives the rotation right.
   below the cutoff, unrelated tokens can also fail until the clock
   reaches it.
 
+## Shutdown
+
+- Before the gateway stops, it waits for the refreshes, the retries of
+  failed saves, and the revocation saves that have started.
+- A failed save that waits for its retry gets one last attempt. When
+  that attempt fails, the gateway drops the unsaved tokens and releases
+  the right. It logs a warning with no login detail. When the provider
+  already replaced the refresh token, the login then needs a new
+  sign-in. A crash has the same result.
+- A backend that serves the gateway stops its requests and its renewal
+  before it stops the gateway. It keeps both stores usable until the
+  gateway has stopped.
+
 ## Guarantees of a store
 
 Each login store and each revocation store gives these guarantees. The
@@ -108,12 +139,23 @@ file stores give them for one sidecar.
 
 - The login store gives the rotation right of a login to one gateway at
   a time. This holds across every gateway that shares the store.
+- Each login has its own rotation right. The right of one login never
+  waits for the right of another login. A model login and a GitHub login
+  with the same ID have separate rights.
+- When a gateway stops a wait for a rotation right, the store releases
+  any right that the wait took.
+- The login store compares and writes a save in one step. It writes only
+  while it holds the tokens that the save replaces. Otherwise, and when
+  the login is gone, it writes nothing and reports the save as
+  superseded.
 - The login store reports a save as done only after the save is durable.
-- Each read of the login store returns the latest saved tokens. This
-  includes the read under the rotation right.
+- After a failed save, the rotation right stays valid for another save.
+- Each read of the login store returns all fields of the login from one
+  saved version, with the latest saved tokens. This includes the reads
+  under the rotation right.
 - The login store keeps its reads available while a gateway holds the
-  rotation right of a login. Reason: a gateway that failed to save new
-  tokens keeps the right, and each next use reads the login first.
+  rotation right of a login. Reason: the gateway reads the login while it
+  holds the right, also before each retry of a failed save.
 - The revocation store reports a revocation as done only after the
   record is durable and each gateway of the store sees it.
 - The revocation store refuses a revoked token until the token expires.

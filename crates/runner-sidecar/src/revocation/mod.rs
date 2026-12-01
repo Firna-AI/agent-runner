@@ -3,7 +3,6 @@
 mod client;
 mod file;
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use runner_protocol::credentials::LoginKind;
@@ -75,13 +74,4 @@ pub trait RevocationStore: Send + Sync {
     /// Record a revocation. Return success when it is durable and visible
     /// to every gateway that shares the store.
     async fn revoke(&self, token: &VerifiedToken) -> Result<(), RevocationStoreError>;
-}
-
-pub(crate) async fn revoke(
-    store: Arc<dyn RevocationStore>,
-    token: VerifiedToken,
-) -> Result<(), RevocationStoreError> {
-    tokio::spawn(async move { store.revoke(&token).await })
-        .await
-        .or(Err(RevocationStoreError))?
 }

@@ -16,9 +16,8 @@ use crate::storage::replace_json;
 
 use super::{RevocationStore, RevocationStoreError, VerifiedToken};
 
-#[derive(Clone)]
 pub(crate) struct DenyList {
-    live: Arc<Mutex<LiveRecords>>,
+    live: Mutex<LiveRecords>,
     writer: Arc<tokio::sync::Mutex<Writer>>,
     retention: Duration,
 }
@@ -101,7 +100,7 @@ impl DenyList {
         retention: Duration,
     ) -> Self {
         Self {
-            live: Arc::new(Mutex::new(LiveRecords { tokens, revision })),
+            live: Mutex::new(LiveRecords { tokens, revision }),
             writer: Arc::new(tokio::sync::Mutex::new(Writer {
                 file,
                 saved_revision: 0,
@@ -151,11 +150,7 @@ impl RevocationStore for DenyList {
             }
             live.revision
         };
-        let list = self.clone();
-        tokio::spawn(async move { list.save(revision).await })
-            .await
-            .or(Err(RevocationStoreError))?
-            .or(Err(RevocationStoreError))
+        self.save(revision).await.or(Err(RevocationStoreError))
     }
 }
 

@@ -96,8 +96,10 @@ All calls in this section are my calls of 2026-12-01.
   Otherwise refresh with the saved refresh token, then `TokenLock::save`,
   then use the new access token.
 - When the save fails, the gateway keeps the new tokens and the store lock
-  in memory, and retries the save at the next use. It never refreshes
-  again from the old refresh token. This keeps today's rule.
+  in memory, and retries the save in the background until it succeeds, the
+  store reports it superseded, or the login is gone. It never refreshes
+  again from the old refresh token while it holds the lock. (Changed in
+  review round 1, finding 2. It first said "at the next use".)
 - A rotation runs in a tracked task, so a cancelled request does not stop
   it. `finish()` waits for these tasks.
 - Tokens compare by value, not by pointer, because each request reads a
@@ -147,11 +149,34 @@ My calls of 2026-12-01, after checks of the delegated work:
 - A `githubLoginId` that the store does not hold keeps HTTP 403
   `login_unavailable`, as on `main`.
 - The docs add one store guarantee: login reads stay available while a
-  gateway holds the rotation right. Reason: after a failed save the
-  gateway keeps the right, and each next use reads the login first.
+  gateway holds the rotation right. Reason: the gateway reads the login
+  while it holds the right, also before each save retry.
 - `docs/credential-sidecar.md` passed 250 lines, so the logins, turn
   revocation, first sign-in, and the store rules moved to
   `docs/sidecar-stores.md`. Links in four follow-up items moved with them.
+
+### Calls made in review round 1
+
+My calls of 2026-12-01. The findings file of the branch holds each finding.
+
+- Each OAuth use takes its routing and its tokens from one read of the
+  login, made after the local wait. Under the rotation right the gateway
+  reads the whole login again and refuses changed settings with
+  `login_unavailable` (findings 1 and 4).
+- `TokenLock::save(expected, tokens)` writes only while the saved tokens
+  equal `expected`. `LoginStoreError` becomes an enum with `Unavailable`
+  and `Superseded` (finding 1).
+- A failed save is retried in the background, with a delay from 1 to 30
+  seconds. A wait for the rotation right ends after 60 seconds with
+  `login_unavailable`. At shutdown a pending save gets one last attempt,
+  then the tokens are dropped with a warning, as on `main` (finding 2).
+- One task tracker of the gateway holds rotations, save retries, and
+  revocation saves. `Gateway::finish()` drains it (finding 3).
+- The gateway keeps a digest and the expiry of a rejected access token,
+  not the token (finding 6).
+- `TokenLock::tokens()` is removed, because the gateway reads the whole
+  login under the lock instead. The API is new in this branch, so no
+  consumer uses it yet.
 
 ## Milestone 1: License file
 

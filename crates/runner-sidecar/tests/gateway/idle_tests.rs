@@ -4,13 +4,35 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::{Json, Router};
+use runner_sidecar::Gateway;
+use runner_sidecar::error::Error;
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use super::oauth_tests::{rotation, seed};
-use super::support::{Server, load_gateway, private_file};
+use super::support::{Server, gateway_settings, load_gateway, private_file};
+
+#[tokio::test]
+async fn an_empty_oauth_token_in_a_credential_file_reports_a_store_error() {
+    let dir = TempDir::new().unwrap();
+    private_file(
+        &dir.path().join("claude.json"),
+        seed("", "initial-refresh", 0).to_string(),
+    );
+    let path = gateway_settings(
+        &dir,
+        "
+[[logins]]
+id = 'invalid'
+agent = 'claude'
+kind = 'token'
+token_file = 'claude.json'
+",
+    );
+    assert!(matches!(Gateway::load(&path).await, Err(Error::Store)));
+}
 
 #[tokio::test]
 async fn an_idle_gateway_renews_expired_logins_and_saves_during_shutdown() {

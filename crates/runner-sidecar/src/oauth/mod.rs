@@ -1,11 +1,14 @@
 //! Provider exchanges and durable OAuth rotation.
 
 pub(crate) mod provider;
+mod record;
 mod renewal;
+mod retry;
 mod rotation;
+mod rotation_state;
 pub(crate) mod store;
 
-pub(crate) use self::rotation::OAuth;
+pub(crate) use self::rotation::{OAuth, SelectError};
 
 /// A login could not be refreshed or saved.
 #[derive(Debug, thiserror::Error)]

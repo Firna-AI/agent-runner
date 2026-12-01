@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -13,6 +14,55 @@ use super::support::stores::{
     MemoryLogins, MemoryRevocations, api_login, codex_request, embedded, turn,
 };
 use super::support::{Server, client};
+
+#[tokio::test]
+async fn finish_waits_for_a_revocation_after_the_request_disconnects() {
+    let upstream = Server::start(Router::new().fallback(|| async { StatusCode::OK })).await;
+    let logins = Arc::new(MemoryLogins::default());
+    logins.insert(api_login(&upstream));
+    let revocations = Arc::new(MemoryRevocations::default());
+    let (started, commit) = revocations.hold_next_revoke();
+    let verifier = Server::start(embedded(logins.clone(), revocations.clone()).router()).await;
+    let gateway = embedded(logins, revocations);
+    let sidecar = Server::start(gateway.router()).await;
+    let turn = turn(Agent::Codex, LoginKind::ApiKey, "disconnected");
+    let client = client();
+    let request = tokio::spawn(
+        client
+            .post(format!("{}/v1/turn/revoke", sidecar.url()))
+            .bearer_auth(turn.expose())
+            .send(),
+    );
+    tokio::time::timeout(Duration::from_secs(10), started)
+        .await
+        .unwrap()
+        .unwrap();
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(10), sidecar.stop())
+        .await
+        .unwrap();
+
+    let finished = gateway.finish();
+    tokio::pin!(finished);
+    assert!(
+        futures_util::poll!(&mut finished).is_pending(),
+        "finish returned before the revocation committed"
+    );
+    commit.send(()).unwrap();
+    finished.await;
+
+    assert_error(
+        codex_request(&client, &verifier, &turn)
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::UNAUTHORIZED,
+        "turn_token_invalid",
+        "completed revocation after disconnect",
+    )
+    .await;
+}
 
 #[tokio::test]
 async fn revocation_on_one_gateway_refuses_access_on_another() {

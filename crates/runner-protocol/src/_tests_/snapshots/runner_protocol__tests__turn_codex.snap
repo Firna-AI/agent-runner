@@ -1,0 +1,31 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "choice": {
+    "agent": "codex",
+    "effort": "xhigh",
+    "fast": false,
+    "model": "gpt"
+  },
+  "commandId": "cmd-2",
+  "credential": {
+    "account": {
+      "accountId": "account-1",
+      "email": "ada@example.test",
+      "planType": "pro",
+      "userId": "user-1"
+    },
+    "gatewayUrl": "https://gateway.example.test/v1/model/codex",
+    "loginKind": "token",
+    "token": "example-turn-token"
+  },
+  "message": {
+    "id": "msg-2",
+    "text": "Read the plan."
+  },
+  "threadId": "thr-2",
+  "turnId": "turn-1",
+  "type": "turn"
+}

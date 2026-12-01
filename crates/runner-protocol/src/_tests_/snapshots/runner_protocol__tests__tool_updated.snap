@@ -1,0 +1,24 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "threadId": "thr-1",
+    "tool": {
+      "detail": "contents",
+      "id": "tool-1",
+      "kind": "read",
+      "name": "Read",
+      "omittedDetailBytes": 0,
+      "state": "done",
+      "target": "notes.txt"
+    },
+    "turnId": "turn-3",
+    "type": "tool.updated"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

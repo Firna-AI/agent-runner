@@ -1,0 +1,13 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-20",
+  "error": {
+    "code": "skill_not_found",
+    "message": "The skill is no longer available."
+  },
+  "ok": false,
+  "type": "skill.read.result"
+}

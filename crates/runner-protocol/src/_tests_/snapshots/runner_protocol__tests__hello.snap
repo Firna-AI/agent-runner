@@ -1,0 +1,49 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "agents": [
+    {
+      "agent": "claude",
+      "loginKinds": [
+        "token",
+        "api-key"
+      ],
+      "version": "2.1.318"
+    },
+    {
+      "agent": "codex",
+      "loginKinds": [
+        "api-key"
+      ],
+      "version": "0.140.0"
+    }
+  ],
+  "capabilities": [
+    "attachments",
+    "contextFolder",
+    "ports",
+    "skills",
+    "update"
+  ],
+  "extensions": [
+    "acme"
+  ],
+  "processStartId": "process-1",
+  "protocolVersion": 1,
+  "release": {
+    "features": [
+      "boat"
+    ],
+    "target": "x86_64-unknown-linux-musl",
+    "version": "1.4.0"
+  },
+  "roots": [
+    "repo",
+    "notes"
+  ],
+  "runnerId": "runner-7f3a",
+  "streamId": "stream-1",
+  "type": "hello"
+}

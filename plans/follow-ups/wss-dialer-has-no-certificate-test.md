@@ -1,0 +1,35 @@
+# No test proves WSS certificate verification
+
+- **Severity:** Medium. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 143 of round 3, option A. The round 3 check kept A and asked for a child process with isolated trust roots.
+- **Location:** `crates/runner-transport/src/websocket.rs:32`, `connect`, with the `wss` arm at `:39` to `:44`. `crates/runner-transport/src/tls.rs:14`, `connector`, and `:30`, `wrap`. `crates/runner-transport/tests/_tests_/websocket_tests.rs:59`, `secure_urls_start_tls_before_sending_http_authorization`. `crates/runner-transport/tests/_tests_/process_stdio_tests.rs:21`, `process_stdio_flushes_a_line_in_the_send_poll`. `crates/runner-transport/Cargo.toml:22`, the dev-dependencies. `docs/protocol.md:30` to `:33`.
+- **Reason:** Certificate verification is in place, and the regression test needs a local TLS peer, test certificates, and a child process that the suite does not have yet.
+
+- **Terms:**
+  - **Trust roots:** the certificates of the authorities that a TLS client trusts. `rustls-native-certs` loads them from the platform.
+  - **Child process test:** a test that runs its own test binary again with `env::current_exe()` and `--exact`, so that the second run gets its own environment.
+- **Background:**
+  - `docs/protocol.md:30` to `:33` say that the URL uses `wss` except for a loopback host, and that the upgrade request carries the runner token.
+  - `websocket::connect` dials the host, wraps the stream with `tls::wrap`, and only then sends the upgrade request with the token.
+  - `tls::connector` loads the trust roots with `rustls_native_certs::load_native_certs`, and it refuses an empty store with `Error::TlsConfiguration`. `tls::wrap` verifies the certificate for the host of the URL.
+  - When `SSL_CERT_FILE` or `SSL_CERT_DIR` is set, `rustls-native-certs` 0.8.5 reads only those locations and skips the platform store.
+  - The workspace uses Rust 2024, where `std::env::set_var` is `unsafe`. A change of `SSL_CERT_FILE` in the shared test process would also change the trust roots of parallel tests.
+  - `process_stdio_flushes_a_line_in_the_send_poll` already runs its own binary again with `--exact` and an environment variable.
+  - The test `secure_urls_start_tls_before_sending_http_authorization` checks only that the first byte is a TLS record, `0x16`. Its peer closes before it sends a certificate.
+  - `websocket::accept` expects a stream with the server side of TLS already in place, as its doc comment at `crates/runner-transport/src/websocket.rs:78` to `:85` says. So a test peer wraps its stream with `tokio_rustls::TlsAcceptor` before `accept`.
+  - The workspace has no certificate generator and no PEM fixture. `Cargo.lock` lists `rustls` 0.23.46 but no `rcgen`.
+  - Unit tests must not make network calls, as `CLAUDE.md` says.
+- **Problem:** No test requires the client to refuse an untrusted certificate, or a certificate for another host name. A change that accepts any certificate passes the current tests.
+- **Impact if no action:** A regression can send the runner token to an endpoint that the runner did not verify, while the gate stays green.
+- **Root question:** How can the tests prove that the runner verifies the endpoint before it sends its token?
+- **Options:**
+  - **A.** Test the public `wss` dialer against a local TLS peer, in a child process with isolated trust roots. Generate a test authority and server certificates, with `rcgen` as a dev-dependency or with checked-in PEM files of long validity. The peer wraps each accepted stream with `tokio_rustls::TlsAcceptor` and then calls `websocket::accept`. The child sets `SSL_CERT_FILE` to the test authority only. Assert that `wss://localhost:<port>` connects with a certificate for `localhost`. Assert that an untrusted certificate and a certificate for another name both fail before the peer reads any HTTP byte. It adds a dev-dependency or fixture files, and one more child process run to the suite. Effort: Medium.
+  - **B.** Test the TLS setup directly with a supplied root store and real local handshakes. Keep the existing WebSocket test for the order of TLS and the upgrade. This covers verification apart from the delivery of the token, and it needs a seam in `tls::connector` for the root store. Effort: Medium.
+- **Left out:** A public endpoint on the Internet adds trust and network dependencies, which unit tests must not have. The two local approaches cover the requirement at the two boundaries that matter.
+- **Wider fix:** The user approved option C on 29 November 2026. `clippy.toml` disallows methods that bypass certificate and hostname verification.
+- **Previous examples:** Commit `a17f0f0` added tests of the WebSocket upgrade checks, among them the check of the handshake proof of the server.
+- **Related:**
+  - `plans/follow-ups/update-feed-repeats-the-tls-setup.md`: same code. When the feed uses the setup of `tls.rs`, this test also covers the trust roots of the feed.
+- **Recommendation:** A. It checks the certificate and the token boundary through the entry point that callers use.
+- **Action:** fix after merge, apply A, because certificate verification is in place, and the test needs a local TLS fixture and test certificates first.

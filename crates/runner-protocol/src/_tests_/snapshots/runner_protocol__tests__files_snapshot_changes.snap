@@ -1,0 +1,43 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "baseBranch": "preview-main",
+    "displayBaseBranch": "[redacted]",
+    "files": [
+      {
+        "added": 2,
+        "change": "renamed",
+        "path": "src/new.rs",
+        "previousPath": "src/old.rs",
+        "removed": 1,
+        "uncommitted": true
+      }
+    ],
+    "omitted": {
+      "added": 3,
+      "files": 1,
+      "removed": 2
+    },
+    "partCount": 2,
+    "partNumber": 2,
+    "refreshCommandId": "changes-refresh",
+    "report": "changes",
+    "revision": 3,
+    "rootId": "repo",
+    "summary": {
+      "added": 4,
+      "files": 2,
+      "removed": 1
+    },
+    "type": "files.snapshot",
+    "uncommittedFileCount": 2,
+    "unpushedCommits": 1
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

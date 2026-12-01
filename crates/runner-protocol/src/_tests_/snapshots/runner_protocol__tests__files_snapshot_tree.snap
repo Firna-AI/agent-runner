@@ -1,0 +1,33 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "entries": [
+      {
+        "change": null,
+        "kind": "directory",
+        "name": "src",
+        "path": "src"
+      },
+      {
+        "change": "modified",
+        "kind": "file",
+        "name": "main.rs",
+        "path": "src/main.rs"
+      }
+    ],
+    "omittedEntryCount": 0,
+    "partCount": 1,
+    "partNumber": 1,
+    "report": "tree",
+    "revision": 7,
+    "rootId": "repo",
+    "type": "files.snapshot"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

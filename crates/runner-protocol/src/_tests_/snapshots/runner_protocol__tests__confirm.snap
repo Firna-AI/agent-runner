@@ -1,0 +1,9 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "streamId": "stream-1",
+  "throughEventNumber": 42,
+  "type": "confirm"
+}

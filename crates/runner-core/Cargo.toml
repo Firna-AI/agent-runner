@@ -1,0 +1,25 @@
+[package]
+name = "runner-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+base64 = "0.22.1"
+runner-protocol.workspace = true
+runner-transport.workspace = true
+rustix = { version = "1.1.6", features = ["process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", default-features = false, features = ["v4"] }
+
+[dev-dependencies]
+runner-receiver.workspace = true
+tokio = { version = "1.54.1", features = ["io-util"] }
+unimock = "0.6.8"

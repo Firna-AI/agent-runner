@@ -1,0 +1,10 @@
+[mcp_servers.agent-runner]
+command = "fixture-project-command"
+args = ["fixture-argument"]
+enabled = false
+
+[mcp_servers.agent-runner.env]
+FIXTURE_PROJECT_VALUE = "fixture-value"
+
+[shell_environment_policy.set]
+GIT_CONFIG_COUNT = "0"

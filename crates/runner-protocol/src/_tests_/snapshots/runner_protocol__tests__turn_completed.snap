@@ -1,0 +1,33 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "durationMs": 2400,
+    "endReason": "background_work_limit",
+    "files": [
+      {
+        "added": 2,
+        "change": "renamed",
+        "path": "src/new.rs",
+        "previousPath": "src/old.rs",
+        "removed": 1,
+        "rootId": "repo"
+      }
+    ],
+    "omittedFileCount": 1,
+    "state": "finished",
+    "threadId": "thr-1",
+    "turnId": "turn-3",
+    "type": "turn.completed",
+    "userMessageIds": [
+      "msg-1",
+      "msg-3"
+    ]
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

@@ -1,0 +1,15 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-10",
+  "result": {
+    "error": {
+      "code": "file_unavailable",
+      "message": "The root is not a Git work tree."
+    },
+    "ok": false
+  },
+  "type": "files.diff.result"
+}

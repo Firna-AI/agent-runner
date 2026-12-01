@@ -1,0 +1,34 @@
+# Git reply test bypasses the close barrier
+
+- **Severity:** Medium. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 242 of round 3, option B. The round 3 check confirmed it and kept B.
+- **Location:** `crates/runner-core/src/secrets/_tests_/git_credential_tests.rs:18`, `turn_close_discards_a_blocked_git_credential_reply`, with the direct writer call at `:56`. `crates/runner-core/src/secrets/socket.rs:99`, `serve_request`, with the work guard at `:109` and the Git credential reply at `:112` to `:114`. `crates/runner-core/src/secrets/git_credential.rs:13`, `Session::write_git_credential`. `crates/runner-core/src/secrets/registry.rs:59`, `Session::work`, `:113`, `Tools::authenticate`, and `:131`, `ProcessTools::close`. `crates/runner-core/src/_tests_/approval_tests.rs:32`, a second caller of `Tools::authenticate`. `crates/runner-core/tests/scenarios/git_credentials.rs:42`, `only_a_live_process_key_can_request_the_signed_turns_github_credential`.
+- **Reason:** The current handler holds the guard through the write, and the change of the request interface reaches the shared socket shutdown path.
+
+- **Terms:**
+  - **Runner server session:** the state of one agent process on the private Unix socket of the runner, `Session` in `crates/runner-core/src/secrets/registry.rs`.
+  - **Work guard:** the read side of the `tokio` `RwLock` `Session::work`, which a socket request holds while it works.
+  - **Close barrier:** the write side of the same lock, which `ProcessTools::close` waits for before the turn saves its end.
+- **Background:**
+  - The plan of this branch recorded a design call on 28 November 2026. The authenticated session holds its work guard through the Git credential reply. Closing the turn cancels the lookup or the socket write before the runner publishes the end event.
+  - `serve_request` authenticates the request, takes the work guard, and calls `Session::write_git_credential` while it holds the guard.
+  - `write_git_credential` looks up the token, and it writes the reply unless the session has ended. It races both steps against `Session::ended`.
+  - `ProcessTools::close` marks the session closed, and then it waits for the write side of the lock.
+  - The test `turn_close_discards_a_blocked_git_credential_reply` blocks the writer on a one-byte duplex pipe, closes the turn, and asserts that no byte follows the close. It calls `write_git_credential` directly, so it holds no guard.
+  - The scenario test `only_a_live_process_key_can_request_the_signed_turns_github_credential` covers a blocked gateway lookup through the socket.
+- **Problem:** The blocked-writer test bypasses `serve_request`, so it never holds the guard. A change that drops the guard before the write leaves both tests green, because the writer still sees the close signal.
+- **Impact if no action:** A regression can let the end of a turn race ahead of a credential write, while the shutdown tests stay green.
+- **Root question:** How can the tests show that a credential reply stops before the turn publishes its end?
+- **Options:**
+  - **A.** Drive `serve_request` with a controlled writer. Pause the write, start the close, and assert that the close waits until the request sees the cancellation. The request interface can still write a reply without the guard. Effort: Small.
+  - **B.** Give each authenticated request one handle that owns the work guard. For example, hold `Session::work` in an `Arc` and return an owned read guard from `Tools::authenticate` with the session. Make the credential reply a method of that handle, so that no caller can write without the guard. Drive the handle through `serve_request` with the blocked-writer test of A. The return type of `Tools::authenticate` changes for `serve_request` and for its test caller at `crates/runner-core/src/_tests_/approval_tests.rs:32`. Effort: Medium.
+- **Left out:** A second direct writer test bypasses the same requirement. A wall-clock assertion leaves the order to the scheduler. So the two real choices test the current barrier or enforce it in the request interface.
+- **Wider fix:** B. The code that sends a credential then owns the guard until the write ends.
+- **Previous examples:** Commit `8699fab` added the blocked-writer cancellation test.
+- **Related:**
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Its finalizer waits for the same work guard during shutdown, so a handle that owns the guard serves both items.
+  - `plans/follow-ups/stalled-mcp-writes-delay-shutdown.md`: same shutdown path. The MCP proxy of that item closes its socket connection when its client leaves. `serve_peer` at `crates/runner-core/src/secrets/socket.rs:94` then cancels the request, while the request holds the guard of this item.
+  - `plans/follow-ups/approval-outcome-has-two-deciders.md`: same code. Its option B changes the approval wait in `Shared::secret`, which `serve_request` calls under the same guard, and the tests in `approval_tests.rs`.
+- **Recommendation:** B. A caller then cannot release the guard before it starts the write.
+- **Action:** fix after merge, apply B, because the current handler holds the guard, and the change of the request interface reaches the shared socket shutdown path.

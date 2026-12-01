@@ -1,0 +1,47 @@
+//! Entry point for the agent runner credential sidecar.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::Parser;
+use runner_sidecar::Gateway;
+use runner_sidecar::error::Error;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+
+#[derive(Parser)]
+#[command(
+    name = "agent-runner-sidecar",
+    version,
+    about = "Serve the credential gateway"
+)]
+struct Cli {
+    /// Path to the sidecar's private TOML settings.
+    #[arg(long)]
+    config: PathBuf,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Result<(), Error> {
+    let gateway = Gateway::load(&cli.config).await?;
+    let listener = TcpListener::bind(gateway.listen())
+        .await
+        .or(Err(Error::Listener))?;
+    let mut interrupt = signal(SignalKind::interrupt()).or(Err(Error::Listener))?;
+    let mut terminate = signal(SignalKind::terminate()).or(Err(Error::Listener))?;
+    gateway
+        .serve(listener, async move {
+            tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+        })
+        .await
+}

@@ -1,0 +1,23 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "durationMs": 750,
+    "files": [],
+    "filesUnavailable": true,
+    "omittedFileCount": 0,
+    "state": "stopped",
+    "threadId": "thr-1",
+    "turnId": "turn-3",
+    "type": "turn.completed",
+    "userMessageIds": [
+      "msg-1"
+    ]
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

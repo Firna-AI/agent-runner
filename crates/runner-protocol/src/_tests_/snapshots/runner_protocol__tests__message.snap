@@ -1,0 +1,17 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "attachments": [
+    "appendix"
+  ],
+  "commandId": "cmd-3",
+  "message": {
+    "id": "msg-3",
+    "text": "Include the appendix."
+  },
+  "threadId": "thr-1",
+  "turnId": "turn-3",
+  "type": "message"
+}

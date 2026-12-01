@@ -1,0 +1,29 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "event": {
+    "ports": [
+      {
+        "folder": {
+          "path": "",
+          "rootId": "repo"
+        },
+        "name": "preview",
+        "port": 3000
+      },
+      {
+        "folder": null,
+        "name": null,
+        "port": 8080
+      }
+    ],
+    "refreshCommandId": "ports-refresh",
+    "type": "ports.updated"
+  },
+  "eventNumber": 42,
+  "occurredAt": 1795788090000,
+  "streamId": "stream-1",
+  "type": "event"
+}

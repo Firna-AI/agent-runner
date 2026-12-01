@@ -1,0 +1,16 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-7",
+  "notices": [
+    {
+      "id": "note-2",
+      "text": "A review finished."
+    }
+  ],
+  "threadId": "thr-1",
+  "turnId": "turn-3",
+  "type": "notice"
+}

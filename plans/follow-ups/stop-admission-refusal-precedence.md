@@ -1,0 +1,31 @@
+# Stop and admission refusal have unspecified precedence
+
+- **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1138 option D.
+- **Location:** `docs/turns-and-agents.md:71` to `:87`, `crates/runner-core/src/runtime/prepare.rs:147` and `:229`, `crates/runner-core/src/runtime/priority.rs:237`.
+- **Reason:** Giving the acknowledged Stop precedence changes which single end the backend receives when initial admission refuses the turn.
+
+- **Terms:**
+  - **Acknowledged Stop:** A `stop.cancel` request that signalled the pending turn and received `stop.cancel.result` with `known: true`.
+  - **Pending turn:** A received `turn` command whose agent has yet to start.
+  - **Admission refusal:** An end or warning that the runner sends when a turn fails the checks required to start an agent.
+  - **Model gateway URL:** The base address for an agent's model requests.
+- **Background:** An ordinary `stop` that finds a pending turn signals it the same way as `stop.cancel`. Dispatch and shutdown check the turn identity, read-only status, message ID, terminal event size, gateway URLs, and offered agent and login kind before handling the signal. During dispatch, reservation checks for an existing record before giving the signal precedence over agent mismatch, thread busy, missing attachments, and a save attempt. During shutdown, a turn that passes the shared checks proceeds to stopped finalization.
+- **Problem:** `docs/turns-and-agents.md:71` to `:87` promises a stopped end after signalling a pending turn and gives the causes of a refusal. It gives no precedence rule when both apply. The current code returns `invalid_command` on both paths when an acknowledged Stop targets a turn with an invalid gateway URL.
+- **Impact if no action:** The backend cannot infer from the protocol which end to expect when a Stop signals a turn that fails admission.
+- **Root question:** Should an acknowledged Stop win over a pending turn's admission refusal?
+- **Options:**
+  - **A.** Document the current order for both ways to signal a pending turn. The backend receives the initial admission error when one exists. A Stop acknowledgment confirms the signal. Effort: Small.
+  - **D.** Handle the Stop signal before checking the message ID, gateway URLs, and offered agent and login kind. Keep the turn identity, read-only and terminal event size checks first, and validate the model gateway URL before revoking. Document the precedence for both ways to signal a pending turn and update dispatch and shutdown together. Effort: Medium.
+- **Left out:** Returning both terminal events would break the single-end rule. Delaying acknowledgment until admission can finish would let file work delay priority cancellation.
+- **Wider fix:** None. Dispatch and shutdown already share the initial admission step. The decision specifies the outcome of those checks when a Stop has been acknowledged.
+- **Previous examples:** Commit `d76f044` retained the end of a signalled pending turn through shutdown. The regression at `crates/runner-core/tests/scenarios/revocation.rs:125` requires `invalid_command` with the message ID and zero revocation or agent-start calls.
+- **Related:**
+  - `plans/follow-ups/queued-stop-skips-pending-token-revocation.md` covers which path owns the pending token when a queued Stop can end the turn.
+  - `plans/follow-ups/received-turns-lost-at-shutdown.md` covers which other pending turns should receive an end during shutdown.
+  - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md` covers where the model gateway check should live.
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md` covers the refusal and stopped paths that D would reorder.
+  - `plans/follow-ups/malformed-turn-drops-its-message-id.md` also changes the message ID check in `Shared::screen_turn`.
+- **Recommendation:** A. The backend keeps the specific admission cause, and the docs state which result it can expect.
+- **Action:** ask the user, because the two documented outcomes overlap and the protocol needs a precedence rule that backends can rely on.

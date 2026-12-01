@@ -1,0 +1,32 @@
+# File diffs repeat the redaction span logic
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 544 of round 4, option B. The round 4 check confirmed it, kept B, and linked it to `plans/follow-ups/streaming-filter-rescans-held-text.md`.
+- **Location:** `crates/runner-core/src/filter/text.rs:142`, `match_ranges`, with its loop over each character at `:151`. `crates/runner-core/src/filter/text.rs:176`, `filter`, with its loop at `:198`. `crates/runner-core/src/filter/text.rs:5`, `MARKER`. `crates/runner-core/src/filter/mod.rs:62`, `OutputFilter::match_ranges`. `crates/runner-core/src/file_service.rs:286`, `mask_ranges`, with its own marker at `:295`. `crates/runner-core/src/runtime/file_commands.rs:230` to `:239`, the masking of a file diff reply, with `patch_ranges` at `:266`. `crates/runner-core/src/filter/chunks.rs:18`, `Chunks::push`, which `crates/runner-core/src/secrets/capture.rs:38` uses.
+- **Reason:** Both paths mask the same values today, and one scanner also changes the streaming filter outside the file diff path.
+
+- **Terms:**
+  - **Redaction span:** the byte range of a text that the output filter replaces with `[redacted]`.
+  - **Output filter:** the runner code that replaces registered values with `[redacted]` before it sends or saves text, in `crates/runner-core/src/filter/`.
+- **Background:**
+  - A file diff reply needs the byte offsets of each match in the source, so that one match is masked in both file versions and in the patch lines.
+  - `match_ranges` walks the text by character and returns the byte ranges of the matches. It treats an existing `[redacted]` as a match, so the old marker merges with an overlapping match. `mask_ranges` merges overlapping ranges and writes the marker for each one.
+  - `patch_ranges` maps the ranges of the two file versions onto the patch lines. The reply then passes the masked patch through `filter.text` too, so the patch goes through both walks.
+  - Ordinary output uses `field` for a complete text and `filter` for streamed text. `filter` walks the text by character, treats an existing marker as a match in the same way, and merges overlapping matches before it writes the marker.
+  - `filter` has two streamed callers: `Sanitizer::delta` for replies, and `Chunks::push` for the output of approved runs.
+  - `filter/text.rs` defines the marker as `MARKER`. `mask_ranges` writes the bytes `[redacted]` again on its own.
+- **Problem:** The range finder and the filter each walk the characters, handle existing markers, and merge overlapping matches. The renderer of file diffs also spells the marker on its own.
+- **Impact if no action:** A change of the rules for overlaps or markers can make a file diff mask the same input differently from ordinary output.
+- **Root question:** How can file diffs and ordinary output use the same redaction rules?
+- **Options:**
+  - **A.** Make `field` render from the range finder, and share `MARKER` with `mask_ranges`. Streaming keeps its separate scan for incomplete matches. Effort: Small.
+  - **B.** Give one scanner both the completed spans and the incomplete suffixes. Let the streamed callers and `patch_ranges` render those results in their own output formats. This also changes `Sanitizer::delta` and `Chunks::push`. Effort: Medium.
+- **Left out:** A new incremental matcher for every consumer is option B of `plans/follow-ups/streaming-filter-rescans-held-text.md`, so that item records it, and B here can share it. So two approaches remain for this item: share the rendering now, or share one scanner.
+- **Wider fix:** B. The rules for matches and overlaps then live in one scanner for every consumer.
+- **Previous examples:** `plans/follow-ups/streaming-filter-rescans-held-text.md` records another case of repeated matcher work. Commit `2f0a260` added `match_ranges` and `mask_ranges` for file diffs.
+- **Related:**
+  - `plans/follow-ups/streaming-filter-rescans-held-text.md`: shared wider fix. Option B there builds one incremental matcher for complete fields and streamed text. The scanner of B here is that matcher with spans as its output, so one branch can do both.
+  - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. The held text and the released suffixes that the scanner of B returns are the `Held` entries of that item.
+- **Recommendation:** B. It shares the rules and keeps the different rendering needs.
+- **Action:** fix after merge, apply B, because it also changes streaming redaction outside the file diff path.

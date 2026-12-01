@@ -1,0 +1,29 @@
+[package]
+name = "runner-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+runner-core.workspace = true
+thiserror = "2.0.21"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+base64 = "0.22.1"
+data-encoding = "2.11.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+ring = "0.17.14"
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+rustls-native-certs = "0.8.5"
+semver = { version = "1.0.28", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "rt", "process", "sync"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+url = "2.5.9"
+uuid = { version = "1.29.3", default-features = false, features = ["serde", "v4"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "net", "time"] }

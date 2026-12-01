@@ -1,0 +1,15 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "choice": {
+    "agent": "claude",
+    "effort": "max",
+    "fast": false,
+    "model": "opus"
+  },
+  "commandId": "cmd-6",
+  "threadId": "thr-1",
+  "type": "settings"
+}

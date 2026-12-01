@@ -1,0 +1,36 @@
+# A malformed turn drops its message ID
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, a problem that the round 3 reviewer of area A listed outside the scope of its review. The fresh check of this item found the repeated-key case and option B.
+- **Location:** `crates/runner-core/src/runtime/commands.rs:35` to `:41`, the `MalformedTurn` arm of `Engine::command`. `crates/runner-core/src/link/command.rs:29`, `MalformedTurn`, and `:44`, `Hints`, with `malformed` at `:157` and its one read of `Hints` at `:167`. `crates/runner-core/src/runtime/prepare.rs:145`, `Shared::screen_turn`, with the call of `reject` at `:172`. `crates/runner-core/src/runtime/end.rs:93`, `Shared::reject`. `crates/runner-core/tests/scenarios/validation.rs:37`, `invalid_commands_are_reported_and_a_missing_agent_fails_without_starting`, with the malformed turn at `:67` to `:74`. `docs/protocol.md:256` to `:260`.
+- **Reason:** The review of another area found it, and only a backend that sends a malformed `turn` meets it.
+
+- **Terms:**
+  - **Malformed turn:** a `turn` command that fails the typed decode, but whose `type`, `threadId`, and `turnId` the runner can still read. It is `MalformedTurn` in `crates/runner-core/src/link/command.rs`.
+  - **Hints:** the few fields that `malformed` reads from a malformed turn: `type`, `threadId`, `turnId`, `commandId`, and the credential.
+  - **Identity check:** `OutputFilter::identity`, which refuses an ID that holds a masked value.
+- **Background:**
+  - `docs/protocol.md:258` to `:260` say that a `turn` with a usable `threadId` and `turnId` gets `turn.failed` with the code `invalid_command`. If the message ID is unusable, the failed end omits it. So a usable message ID belongs in `userMessageIds` of that end.
+  - When the typed decode fails, `malformed` reads the hints with one `serde_json::from_slice` into the struct `Hints`. It does not read the message ID.
+  - The derived decode of `Hints` fails for a repeated key of any hint field. `malformed` then returns `None`, and the command becomes `IncomingCommand::Invalid`.
+  - `Engine::command` calls `screen_turn` for a malformed turn with no message ID, and `screen_turn` calls `Shared::reject` with no message.
+  - A valid `turn` whose agent is unavailable calls `reject` with its message ID, so its failed end lists the message.
+  - With a usable message ID, `screen_turn` returns the ID for the start of a valid turn, and it records no failure. So the malformed path cannot only pass the ID to `screen_turn`.
+  - The malformed case of `invalid_commands_are_reported_and_a_missing_agent_fails_without_starting` sends a `turn` with no `message` field, and it asserts only the failure code.
+- **Problem:** A malformed turn always ends with an empty `userMessageIds`, so a `turn` with a usable message ID and one bad field, such as an unknown agent in `choice`, loses that ID. A `turn` with a usable `threadId` and `turnId` and a repeated `commandId` or credential key gets only a `runner.warning` in place of `turn.failed`.
+- **Impact if no action:** The backend cannot tie the failed end to the user message through `userMessageIds`, as `docs/protocol.md:258` to `:260` require. With a repeated hint key, the backend gets no end for the turn at all.
+- **Root question:** How does a malformed turn get the failed end that `docs/protocol.md:258` to `:260` describe, with each usable ID?
+- **Options:**
+  - **A.** Add `message.id` to `Hints` as a raw value, decode it alone, and carry it in `MalformedTurn`. In the malformed path, keep the turn and read-only checks of `screen_turn`. Then run the identity check on the ID, and call `Shared::reject` with the ID when it passes. Extend the malformed case of the validation test with a usable message ID and a bad `choice`, and assert `userMessageIds`. It adds one more key to `Hints`, so a repeated `message` key also hides the turn. Effort: Small.
+  - **B.** Read each hint from its own raw value, the message ID among them, so that a repeated or unreadable `commandId`, credential, or `message` key cannot hide a usable `threadId` and `turnId`. Then call `Shared::reject` with the usable message ID, as A does. Add the cases of A and a case with a repeated `commandId` key. This follows option B of `plans/follow-ups/unrelated-fields-hide-refused-turn-ends.md` for the hints of a command. It needs a small reader for the top-level keys. Effort: Small.
+- **Left out:** A change of `docs/protocol.md` so that a malformed turn never lists a message ID removes a stated requirement, and the backend loses the link to its message.
+- **Wider fix:** B. One unreadable or repeated hint then cannot hide the other hints of a malformed turn.
+- **Previous examples:** Commit `83206bc` made a `turn` whose message ID fails the identity check end with `turn.failed` and `invalid_command`.
+- **Related:**
+  - `plans/follow-ups/unrelated-fields-hide-refused-turn-ends.md`: same pattern. The receiver reads the hints of a refused event with one struct, and this runner path reads the hints of a malformed command with one struct. Option B of both items reads each hint alone.
+  - The [MCP masking rule](../../docs/secrets.md#the-output-filter) limits registration to values of at least eight Unicode scalar values. Matching longer values can still affect the identity check in `Shared::screen_turn`.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: same code. Its options B and C register more MCP values, and each one can also fail the identity check of the malformed path here.
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same code. Its options B and D change how `Shared::reject` revokes the token and saves the failed end, which both options here call with a message ID.
+- **Recommendation:** B. It restores the documented failed end, also when an unrelated hint key repeats, for the same small effort as A.
+- **Action:** fix after merge, apply B, because only a backend that sends a malformed `turn` meets it, and the fix stays in the command path of the runner.

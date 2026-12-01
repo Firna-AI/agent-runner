@@ -1,0 +1,11 @@
+---
+source: crates/runner-protocol/src/_tests_/handshake_snapshots.rs
+expression: encoded
+---
+{
+  "eventNumber": 42,
+  "eventType": "files.snapshot",
+  "reason": "too_large",
+  "repairFailed": true,
+  "streamId": "stream-1"
+}

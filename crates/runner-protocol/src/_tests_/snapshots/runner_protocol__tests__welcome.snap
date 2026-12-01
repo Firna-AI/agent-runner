@@ -1,0 +1,38 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "acceptedProtocolVersions": [
+    1,
+    2
+  ],
+  "capabilities": [
+    "attachments",
+    "skills"
+  ],
+  "confirmedThrough": 0,
+  "extensions": [
+    "acme"
+  ],
+  "protocolVersion": 1,
+  "streamId": "stream-1",
+  "tools": [
+    {
+      "description": "Find a note by title.",
+      "inputSchema": {
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "name": "lookup-note"
+    }
+  ],
+  "type": "welcome"
+}

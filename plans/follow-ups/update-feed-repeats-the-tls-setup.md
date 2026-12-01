@@ -1,0 +1,39 @@
+# The update feed repeats the TLS setup
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, a new problem that the round 3 check of review findings 137 to 140 and 142 to 144 found.
+- **Location:** `crates/runner-update/src/feed.rs:27` to `:33`, the `rustls` setup in `Feed::new`, with the `reqwest` client at `:34`. `crates/runner-transport/src/tls.rs:14` to `:27`, `connector`. `crates/runner-transport/src/lib.rs:12`, the private `tls` module. `crates/runner-core/src/lib.rs:23`, the re-export `runner_core::transport`. `crates/runner-update/Cargo.toml:12` to `:26`, the Linux dependencies of the feed. `crates/runner-update/src/check.rs:30`, the call of `Feed::new` in each check. `crates/runner-sidecar/src/http.rs:16`, the `reqwest` client of the sidecar crate, which `crates/runner-cli/src/main.rs:121` uses.
+- **Reason:** The two setups agree except for the check of an empty root store, and the shared helper adds a public function to `runner-transport`.
+
+- **Terms:**
+  - **Trust roots:** the certificates of the authorities that a TLS client trusts. Both hand-built setups load them with `rustls_native_certs::load_native_certs`.
+  - **Update feed:** the HTTPS source of signed release manifests and parts, which `Feed` in `crates/runner-update/src/feed.rs` reads.
+- **Background:**
+  - `tls::connector` builds the `rustls` `ClientConfig` of the `wss` client by hand. It loads the native trust roots, and it refuses an empty store with `Error::TlsConfiguration`. It uses the `ring` provider and the safe default protocol versions.
+  - `Feed::new` builds the same `ClientConfig` again, step for step, and it gives it to `reqwest` with `tls_backend_preconfigured`. It does not check for an empty store.
+  - With an empty store, `rustls` 0.23.46 still builds the client, so each later handshake fails.
+  - `ReleaseUpdater::check_now` calls `Feed::new` on each check.
+  - `runner-update` depends on `runner-core`, and `runner-core` re-exports `runner-transport` as `runner_core::transport`. So the feed can call a helper of `runner-transport` with no new dependency.
+  - The `tls` module of `runner-transport` is private.
+  - Both crates use `tokio-rustls` 0.26.6 with `rustls` 0.23.46, so one `ClientConfig` type serves both.
+  - The runner process has a third TLS client, which it does not build by hand. It is `http::client` of `runner-sidecar`, and the runner uses it for the Git credential gateway. That client uses the default `rustls` setup of `reqwest`, with the `aws-lc-rs` provider and `rustls-platform-verifier`.
+  - `docs/architecture.md:85` says that `runner-sidecar` depends only on `runner-protocol` of the workspace crates. So the sidecar client cannot call a helper of `runner-transport`.
+- **Problem:** The hand-built TLS client setup exists twice, and the two copies already differ. On a host with no trust roots, each feed request fails as `Error::Download`, where the `wss` client fails at once with a configuration error.
+- **Impact if no action:** A later change of trust roots, provider, or protocol versions can reach one hand-built client and miss the other. An operator also gets a misleading download error for a missing trust store.
+- **Root question:** How can the two hand-built `rustls` setups of the runner get their trust and protocol settings from one place?
+- **Options:**
+  - **A.** Make `runner-transport` export one function that builds the verified `ClientConfig`, with the refusal of an empty store. Use it in `tls::connector` and in `Feed::new`. Map its error to `Error::Configuration` in the feed. It adds a public function to `runner-transport`. Effort: Small.
+  - **B.** Build the `ClientConfig` once in `runner-cli` with the function of A, and pass it to the updater and to the transport. The setup then runs once for each process, not once for each check. This changes the constructors of both crates. Effort: Medium.
+- **Left out:**
+  - A test that compares the two copies still keeps two definitions.
+  - A new crate for TLS adds a crate for one function, and `runner-protocol` holds no IO, as `docs/architecture.md:65` says.
+  - A move of the sidecar client onto the same setup changes the provider and the verifier of the Git credential client. That is a choice about the trust policy of `runner-sidecar`, which this copy does not need.
+  - So two approaches remain: share the function, or also share the built value.
+- **Wider fix:** A. Each hand-built client then calls one function, so a later change of the setup reaches both.
+- **Previous examples:** Commit `e1a3ada` made the CLI reuse the token loader of the transport. Commit `0e30b63` moved the separate stdio writer of the CLI to the shared transport.
+- **Related:**
+  - `clippy.toml` disallows the methods that bypass certificate and hostname verification across the workspace.
+  - `plans/follow-ups/wss-dialer-has-no-certificate-test.md`: same code. With the shared function, the test of the `wss` dialer also covers the trust roots of the feed.
+- **Recommendation:** A. It removes the second copy with one public function and no change of the constructors.
+- **Action:** fix after merge, apply A, because both copies give the same trust roots today, and the fix adds a public function to `runner-transport`.

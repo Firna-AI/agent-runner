@@ -1,0 +1,11 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-9",
+  "maxBytes": 2048,
+  "path": "src/main.rs",
+  "rootId": "repo",
+  "type": "files.read"
+}

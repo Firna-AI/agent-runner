@@ -1,0 +1,18 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-9",
+  "result": {
+    "file": {
+      "content": "hello",
+      "encoding": "utf-8",
+      "mediaType": "text/plain",
+      "path": "notes.txt",
+      "sizeBytes": 5
+    },
+    "ok": true
+  },
+  "type": "files.read.result"
+}

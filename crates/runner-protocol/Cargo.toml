@@ -1,0 +1,16 @@
+[package]
+name = "runner-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+http = "1.5.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+thiserror = "2.0.21"
+url = "2.5.9"
+
+[dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }

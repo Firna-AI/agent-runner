@@ -1,0 +1,11 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "agent": "codex",
+  "commandId": "cmd-20",
+  "maxBytes": 1048576,
+  "name": "review",
+  "type": "skill.read"
+}

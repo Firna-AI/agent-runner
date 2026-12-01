@@ -1,0 +1,33 @@
+# Released-only filter entries are never removed
+
+- **Severity:** Low. **Likelihood:** Common. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, a problem outside the scope that the round 2 check of review finding 135 found. The behaviour exists since commit `7f67c8d`.
+- **Location:** `crates/runner-core/src/filter/streaming.rs:47`, the entry that `Sanitizer::accept` adds at `assistant.completed`. `crates/runner-core/src/filter/streaming.rs:113`, `Sanitizer::flush`, which skips entries with empty text at `:120`. `crates/runner-core/src/filter/streaming.rs:94` and `:106`, the final pass of `Sanitizer::delta`.
+- **Reason:** The round 2 check found it outside the scope of its review, and the leak costs little memory for each reply.
+
+- **Terms:**
+  - **Held entry:** one `Held` value in the `held` list of the streaming filter, with the held text and the released suffixes of one reply.
+  - **Released suffix:** the end of already sent text that a later chunk could still complete into a masked value.
+- **Background:**
+  - The output filter keeps one held entry for each reply that has held text or released suffixes, in `Sanitizer` of `crates/runner-core/src/filter/streaming.rs`.
+  - At `assistant.completed`, `Sanitizer::accept` adds an entry with empty text when the reply ends with the start of a registered value. The entry keeps the released suffixes of the full reply.
+  - At the end of a turn, `Sanitizer::flush` sends the held text of each entry of that turn. It skips each entry whose text is empty.
+  - The final pass of `Sanitizer::delta` puts an entry back when its text or its released suffixes are not empty.
+  - The filter keeps its values for the life of the runner process. Each `turn` registers its turn token, and a WebSocket connection registers the runner token.
+  - For a token, each start of a run of 21 or more characters counts as the start of a registered value.
+- **Problem:** No step removes an entry whose text is empty and whose released suffixes are not, so `held` grows for the life of the process. For example, a reply leaves such an entry when its last character appears among all but the last 20 characters of a registered token.
+- **Impact if no action:** Memory grows by about one small entry for each reply. Each delta also searches the whole list under the shared lock of the filter, which slows a long-lived runner.
+- **Root question:** When does the streaming filter forget the state of a reply?
+- **Options:**
+  - **A.** At each `turn.completed` or `turn.failed`, remove every entry of that turn after the final flush. This adds one pass over the list at each turn end. Effort: Small.
+  - **B.** Let the incremental matcher of `plans/follow-ups/streaming-filter-rescans-held-text.md` own the state of each reply, and end that state with its turn. This waits for the matcher rewrite of that item. Effort: Large.
+- **Left out:** A cap on the number of entries fails the goal. It can drop the state that a later chunk needs to mask a value across two events. So the state either ends with its turn or moves into a new matcher.
+- **Wider fix:** A. The end of a turn then removes every kind of state that its entries hold.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. Its option B replaces the matcher whose state these entries hold.
+  - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: same code. The scanner of its option B returns the held text and the released suffixes that these entries keep.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: same code. Its options B and C register more values, and this list keeps an entry when a reply ends with the start of any registered value.
+- **Recommendation:** A. It bounds the list by the open turns with a small change.
+- **Action:** fix after merge, apply A, because the review found it outside its scope, and the leak costs little memory for each reply.

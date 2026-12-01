@@ -1,0 +1,11 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "callId": "call-1",
+  "commandId": "cmd-18",
+  "isError": true,
+  "text": "No matching note was found.",
+  "type": "tool.result"
+}

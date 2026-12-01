@@ -309,6 +309,23 @@ implementor found this gap on 28 November 2026.
 - **Decision:** B. Revoke a token at turn end and retain the deny-list
   entry until expiry.
 
+### Decisions of 1 December 2026
+
+On 1 December 2026 the user chose the recommended option of each open item
+of the Milestone 18 review. The follow-up item of each one under
+`plans/follow-ups/` holds its options; the item goes in the commit that
+applies it.
+
+| Item | Answer |
+| --- | --- |
+| 30. Stops for unknown turns fill the queue | B: Stops for running and pending turns stay on the fast path and never queue; a Stop that creates a record counts against the ordinary budget |
+| 31. Revocation skips some gateways | D with E: check the revoke URL at turn admission against the agent URL rule, refuse the turn when it fails, and check `gitCredentialUrl` the same way |
+| 32. Pruning refuses unrelated tokens | D: prune a revoked token only after a configurable margin past its expiry |
+| 33. macOS secret runs leave processes behind | B: approved runs return a tool error on macOS before any secret reaches a process |
+| 34. Containment tests pass without cleanup | A with B: `#[ignore]` with a reason, and a delegated CI step that runs them |
+| 35. Held app notes take the whole budget | B: app notes get their own bounded allowance |
+| 36. Test stores never reload their state | B: `MemoryStore` keeps `RunnerState` as JSON |
+
 ### Decisions of 30 November 2026
 
 On 30 November 2026 the user chose the recommended option of every open
@@ -984,6 +1001,19 @@ item in the same commit.
 - [x] Reports, docs, and tests: items 17, 18, 19, and 20.
       Branch: `calummoore/answers-reports-docs-and-tests-mqdr`.
 - [x] Review the merged answers with the `implementation-review` skill,
+      and apply the fix rule.
+
+## Milestone 19: The answers of 1 December 2026
+
+Depends on: 18
+
+Apply the answers of 1 December 2026. Three workspaces branch from the
+primary branch and merge back.
+
+- [ ] Command budget: items 30 and 35.
+- [ ] Revocation: items 31 and 32.
+- [ ] Secrets and tests: items 33, 34, and 36.
+- [ ] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.
 
 ## Milestone 17: Verification, commit, review, and pull request

@@ -1030,7 +1030,7 @@ primary branch and merge back.
       On 1 December 2026, chose separate Linux CI invocations for refusal
       and cleanup because they require different cgroup permissions.
       Branch: `calummoore/answers-secrets-and-tests-szm4`.
-- [ ] Review the merged answers with the `implementation-review` skill,
+- [x] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.
 
 Command budget design calls, 1 December 2026:
@@ -1054,7 +1054,7 @@ Depends on: every other milestone
 
 - [x] Run the targeted tests and `cargo xtask check`.
 - [x] Commit with Conventional Commits and push the branch.
-- [ ] Review the complete local diff against `origin/main` with the
+- [x] Review the complete local diff against `origin/main` with the
       `implementation-review` skill after the push. Report the findings,
       then apply the fix rule: fix the `fix now` findings, record
       follow-up items under `plans/follow-ups/` for the rest, re-review

@@ -4,26 +4,77 @@ use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use runner_receiver::protocol::codec::Message;
 use runner_receiver::protocol::commands::{BuiltinCommand, Command};
 use runner_receiver::protocol::events::BuiltinEvent;
 use runner_receiver::protocol::ids::{CommandId, RunnerId, StreamId};
-use runner_receiver::protocol::stop::StopCancelResult;
+use runner_receiver::protocol::stop::{MAX_STOP_REQUESTS, StopCancelResult};
 use runner_receiver::protocol::turn_events::TurnContext;
 use runner_receiver::protocol::turns::TurnControl;
 use runner_receiver::protocol::wire::{Count, True};
 use runner_receiver::{
-    CommandPreparation, IncomingEvent, MemoryStore, RunnerStore, StoreError, StoreOutcome,
-    StreamPosition, ThreadCommand, async_trait,
+    CommandPreparation, Error, IncomingEvent, MemoryStore, Received, RunnerStore, StoreError,
+    StoreOutcome, StreamPosition, ThreadCommand, TurnStatus, async_trait,
 };
 use serde_json::json;
 use tokio::sync::Notify;
+use tokio::task::unconstrained;
+use tokio::time::timeout;
 
 use crate::support::{Peer, bounded, connected, delivery, envelope, hello};
 
+use super::super::confirm_order::end;
 use super::super::turns::{register, turn};
 use super::start_turn;
+
+#[tokio::test]
+async fn a_saturated_stop_window_allows_a_turn_end_to_be_stored_and_confirmed() {
+    let store = Arc::new(MemoryStore::default());
+    let mut hello = hello();
+    hello.stop_cancel = Some(True::default());
+    let (mut receiver, mut peer) = connected(store.clone(), &hello).await;
+    let target = turn("thread", "pending");
+    register(&receiver, &peer, &target).await;
+
+    let sender = receiver.commands();
+    let mut in_flight = Vec::new();
+    let mut context = Context::from_waker(Waker::noop());
+    for index in 0..MAX_STOP_REQUESTS {
+        let command = stop(&target, &format!("in-flight-{index}"));
+        let mut sending = Box::pin(unconstrained(sender.send(command)));
+        assert_eq!(sending.as_mut().poll(&mut context), Poll::Pending);
+        let Some(Message::StopCancel(request)) = peer.read().await else {
+            panic!("expected a cancellation request");
+        };
+        in_flight.push((request.request, sending));
+    }
+    let mut late = pin!(unconstrained(sender.send(stop(&target, "while-full"))));
+    assert_eq!(late.as_mut().poll(&mut context), Poll::Pending);
+
+    peer.send(&envelope(&hello, 1, end(&target))).await;
+    let received = timeout(Duration::from_secs(5), receiver.next()).await;
+    assert!(
+        matches!(received, Ok(Some(Ok(Received::Event(delivery))))
+            if delivery.ended_turn.as_ref() == Some(&target)),
+        "the receiver must deliver the turn end before any Stop result is released"
+    );
+    peer.confirm(&hello, 1).await;
+    assert_eq!(
+        store.turn_status(&hello.runner_id, &hello.stream_id, &target),
+        Ok(Some(TurnStatus::Ended))
+    );
+
+    let (request, first) = in_flight.swap_remove(0);
+    peer.send(&Message::StopCancelResult(StopCancelResult {
+        request,
+        known: true,
+    }))
+    .await;
+    assert_eq!(bounded(first).await, Ok(()));
+    assert_eq!(bounded(late).await, Err(Error::TurnEnded));
+}
 
 #[tokio::test]
 async fn a_reconnect_uses_ordinary_credit_only_when_stop_needs_to_create_a_record() {

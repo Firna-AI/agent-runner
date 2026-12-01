@@ -585,6 +585,10 @@ depends on `runner-core`.
   fragments when parsing because HTTP requests omit them.
 - My call, 1 December 2026. Apply the URL syntax rule when an embedder
   configures no revoker. The revoker owns the route suffix when present.
+- My call, 1 December 2026. Configure `revocation_retention_seconds` in
+  the sidecar TOML alongside `revocations_file`. Prune at the end of that
+  margin so the cutoff is at or before the time after a correction of the
+  same size. Preserve saved cutoffs across upgrades.
 
 ### Secrets
 
@@ -1018,7 +1022,8 @@ Apply the answers of 1 December 2026. Three workspaces branch from the
 primary branch and merge back.
 
 - [ ] Command budget: items 30 and 35.
-- [ ] Revocation: items 31 and 32.
+- [x] Revocation: items 31 and 32.
+      Branch: `calummoore/answers-revocation-2eqk`.
 - [ ] Secrets and tests: items 33, 34, and 36.
 - [ ] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.

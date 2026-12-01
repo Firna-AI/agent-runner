@@ -16,9 +16,10 @@ The binary loads its listen address, public keys, and logins from private
 settings. It serves HTTP so that deployments can terminate TLS at an
 edge they control. The model gateway bases are `/v1/model/claude` and
 `/v1/model/codex`. The runner uses `POST /v1/git/credential` for GitHub.
-It uses `POST /v1/turn/revoke` when a turn ends. The sidecar saves revoked
-token digests until expiry. Configure `revocations_file` when the
-settings directory is read only.
+It uses `POST /v1/turn/revoke` when a turn ends. The sidecar retains revoked
+token digests past expiry. See [Turn revocation](../../docs/credential-sidecar.md#turn-revocation)
+for `revocation_retention_seconds`. Configure `revocations_file` when
+the settings directory is read only.
 
 Backends can use `runner_sidecar::token::sign` to issue a signed `tt1`
 token. Use the prefix that matches the client and login kind.

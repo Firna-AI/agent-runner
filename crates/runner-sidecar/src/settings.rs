@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::HeaderValue;
 use runner_protocol::credentials::LoginKind;
@@ -18,6 +19,7 @@ use crate::logins::{Credential, Logins, ModelLogin};
 use crate::oauth::provider::{Format, RefreshRequest};
 use crate::oauth::store::CredentialFile;
 use crate::oauth::{Login, valid_secret};
+use crate::revocation::DEFAULT_RETENTION;
 use crate::token::Keyring;
 
 const ANTHROPIC: &str = "https://api.anthropic.com";
@@ -34,11 +36,18 @@ const GITHUB_REFRESH: &str = "https://github.com/login/oauth/access_token";
 struct Settings {
     listen: SocketAddr,
     revocations_file: Option<PathBuf>,
+    revocation_retention_seconds: Option<u64>,
     keys: BTreeMap<String, String>,
     #[serde(default)]
     logins: Vec<Model>,
     #[serde(default)]
     github_logins: Vec<GitHub>,
+}
+
+/// The deny-list file and the time to keep each record after expiry.
+pub(crate) struct RevocationSettings {
+    pub(crate) path: PathBuf,
+    pub(crate) retention: Duration,
 }
 
 #[derive(Deserialize)]
@@ -65,7 +74,9 @@ struct GitHub {
     refresh_url: Option<String>,
 }
 
-pub(crate) async fn load(path: &Path) -> Result<(SocketAddr, Keyring, Logins, PathBuf), Error> {
+pub(crate) async fn load(
+    path: &Path,
+) -> Result<(SocketAddr, Keyring, Logins, RevocationSettings), Error> {
     let path = tokio::fs::canonicalize(path)
         .await
         .or(Err(Error::SettingsFile))?;
@@ -80,13 +91,19 @@ pub(crate) async fn load(path: &Path) -> Result<(SocketAddr, Keyring, Logins, Pa
         .or(Err(Error::SettingsFile))?;
     let settings: Settings = toml::from_str(&source).or(Err(Error::Settings))?;
     let directory = path.parent().ok_or(Error::SettingsFile)?;
-    let revocations = match settings.revocations_file {
+    let revocations_path = match settings.revocations_file {
         Some(file) => directory.join(file),
         None => {
             let mut file = path.as_os_str().to_owned();
             file.push(".revocations.json");
             PathBuf::from(file)
         }
+    };
+    let revocations = RevocationSettings {
+        path: revocations_path,
+        retention: settings
+            .revocation_retention_seconds
+            .map_or(DEFAULT_RETENTION, Duration::from_secs),
     };
     let keys = Keyring::load(settings.keys)?;
     let mut models = BTreeMap::new();

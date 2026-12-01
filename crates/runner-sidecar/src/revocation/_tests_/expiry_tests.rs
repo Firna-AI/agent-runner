@@ -22,24 +22,40 @@ use crate::clock::ClockMock;
 use crate::error::Error;
 use crate::token::{Claims, Keyring, Verified, sign};
 
-use super::{DenyList, RevokedTokens, WriteRevocations};
+use super::{DEFAULT_RETENTION, DenyList, RevokedTokens, WriteRevocations};
 
 #[test]
 fn a_signature_checked_before_expiry_cannot_authorize_after_pruning() {
     let expiry = Timestamp::from_millis(200).unwrap();
     let before = Timestamp::from_millis(199).unwrap();
+    let corrected = Timestamp::from_millis(198).unwrap();
     let valid_signature = verified("fixture-turn", before, expiry);
+    let unrelated = verified("unrelated", corrected, before);
     let mut records = RevokedTokens {
         entries: BTreeMap::from([(valid_signature.fingerprint.clone(), expiry)]),
         ..Default::default()
     };
     assert!(!records.permits_at(&valid_signature, before));
-    assert!(records.prune(expiry));
+    assert!(!records.prune(
+        Timestamp::from_millis(86_400_198).unwrap(),
+        DEFAULT_RETENTION
+    ));
+    assert!(records.permits_at(&unrelated, corrected));
+    assert!(!records.permits_at(&valid_signature, corrected));
+    assert!(records.clone().prune(
+        Timestamp::from_millis(5_200).unwrap(),
+        Duration::from_secs(5)
+    ));
+    assert!(records.prune(
+        Timestamp::from_millis(86_400_200).unwrap(),
+        DEFAULT_RETENTION
+    ));
     assert!(records.entries.is_empty());
     assert!(!records.permits_at(&valid_signature, expiry));
     let saved = serde_json::to_vec(&records).unwrap();
     let restored: RevokedTokens = serde_json::from_slice(&saved).unwrap();
     assert!(!restored.permits_at(&valid_signature, before));
+    assert!(!restored.permits_at(&unrelated, corrected));
 }
 
 #[tokio::test]
@@ -53,6 +69,7 @@ async fn revoke_retries_a_failed_write_for_the_same_token() {
         RevokedTokens::default(),
         Box::new(FailFirstWrite(attempts.clone())),
         0,
+        DEFAULT_RETENTION,
     );
 
     assert!(matches!(list.revoke(token).await, Err(Error::Revocations)));
@@ -91,6 +108,7 @@ async fn queued_revocation_denies_immediately_and_saves_after_disconnect() {
             released: Mutex::new(released),
         }),
         0,
+        DEFAULT_RETENTION,
     );
     let revoked = verified("revoked", now, expiry);
     let queued = verified("queued", now, expiry);

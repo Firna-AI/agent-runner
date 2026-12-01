@@ -186,14 +186,21 @@ forwards only these routes relative to those bases:
   it has a usable gateway URL and the token. A failed call still lets the
   turn end.
 - The sidecar checks the signature and expiry and records the token's
-  SHA-256 digest until its expiry. It replies with HTTP 204 after saving
-  the record. A repeated call for the same unexpired token can also
-  return 204. Revocation only removes access and makes no provider call.
-- The sidecar loads the deny list on restart and drops expired entries
-  when it loads or updates the list. The private settings can name a
-  writable `revocations_file`. The default appends `.revocations.json`
-  to the settings path. The file holds digests, expiries, and the latest
-  pruned expiry. A backward clock step cannot restore a pruned token.
+  SHA-256 digest and expiry. It replies with HTTP 204 after saving the
+  record. A repeated call for the same unexpired token can also return
+  204. Revocation only removes access and makes no provider call.
+- The sidecar prunes entries when it loads or updates the deny list.
+  Each entry stays for at least `revocation_retention_seconds` seconds
+  after its expiry. This private setting takes a nonnegative integer and
+  defaults to `86400`, one day.
+- The private settings can name a writable `revocations_file`. The
+  default appends `.revocations.json` to the settings path. The file
+  holds digests, expiries, and the greatest expiry ever pruned.
+- The sidecar refuses tokens that expire at or before the saved cutoff,
+  so a backward clock step cannot restore a pruned token. A correction
+  within the margin since pruning keeps the cutoff at or before the
+  corrected time. If a larger correction puts the cutoff in the future,
+  the sidecar can also refuse unrelated tokens until the clock reaches it.
 
 ## Logins
 

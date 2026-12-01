@@ -27,11 +27,8 @@ impl Budget {
     }
 
     pub(crate) fn renew(&self, grant: CommandBudget) -> Result<(), Error> {
-        let commands = grant.commands.get();
-        let notices = grant.notices.unwrap_or(Count::ZERO).get();
-        if commands == 0 && notices == 0 {
-            return Err(Error::InvalidCommandBudget);
-        }
+        let commands = grant.commands().get();
+        let notices = grant.notices().unwrap_or(Count::ZERO).get();
         if self.0.send_if_modified(|credits| {
             if !credits.commands.can_add(commands) || !credits.notices.can_add(notices) {
                 return false;

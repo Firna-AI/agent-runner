@@ -11,6 +11,29 @@ use crate::ids::{AttachmentId, RootId, ThreadId};
 use crate::sensitive::JsonObject;
 
 #[test]
+fn command_budget_rejects_grants_without_usable_credit() {
+    for input in [
+        r#"{"type":"command.budget","commands":0}"#,
+        r#"{"type":"command.budget","commands":0,"notices":0}"#,
+    ] {
+        let result = decode(input.as_bytes());
+        assert!(
+            matches!(result, Err(Error::InvalidJson { .. })),
+            "{input}: {result:?}"
+        );
+    }
+
+    for input in [
+        r#"{"type":"command.budget","commands":1}"#,
+        r#"{"type":"command.budget","commands":0,"notices":1}"#,
+    ] {
+        let grant = decode(input.as_bytes()).unwrap();
+        assert!(matches!(grant, Message::CommandBudget(_)), "{grant:?}");
+        assert_eq!(encode(&grant).unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
 fn opaque_object_constructor_rejects_nested_integers_outside_the_safe_range() {
     for number in [
         json!(9_007_199_254_740_992_u64),

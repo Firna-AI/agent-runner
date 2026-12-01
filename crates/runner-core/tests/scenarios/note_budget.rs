@@ -61,7 +61,7 @@ async fn held_notes_keep_their_allowance_when_a_reconnect_accepts_it() {
     for _ in 0..2 {
         match read(&*legacy).await {
             Some(Message::CommandBudget(grant)) => {
-                assert_eq!(grant.commands.get(), 1);
+                assert_eq!(grant.commands().get(), 1);
                 granted = true;
             }
             Some(Message::Event(event)) => {
@@ -112,8 +112,8 @@ async fn held_notes_keep_their_allowance_when_a_reconnect_accepts_it() {
     loop {
         match read(&*modern).await {
             Some(Message::CommandBudget(grant)) => {
-                assert_eq!(grant.commands.get(), 32);
-                assert_eq!(grant.notices, Some(Count::ZERO));
+                assert_eq!(grant.commands().get(), 32);
+                assert_eq!(grant.notices(), Some(Count::ZERO));
                 break;
             }
             Some(Message::Event(_)) => {}

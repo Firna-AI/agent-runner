@@ -91,6 +91,9 @@ pub enum Error {
         /// The kind of number that was invalid.
         kind: &'static str,
     },
+    /// A command budget grant contained no additional slots.
+    #[error("[runner-protocol] empty command budget grant")]
+    EmptyCommandBudget,
     /// An extension type did not have the required prefix and segments.
     #[error("[runner-protocol] invalid extension message type")]
     InvalidExtensionType,

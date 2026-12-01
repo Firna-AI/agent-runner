@@ -147,8 +147,8 @@ impl Connection {
 
     pub(crate) fn renew_commands(&self, grant: CommandBudget) -> Result<(), Error> {
         if (self.welcome.command_budget.is_none() && self.welcome.notice_budget.is_none())
-            || (self.welcome.command_budget.is_none() && grant.commands != Count::ZERO)
-            || (self.welcome.notice_budget.is_none() && grant.notices.is_some())
+            || (self.welcome.command_budget.is_none() && grant.commands() != Count::ZERO)
+            || (self.welcome.notice_budget.is_none() && grant.notices().is_some())
         {
             return Err(Error::UnexpectedMessage);
         }

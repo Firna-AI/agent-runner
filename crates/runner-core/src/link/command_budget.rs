@@ -101,13 +101,13 @@ impl CommandBudget {
                     .grant(space.notices.available, negotiated.renews_notices),
             );
         });
-        Ok(Grant {
-            commands: Count::new(grant.0.into())?,
-            notices: negotiated
+        Ok(Grant::new(
+            Count::new(grant.0.into())?,
+            negotiated
                 .renews_notices
                 .then(|| Count::new(grant.1.into()))
                 .transpose()?,
-        })
+        )?)
     }
 
     pub(super) async fn outbound(

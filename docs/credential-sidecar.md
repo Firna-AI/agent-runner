@@ -30,7 +30,7 @@ The `credential` of each `turn` command holds these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `gatewayUrl` | string | The base URL of the gateway routes of the agent of the turn. |
+| `gatewayUrl` | string | The model [gateway base URL](#gateway-routes) for the agent of the turn. |
 | `token` | string | The turn token. |
 | `loginKind` | string | `token` or `api-key`. |
 | `account` | object | For a Codex `token` login only: `accountId`, and optional `email`, `planType`, and `userId`. |
@@ -43,6 +43,10 @@ The `credential` of each `turn` command holds these fields:
  "loginKind":"token"}
 ```
 
+- Both URLs must form valid HTTP request targets. They use HTTP or HTTPS
+  on any host and omit user information and queries. The runner ignores
+  fragments. HTTPS connections verify certificates against trusted roots
+  and verify server hostnames.
 - No command carries a real login. The `account` fields are public claims,
   not a login.
 - The runner keeps the token in memory and in the private files that
@@ -119,9 +123,10 @@ connection to the backend for each request.
 
 ## Gateway routes
 
-The `gatewayUrl` of a turn is the base of the routes of its agent. The
-model bases are `/v1/model/claude` and `/v1/model/codex`. The sidecar
-forwards only these routes relative to those bases:
+The `agent-runner` binary requires the path of `gatewayUrl` to end in
+`/v1/model/claude` or `/v1/model/codex`, with optional trailing slashes.
+It uses that suffix to build the revoke URL before it starts an agent.
+The sidecar forwards only these routes relative to those bases:
 
 | Agent and login | Method and route | Upstream base |
 | --- | --- | --- |
@@ -179,16 +184,25 @@ forwards only these routes relative to those bases:
   in `Authorization: Bearer` and an empty body. It replaces the model base
   suffix of `gatewayUrl` with the revoke path on the same origin.
 - The runner attempts the call before publishing the terminal event when
-  it has the gateway URL and token. A failed call still lets the turn end.
+  it has a usable gateway URL and the token. A failed call still lets the
+  turn end.
 - The sidecar checks the signature and expiry and records the token's
-  SHA-256 digest until its expiry. It replies with HTTP 204 after saving
-  the record. A repeated call for the same unexpired token can also
-  return 204. Revocation only removes access and makes no provider call.
-- The sidecar loads the deny list on restart and drops expired entries
-  when it loads or updates the list. The private settings can name a
-  writable `revocations_file`. The default appends `.revocations.json`
-  to the settings path. The file holds digests, expiries, and the latest
-  pruned expiry. A backward clock step cannot restore a pruned token.
+  SHA-256 digest and expiry. It replies with HTTP 204 after saving the
+  record. A repeated call for the same unexpired token can also return
+  204. Revocation only removes access and makes no provider call.
+- The sidecar prunes entries when it loads or updates the deny list.
+  Each entry stays for at least `revocation_retention_seconds` seconds
+  after its expiry. This private setting takes a nonnegative integer and
+  defaults to `86400`, one day.
+- The private settings can name a writable `revocations_file`. The
+  default appends `.revocations.json` to the settings path. At each save,
+  the file records digests, expiries, and the greatest pruned expiry.
+- The sidecar uses its greatest pruned expiry as a cutoff and refuses
+  tokens that expire at or before it. A correction within the margin used
+  to prune an entry keeps its expiry at or before the corrected time.
+  When the clock falls below the cutoff, unrelated tokens can also fail
+  until the clock reaches it. An existing cutoff still applies after an
+  upgrade or an increase in the setting.
 
 ## Logins
 

@@ -5,9 +5,9 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderValue, StatusCode, header};
 use futures_util::TryStreamExt as _;
+use runner_protocol::credentials::parse_gateway_url;
 use runner_protocol::sensitive::SensitiveString;
 
-use crate::endpoint::parse_endpoint;
 use crate::error::Error;
 use crate::http;
 use crate::oauth::valid_secret;
@@ -34,7 +34,7 @@ impl Client {
         endpoint: &str,
         turn_token: &SensitiveString,
     ) -> Result<Option<SensitiveString>, Unavailable> {
-        let url = parse_endpoint(endpoint).or(Err(Unavailable))?;
+        let url = parse_gateway_url(endpoint).ok_or(Unavailable)?;
         let mut auth = HeaderValue::from_str(&format!("Bearer {}", turn_token.expose()))
             .or(Err(Unavailable))?;
         auth.set_sensitive(true);

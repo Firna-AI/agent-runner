@@ -9,6 +9,12 @@ pub(crate) struct Gateway(pub(crate) Client);
 
 #[async_trait]
 impl Revoker for Gateway {
+    fn revocation_url(&self, gateway: &str) -> Result<String, Unavailable> {
+        Client::revocation_url(gateway)
+            .map(Into::into)
+            .or(Err(Unavailable))
+    }
+
     async fn revoke(&self, gateway: &str, token: &SensitiveString) -> Result<(), Unavailable> {
         self.0.revoke(gateway, token).await.or(Err(Unavailable))
     }

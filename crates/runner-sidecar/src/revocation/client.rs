@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use axum::http::{HeaderValue, StatusCode, header};
+use runner_protocol::credentials::parse_gateway_url;
 use runner_protocol::sensitive::SensitiveString;
+use url::Url;
 
-use crate::endpoint::parse_endpoint;
 use crate::error::Error;
 use crate::http;
 
@@ -25,18 +26,24 @@ impl Client {
         Ok(Self(http::client()?))
     }
 
+    /// Build the revoke URL at the gateway serving the model base URL.
+    pub fn revocation_url(gateway_url: &str) -> Result<Url, Unavailable> {
+        let mut url = parse_gateway_url(gateway_url).ok_or(Unavailable)?;
+        let prefix = ["/v1/model/claude", "/v1/model/codex"]
+            .iter()
+            .find_map(|base| url.path().trim_end_matches('/').strip_suffix(base))
+            .ok_or(Unavailable)?;
+        url.set_path(&format!("{prefix}{PATH}"));
+        Ok(url)
+    }
+
     /// Revoke a turn token at the gateway serving the model base URL.
     pub async fn revoke(
         &self,
         gateway_url: &str,
         token: &SensitiveString,
     ) -> Result<(), Unavailable> {
-        let mut url = parse_endpoint(gateway_url).or(Err(Unavailable))?;
-        let prefix = ["/v1/model/claude", "/v1/model/codex"]
-            .iter()
-            .find_map(|base| url.path().trim_end_matches('/').strip_suffix(base))
-            .ok_or(Unavailable)?;
-        url.set_path(&format!("{prefix}{PATH}"));
+        let url = Self::revocation_url(gateway_url)?;
         let mut auth =
             HeaderValue::from_str(&format!("Bearer {}", token.expose())).or(Err(Unavailable))?;
         auth.set_sensitive(true);
@@ -53,3 +60,7 @@ impl Client {
             .ok_or(Unavailable)
     }
 }
+
+#[cfg(test)]
+#[path = "_tests_/client_tests.rs"]
+mod client_tests;

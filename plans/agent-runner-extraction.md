@@ -578,6 +578,18 @@ depends on `runner-core`.
   gateway origin before the terminal event. Bound the wait to two
   seconds. Persist SHA-256 digests and expiries in the sidecar so revoked
   tokens stay revoked across restarts.
+- My call, 1 December 2026. Use `invalid_command` for an unusable turn
+  URL so the backend can handle it as an existing admission failure.
+- My call, 1 December 2026. Parse turn gateway URLs in `runner-protocol`
+  so the drivers and both gateway clients use the same origin. Check the
+  normalized URL against the HTTP client’s URI parser. Drop URL fragments
+  when parsing because HTTP requests omit them.
+- My call, 1 December 2026. Apply the URL syntax rule in core for every
+  driver. The configured revoker owns the route suffix check.
+- My call, 1 December 2026. Configure `revocation_retention_seconds` in
+  the sidecar TOML alongside `revocations_file`. Prune at the end of that
+  margin so the cutoff is at or before the time after a correction of the
+  same size. Preserve saved cutoffs across upgrades.
 
 ### Secrets
 
@@ -1011,7 +1023,8 @@ Apply the answers of 1 December 2026. Three workspaces branch from the
 primary branch and merge back.
 
 - [ ] Command budget: items 30 and 35.
-- [ ] Revocation: items 31 and 32.
+- [x] Revocation: items 31 and 32.
+      Branch: `calummoore/answers-revocation-2eqk`.
 - [x] Secrets and tests: items 33, 34, and 36.
       On 1 December 2026, chose separate Linux CI invocations for refusal
       and cleanup because they require different cgroup permissions.

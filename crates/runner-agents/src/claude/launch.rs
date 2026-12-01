@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use runner_core::protocol::credentials::{LoginKind, PromptCacheTtl};
+use runner_core::protocol::credentials::{LoginKind, PromptCacheTtl, parse_gateway_url};
 #[cfg(feature = "live")]
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{AgentChoice, Effort, McpServer};
@@ -31,6 +31,7 @@ pub(crate) async fn start(
     storage: Arc<Storage>,
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
+    let gateway = parse_gateway_url(&request.credential.gateway_url).ok_or(AgentError::Failed)?;
     let mut command = program.command();
     environment::configure(&mut command, &request).await?;
     let servers = environment::servers(
@@ -49,7 +50,7 @@ pub(crate) async fn start(
     storage::json(
         &configs.join("turn.json"),
         &json!({
-            "base_url": request.credential.gateway_url,
+            "base_url": gateway.as_str(),
             "authentication": { "type": "user_oauth" },
         }),
     )?;

@@ -61,7 +61,8 @@ impl Engine {
                 negotiated,
                 reservation: None,
                 permit: command.permit,
-                stop: command.pending_stop,
+                pending_stop: command.pending_stop,
+                active_stop: None,
             },
             jobs,
         )
@@ -89,9 +90,9 @@ impl Engine {
                 if active.is_none() && !self.file_queue.waiting.contains_key(&message.thread_id) {
                     return input.dispatch(self, jobs, None).await;
                 }
-                let stop = active.map(|active| Arc::new(active.stop.clone()));
+                let stop = active.map(|active| active.stop.subscribe());
                 input.reservation = self.reserve_file_message(message, &input.permit).await?;
-                input.stop = stop;
+                input.active_stop = stop;
             }
             Some(BuiltinCommand::Interrupt(command))
                 if self
@@ -206,7 +207,11 @@ impl FileQueue {
                 thread_id: thread.clone(),
                 turn_id: turn,
             };
-            let mut stop = input.stop.as_ref().map(|stop| stop.subscribe());
+            let mut stop = input
+                .pending_stop
+                .as_ref()
+                .map(|stop| stop.subscribe())
+                .or_else(|| input.active_stop.clone());
             let attachments = tokio::select! {
                 biased;
                 _ = async {

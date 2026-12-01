@@ -48,6 +48,42 @@ message_snapshot!(
 );
 
 message_snapshot!(
+    hello_with_stop_and_budgets,
+    json!({
+        "type": "hello",
+        "protocolVersion": 1,
+        "runnerId": "runner-7f3a",
+        "streamId": "stream-1",
+        "processStartId": "process-1",
+        "release": {"version": "1.4.0", "target": "x86_64-unknown-linux-musl", "features": []},
+        "agents": [],
+        "roots": ["repo"],
+        "capabilities": [],
+        "extensions": [],
+        "commandBudget": 32,
+        "noticeBudget": 16,
+        "stopCancel": true
+    })
+);
+
+message_snapshot!(
+    welcome_with_stop_and_budgets,
+    json!({
+        "type": "welcome",
+        "protocolVersion": 1,
+        "acceptedProtocolVersions": [1],
+        "streamId": "stream-1",
+        "confirmedThrough": 0,
+        "capabilities": [],
+        "extensions": [],
+        "tools": [],
+        "commandBudget": 32,
+        "noticeBudget": 16,
+        "stopCancel": true
+    })
+);
+
+message_snapshot!(
     confirm,
     json!({
         "type": "confirm", "streamId": "stream-1", "throughEventNumber": 42

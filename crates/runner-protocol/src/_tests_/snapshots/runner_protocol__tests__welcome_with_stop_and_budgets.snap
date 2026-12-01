@@ -1,0 +1,19 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "acceptedProtocolVersions": [
+    1
+  ],
+  "capabilities": [],
+  "commandBudget": 32,
+  "confirmedThrough": 0,
+  "extensions": [],
+  "noticeBudget": 16,
+  "protocolVersion": 1,
+  "stopCancel": true,
+  "streamId": "stream-1",
+  "tools": [],
+  "type": "welcome"
+}

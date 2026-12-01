@@ -1,5 +1,6 @@
 //! Process-local credentials and event filtering before persistence.
 
+#[cfg(any(test, target_os = "linux"))]
 mod chunks;
 mod fields;
 mod streaming;
@@ -17,6 +18,7 @@ use crate::error::Error;
 use self::streaming::Sanitizer;
 use self::text::Pattern;
 
+#[cfg(target_os = "linux")]
 pub(crate) use self::chunks::Chunks;
 
 /// Masks registered values without exposing them through a diagnostic or state file.

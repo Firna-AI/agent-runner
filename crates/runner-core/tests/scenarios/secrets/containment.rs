@@ -1,5 +1,7 @@
 //! An approved command keeps its descendants inside the run's lifetime.
 
+mod output;
+
 use std::collections::BTreeMap;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -28,15 +30,7 @@ use super::client::Mcp;
 const CRASH_TEST: &str = "scenarios::secrets::containment::runner_sigkill_ends_the_approved_scope";
 const CRASH_DIRECTORY: &str = "APPROVED_SCOPE_CRASH_TEST_DIRECTORY";
 
-pub(super) fn assert_scope_error(result: &str) {
-    assert_eq!(
-        result,
-        "[runner-core/mcp] approved commands require writable cgroup v2 delegation with cgroup.kill"
-    );
-}
-
-#[cfg(target_os = "linux")]
-pub(super) fn scope_available() -> bool {
+fn scope_available() -> bool {
     use std::fs;
     use std::io::Write;
     use std::path::Component;
@@ -66,34 +60,25 @@ pub(super) fn scope_available() -> bool {
     kill.is_ok()
 }
 
-#[cfg(target_os = "macos")]
-pub(super) fn scope_available() -> bool {
-    true
-}
-
-fn needs_scope() -> bool {
-    let available = scope_available();
-    if !available {
-        eprintln!(
-            "Skipped process cleanup assertions. Run this test in a delegated cgroup v2 unit."
-        );
-    }
-    available
+fn require_scope() {
+    assert!(
+        scope_available(),
+        "run this test in a writable delegated cgroup v2 scope with cgroup.kill"
+    );
 }
 
 #[tokio::test]
+#[ignore = "requires writable cgroup v2 delegation with cgroup.kill"]
 async fn runner_sigkill_ends_the_approved_scope() {
     if let Some(directory) = env::var_os(CRASH_DIRECTORY) {
         let _runner = launch(Path::new(&directory), "wait").await;
         future::pending::<()>().await;
     }
-    if !needs_scope() {
-        return;
-    }
+    require_scope();
     let root = tempfile::tempdir().unwrap();
     let descendant = BlockedDescendant::new(root.path()).await;
     let mut runner = Command::new(env::current_exe().unwrap())
-        .args(["--exact", CRASH_TEST])
+        .args(["--ignored", "--exact", CRASH_TEST])
         .env(CRASH_DIRECTORY, root.path())
         .kill_on_drop(true)
         .spawn()
@@ -108,10 +93,9 @@ async fn runner_sigkill_ends_the_approved_scope() {
 }
 
 #[tokio::test]
+#[ignore = "requires writable cgroup v2 delegation with cgroup.kill"]
 async fn shell_exit_ends_the_approved_scope_and_releases_captured_output() {
-    if !needs_scope() {
-        return;
-    }
+    require_scope();
     let root = tempfile::tempdir().unwrap();
     let descendant = BlockedDescendant::new(root.path()).await;
     let finish = r#"read -r line <exit.fifo; printf '%s' "$PREVIEW_TOKEN"; exit 7"#;
@@ -127,10 +111,9 @@ async fn shell_exit_ends_the_approved_scope_and_releases_captured_output() {
 }
 
 #[tokio::test]
+#[ignore = "requires writable cgroup v2 delegation with cgroup.kill"]
 async fn stop_terminates_the_approved_scope() {
-    if !needs_scope() {
-        return;
-    }
+    require_scope();
     let root = tempfile::tempdir().unwrap();
     let descendant = BlockedDescendant::new(root.path()).await;
     let (host, mut backend, mut mcp, _agent) = launch(root.path(), "wait").await;
@@ -147,10 +130,9 @@ async fn stop_terminates_the_approved_scope() {
 }
 
 #[tokio::test]
+#[ignore = "requires writable cgroup v2 delegation with cgroup.kill"]
 async fn a_disconnected_tool_peer_ends_the_approved_scope() {
-    if !needs_scope() {
-        return;
-    }
+    require_scope();
     let root = tempfile::tempdir().unwrap();
     let descendant = BlockedDescendant::new(root.path()).await;
     let (host, _backend, mcp, _agent) = launch(root.path(), "wait").await;
@@ -185,11 +167,8 @@ async fn launch(root: &Path, finish: &str) -> (Host, Receiver, Mcp, AgentPeer) {
         BuiltinEvent::TurnStarted(_)
     ));
     mcp.initialize().await;
-    let descendant = if cfg!(target_os = "linux") {
-        r#"setsid /bin/sh -c 'exec 4<hold.fifo; printf r >&3; read -r line <&4' 3>ready.fifo &"#
-    } else {
-        r#"(exec 4<hold.fifo; printf r >&3; read -r line <&4) 3>ready.fifo &"#
-    };
+    let descendant =
+        r#"setsid /bin/sh -c 'exec 4<hold.fifo; printf r >&3; read -r line <&4' 3>ready.fifo &"#;
     mcp.call(
         2,
         "run_with_secrets",

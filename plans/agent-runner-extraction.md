@@ -1025,7 +1025,10 @@ primary branch and merge back.
 - [ ] Command budget: items 30 and 35.
 - [x] Revocation: items 31 and 32.
       Branch: `calummoore/answers-revocation-2eqk`.
-- [ ] Secrets and tests: items 33, 34, and 36.
+- [x] Secrets and tests: items 33, 34, and 36.
+      On 1 December 2026, chose separate Linux CI invocations for refusal
+      and cleanup because they require different cgroup permissions.
+      Branch: `calummoore/answers-secrets-and-tests-szm4`.
 - [ ] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.
 

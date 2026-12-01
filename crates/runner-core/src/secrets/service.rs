@@ -18,6 +18,7 @@ use crate::error::Error;
 use crate::runtime::Shared;
 use crate::state::Change;
 
+#[cfg(target_os = "linux")]
 use super::process::ApprovedRun;
 use super::registry::{Decision, Session};
 use super::wire::{BackendReply, SecretInput, SecretReply, ToolError, WithoutRun};
@@ -168,20 +169,29 @@ impl Shared {
                 .register_secret(value)
                 .or(Err(ToolError::Unavailable))?;
         }
-        let directory = self
-            .settings
-            .roots
-            .first()
-            .ok_or(ToolError::Unavailable)?
-            .path
-            .clone();
-        let run = ApprovedRun {
-            command: input.command,
-            directory,
-            environment,
-            values,
+        #[cfg(target_os = "linux")]
+        let result = {
+            let directory = self
+                .settings
+                .roots
+                .first()
+                .ok_or(ToolError::Unavailable)?
+                .path
+                .clone();
+            let run = ApprovedRun {
+                command: input.command,
+                directory,
+                environment,
+                values,
+            };
+            self.tools.process.run(run, filter, session).await
         };
-        match self.tools.process.run(run, filter, session).await {
+        #[cfg(not(target_os = "linux"))]
+        let result = {
+            let _ = environment;
+            session.start_command(|| Err(ToolError::ScopeUnavailable))
+        };
+        match result {
             Err(ToolError::TurnEnded) => Ok(expired()),
             result => result.map(SecretReply::Ran),
         }

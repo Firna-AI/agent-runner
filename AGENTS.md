@@ -24,6 +24,10 @@ Use the shared `futex-ai/skills` for general engineering procedures.
 ## CI
 
 - CI runs `cargo xtask check` on pull requests and pushes to `main`.
+- CI tests approved-command refusal outside delegation and runs the
+  ignored containment and output tests in a `systemd-run --user --scope`
+  with `Delegate=yes`. The delegated step requires writable cgroup v2
+  delegation with `cgroup.kill`.
 - Agent merges: off
 
 ## Repository rules

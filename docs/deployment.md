@@ -82,8 +82,9 @@ WantedBy=multi-user.target
 `OOMPolicy=continue` lets the unit continue if the kernel kills one of its
 processes for lack of memory. `KillMode=control-group` includes remaining
 child processes when systemd stops the service.
-`Delegate=yes` gives approved secret commands individual cgroups. The
-host needs cgroup v2 with `cgroup.kill`. See [Secrets](secrets.md#the-run).
+Approved secret commands require a Linux host with cgroup v2 and
+`cgroup.kill`. `Delegate=yes` lets the runner create a cgroup for each
+command. [Approved secret commands](secrets.md#the-run)
 
 ## Self-update
 

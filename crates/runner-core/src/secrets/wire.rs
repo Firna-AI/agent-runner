@@ -111,9 +111,15 @@ pub(super) enum ToolError {
     TooLarge,
     #[error("[runner-core/mcp] the approved command could not run")]
     RunFailed,
-    #[cfg(target_os = "linux")]
-    #[error(
-        "[runner-core/mcp] approved commands require writable cgroup v2 delegation with cgroup.kill"
+    #[cfg_attr(
+        target_os = "linux",
+        error(
+            "[runner-core/mcp] approved commands require writable cgroup v2 delegation with cgroup.kill"
+        )
+    )]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        error("[runner-core/mcp] approved commands with secrets are unavailable on this platform")
     )]
     ScopeUnavailable,
     #[error("[runner-core/mcp] the runner could not handle the request")]

@@ -7,7 +7,7 @@ use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::ids::{CommandId, SecretName};
 use runner_core::protocol::sensitive::SensitiveString;
-use runner_core::{MemoryDisk, Services};
+use runner_core::{Disk, MemoryDisk, Services};
 use runner_receiver::MemoryStore;
 use serde_json::json;
 
@@ -22,9 +22,10 @@ use super::client::Mcp;
 )]
 async fn an_approved_command_is_refused_without_an_enforceable_scope() {
     let root = tempfile::tempdir().unwrap();
+    let disk = Arc::new(MemoryDisk::default());
     let (driver, mut starts) = ScriptedDriver::new();
     let host = Host::configured(
-        Arc::new(MemoryDisk::default()),
+        disk.clone(),
         Services {
             driver,
             ..Services::default()
@@ -55,12 +56,13 @@ async fn an_approved_command_is_refused_without_an_enforceable_scope() {
     let BuiltinEvent::SecretRequest(request) = event(&mut backend).await else {
         panic!("expected an approval request");
     };
+    let secret = "example-preview-secret";
     bounded(backend.commands().grant_secrets(
         CommandId::new("approve-no-scope").unwrap(),
         &request,
         BTreeMap::from([(
             SecretName::new("PREVIEW_TOKEN").unwrap(),
-            SensitiveString::new("example-preview-secret"),
+            SensitiveString::new(secret),
         )]),
     ))
     .await
@@ -75,6 +77,9 @@ async fn an_approved_command_is_refused_without_an_enforceable_scope() {
         "[runner-core/mcp] approved commands with secrets are unavailable on this platform";
     assert_eq!(reply["result"]["content"][0]["text"], expected);
     assert!(!root.path().join("ran").exists());
+    let saved = String::from_utf8(disk.load().await.unwrap().unwrap()).unwrap();
+    assert!(!saved.contains(secret));
+    assert!(!saved.contains(mcp.key.expose()));
     mcp.close().await;
     host.shutdown().await;
 }

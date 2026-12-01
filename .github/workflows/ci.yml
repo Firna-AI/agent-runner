@@ -35,7 +35,8 @@ jobs:
         run: cargo xtask check
 
       - name: Approved command refusal without delegation
-        run: cargo test --locked -p runner-core --test runner scenarios::secrets::refusal:: -- --ignored
+        run: |
+          cargo test --locked -p runner-core --test runner scenarios::secrets::refusal:: -- --ignored
 
       - name: Approved commands with cgroup delegation
         run: |

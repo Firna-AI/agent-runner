@@ -142,8 +142,27 @@ async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
 
     peer.send_bytes(br#"{"type":"command.budget","commands":0,"notices":1}"#)
         .await;
+    peer.send(&envelope(&hello, 3, BuiltinEvent::RunnerReady))
+        .await;
+    delivery(&mut receiver).await;
+    peer.confirm(&hello, 3).await;
+
+    let later = app_note("later-note");
+    let mut awaiting_later = pin!(sender.send(later.clone()));
+    assert_eq!(
+        awaiting_later
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending,
+        "the later note overtook the note already waiting for credit"
+    );
     bounded(awaiting_notice).await.unwrap();
     assert_eq!(peer.read().await, Some(Message::Command(notice)));
+
+    peer.send_bytes(br#"{"type":"command.budget","commands":0,"notices":1}"#)
+        .await;
+    bounded(awaiting_later).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(later)));
 
     peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
         .await;

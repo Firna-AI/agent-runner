@@ -5,16 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use runner_protocol::commands::{BuiltinCommand, Command};
-use runner_protocol::ids::{CommandId, ThreadId, TurnId};
-use runner_protocol::sensitive::SensitiveString;
+use runner_protocol::credentials::TurnCredential;
+use runner_protocol::ids::{CommandId, MessageId, ThreadId, TurnId};
 use runner_protocol::turn_events::TurnContext;
-use runner_protocol::turns::{TurnCommand, TurnControl};
+use runner_protocol::turns::{Agent, McpServer, TurnCommand, TurnControl};
 use tokio::sync::watch;
 
 use crate::error::Error;
 use crate::link::{IncomingCommand, command_id};
 
 use super::Shared;
+use super::revocation::bearer;
+
+const MIN_MCP_SECRET_SCALARS: usize = 8;
 
 type TurnKey = (ThreadId, TurnId);
 
@@ -36,8 +39,10 @@ struct TrackedTurn {
 
 pub(super) struct PendingTurn {
     queued: usize,
-    gateway: String,
-    token: SensitiveString,
+    command_id: CommandId,
+    message_id: MessageId,
+    agent: Agent,
+    credential: TurnCredential,
     _turn_pin: Arc<()>,
 }
 
@@ -77,6 +82,28 @@ impl Shared {
         }
         Ok(true)
     }
+
+    fn register_turn_secrets(&self, command: &TurnCommand) -> Result<(), Error> {
+        let filter = &self.services.filter;
+        filter.register_token(&command.credential.token)?;
+        for server in command
+            .mcp_servers
+            .iter()
+            .flatten()
+            .map(|(_, server)| server)
+        {
+            let secrets = match server {
+                McpServer::Stdio { env, .. } => env,
+                McpServer::Http { headers, .. } => headers,
+            };
+            for value in secrets.values() {
+                if value.expose().chars().count() >= MIN_MCP_SECRET_SCALARS {
+                    filter.register_secret(value)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Commands {
@@ -94,8 +121,10 @@ impl Commands {
         });
         let pending = turn.pending.get_or_insert_with(|| PendingTurn {
             queued: 0,
-            gateway: command.credential.gateway_url.clone(),
-            token: command.credential.token.clone(),
+            command_id: command.command_id.clone(),
+            message_id: command.message.id.clone(),
+            agent: command.choice.agent,
+            credential: command.credential.clone(),
             _turn_pin: turn_pin,
         });
         pending.queued += 1;
@@ -197,14 +226,20 @@ impl Commands {
 
 impl PendingTurn {
     pub(super) async fn finish(self, shared: &Shared, turn: TurnContext) -> Result<(), Error> {
-        if shared.check_turn(&turn).is_err()
-            || shared.read_only(&turn.thread_id).await?
-            || !shared.check_end_identity(&turn).await?
+        if shared
+            .admit_turn(
+                &turn,
+                &self.command_id,
+                &self.message_id,
+                self.agent,
+                &self.credential,
+            )
+            .await?
         {
-            return Ok(());
+            shared
+                .finish_pending_stop(turn, bearer(&self.credential))
+                .await?;
         }
-        shared
-            .finish_pending_stop(turn, (&self.gateway, &self.token))
-            .await
+        Ok(())
     }
 }

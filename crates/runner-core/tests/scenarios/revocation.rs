@@ -2,11 +2,14 @@
 
 use std::sync::Arc;
 
+use runner_core::protocol::codec::Message;
 use runner_core::protocol::commands::BuiltinCommand;
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::ids::MessageId;
 use runner_core::protocol::sensitive::SensitiveString;
+use runner_core::protocol::stop::{StopCancel, StopCancelResult};
 use runner_core::protocol::turn_events::TurnEndState;
+use runner_core::protocol::wire::PositiveCount;
 use runner_core::revocation::{Revoker, Unavailable};
 use runner_core::{AgentError, AgentEvent, MemoryDisk, Services, async_trait};
 use runner_receiver::MemoryStore;
@@ -14,9 +17,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use crate::support::{
-    Host, ScriptedDriver, TOKEN, begin_stdio, bounded, builtin, control, event, ready, send,
-    send_line, turn,
+    Host, ScriptedDriver, TOKEN, begin_stdio, bounded, builtin, control, event, read, ready, send,
+    send_line, send_raw, send_wire, turn,
 };
+
+use super::file_pressure::{HeldFiles, upload};
 
 const GATEWAY: &str = "https://gateway.example/v1/model/codex";
 
@@ -114,6 +119,58 @@ async fn each_terminal_outcome_attempts_revocation_before_publishing_the_end() {
 #[tokio::test]
 async fn a_turn_without_a_revoke_path_does_not_start() {
     assert_gateway_refusal("http://gateway.example/model", None, false).await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_an_acknowledged_pending_turn_with_an_invalid_gateway() {
+    let files = Arc::new(HeldFiles::default());
+    let (calls, mut received) = mpsc::unbounded_channel();
+    let (driver, mut starts) = ScriptedDriver::new();
+    let host = Host::configured(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            files: files.clone(),
+            turn_revoker: Some(Arc::new(Calls(calls))),
+            ..Services::default()
+        },
+        |settings| settings.files.context_folder = true,
+    );
+    let (reader, mut writer) = begin_stdio(&host).await;
+    send_raw(&mut writer, upload("thread")).await;
+    bounded(files.entered.notified()).await;
+    let mut target = turn("thread", "invalid-gateway");
+    target.credential.gateway_url = "https://gateway.example/unsupported".into();
+    send_raw(&mut writer, BuiltinCommand::Turn(Box::new(target.clone()))).await;
+    send_wire(
+        &mut writer,
+        Message::StopCancel(StopCancel {
+            request: PositiveCount::ONE,
+            stop: control("stop", &target),
+        }),
+    )
+    .await;
+    assert_eq!(
+        read(&*reader).await,
+        Some(Message::StopCancelResult(StopCancelResult {
+            request: PositiveCount::ONE,
+            known: true,
+        }))
+    );
+
+    writer.shutdown().await.unwrap();
+    let end = builtin(&*reader).await;
+    assert!(
+        matches!(&end, BuiltinEvent::TurnFailed(end)
+            if end.error.code.as_str() == "invalid_command"
+                && end.turn.thread_id == target.thread_id && end.turn.turn_id == target.turn_id
+                && end.user_message_ids == [target.message.id]),
+        "expected invalid_command at shutdown, got {end:?}"
+    );
+    assert_eq!(read(&*reader).await, None);
+    host.wait().await;
+    assert_eq!(received.try_recv().ok(), None);
+    assert!(starts.try_recv().is_err());
 }
 
 #[tokio::test]

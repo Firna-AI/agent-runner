@@ -14,7 +14,7 @@ use crate::error::Error;
 use crate::runtime::Shared;
 use crate::services::{Connected, Connector};
 
-use super::command::{IncomingCommand, QueuedCommand, repair_frame};
+use super::command::{QueuedCommand, repair_frame};
 use super::command_budget::CommandBudget;
 use super::negotiation::{Negotiated, PendingReply, Scope};
 use super::recoverable;
@@ -202,17 +202,8 @@ impl Link {
                     if self.engine.is_closed() {
                         return pending().await;
                     }
-                    let command = IncomingCommand::from_frame(&frame, message);
-                    let class = command
-                        .budget_class()
-                        .map(|class| negotiated.command_class(class));
-                    let permit = self
-                        .command_budget
-                        .admit(class, class.is_some_and(|class| negotiated.renews(class)))?;
-                    if self.shared.receive_command(&command)? {
-                        let inbound = command.enqueue(&self.shared.journal, negotiated, permit)?;
-                        let _ = self.engine.send(inbound);
-                    }
+                    self.receive_command(transport, negotiated, &frame, message)
+                        .await?;
                 }
             }
         }

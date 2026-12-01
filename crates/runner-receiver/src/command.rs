@@ -8,9 +8,11 @@ use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::files::reports::RefreshReport;
 use runner_protocol::handshake::{Capability, KnownCapability};
 use runner_protocol::ids::{NoticeId, ThreadId, TurnId};
+use runner_protocol::stop::StopCancel;
+use runner_protocol::turn_events::TurnContext;
 
-use crate::connection::Connection;
-use crate::error::Error;
+use crate::connection::{Connection, ThreadCommands};
+use crate::error::{Error, StoreError};
 
 /// The information needed to prepare a thread command for sending.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +21,8 @@ pub struct ThreadCommand {
     pub thread_id: ThreadId,
     /// The turn identity to register for a `turn` or `stop` command.
     pub register_turn: Option<TurnId>,
+    /// Look up the target without registering a missing turn.
+    pub check_turn_only: bool,
     /// The notes in this command, in send order.
     pub notice_ids: Vec<NoticeId>,
 }
@@ -35,6 +39,8 @@ pub enum CommandPreparation {
     ReadOnlyThread,
     /// The target of `turn` or `stop` already has a stored end.
     TurnEnded,
+    /// A lookup without registration found no turn identity.
+    TurnUnknown,
 }
 
 /// A cloneable handle for sending commands while its receiver is connected.
@@ -42,8 +48,8 @@ pub enum CommandPreparation {
 pub struct CommandSender(pub(crate) Weak<Connection>);
 
 impl CommandSender {
-    /// Send and flush one typed command. `turn` and `stop` record the target
-    /// identity first, so a runner reply can be recognized as soon as it arrives.
+    /// Send one typed command. A `turn` or a `stop` that creates a record
+    /// registers the identity before its frames can cause numbered events.
     /// Both commands return `Error::TurnEnded` after the end is stored.
     /// Omit notes with stored receipts and skip sending an empty `notice`.
     pub async fn send(&self, command: Command) -> Result<(), Error> {
@@ -54,7 +60,12 @@ impl CommandSender {
 
 async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     let stop = matches!(&command, Command::Builtin(BuiltinCommand::Stop(_)));
-    let class = command.budget_class();
+    let stop_cancel = stop && connection.stop_cancel();
+    let class = if stop && !stop_cancel {
+        None
+    } else {
+        command.budget_class()
+    };
     let separate_notice =
         command.uses_notice_budget() && connection.welcome.notice_budget.is_some();
     let target = match &command {
@@ -107,6 +118,9 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     {
         return Err(Error::CommandEncoding(source));
     }
+    if stop_cancel && cancel_known_turn(connection, &locks, &target).await? {
+        return Ok(());
+    }
     let permit = if separate_notice {
         notice_permit
     } else {
@@ -127,23 +141,9 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     } else {
         None
     };
-    let read_notice_ids = match connection
-        .store
-        .prepare_command(
-            &connection.hello.runner_id,
-            &connection.hello.stream_id,
-            &target,
-        )
-        .await
-    {
-        Ok(CommandPreparation::Ready { read_notice_ids }) => read_notice_ids,
-        Ok(CommandPreparation::ReadOnlyThread) => return Err(Error::ReadOnlyThread),
-        Ok(CommandPreparation::TurnEnded) => return Err(Error::TurnEnded),
-        Err(source) => {
-            connection.close();
-            return Err(Error::Store(source));
-        }
-    };
+    let read_notice_ids = prepare(connection, &target)
+        .await?
+        .ok_or(Error::Store(StoreError))?;
     match &mut message {
         Message::Command(Command::Builtin(BuiltinCommand::Turn(turn))) => {
             if let Some(notices) = &mut turn.notices {
@@ -161,6 +161,62 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
         _ => {}
     }
     connection.send_reserved(&message, permit).await
+}
+
+async fn cancel_known_turn(
+    connection: &Connection,
+    locks: &ThreadCommands,
+    target: &ThreadCommand,
+) -> Result<bool, Error> {
+    let lookup = ThreadCommand {
+        check_turn_only: true,
+        ..target.clone()
+    };
+    let request = {
+        let _ends = locks.ends.read().await;
+        if prepare(connection, &lookup).await?.is_none() {
+            return Ok(false);
+        }
+        let _resend = connection.track_resend().await;
+        let request = connection.stop_requests.begin()?;
+        let cancel = StopCancel {
+            request: request.number,
+            turn: TurnContext {
+                thread_id: target.thread_id.clone(),
+                turn_id: target
+                    .register_turn
+                    .clone()
+                    .ok_or(Error::Store(StoreError))?,
+            },
+        };
+        connection.send(&Message::StopCancel(cancel)).await?;
+        request
+    };
+    request.known().await
+}
+
+async fn prepare(
+    connection: &Connection,
+    target: &ThreadCommand,
+) -> Result<Option<BTreeSet<NoticeId>>, Error> {
+    match connection
+        .store
+        .prepare_command(
+            &connection.hello.runner_id,
+            &connection.hello.stream_id,
+            target,
+        )
+        .await
+    {
+        Ok(CommandPreparation::Ready { read_notice_ids }) => Ok(Some(read_notice_ids)),
+        Ok(CommandPreparation::ReadOnlyThread) => Err(Error::ReadOnlyThread),
+        Ok(CommandPreparation::TurnEnded) => Err(Error::TurnEnded),
+        Ok(CommandPreparation::TurnUnknown) => Ok(None),
+        Err(source) => {
+            connection.close();
+            Err(Error::Store(source))
+        }
+    }
 }
 
 fn thread_target(command: &BuiltinCommand) -> Option<ThreadCommand> {
@@ -181,6 +237,7 @@ fn thread_target(command: &BuiltinCommand) -> Option<ThreadCommand> {
     Some(ThreadCommand {
         thread_id: thread.clone(),
         register_turn: turn.cloned(),
+        check_turn_only: false,
         notice_ids: notes.iter().map(|note| note.id.clone()).collect(),
     })
 }

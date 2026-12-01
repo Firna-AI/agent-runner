@@ -1010,11 +1010,22 @@ Depends on: 18
 Apply the answers of 1 December 2026. Three workspaces branch from the
 primary branch and merge back.
 
-- [ ] Command budget: items 30 and 35.
+- [x] Command budget: items 30 and 35.
+      Branch: `calummoore/answers-command-budget-oqjg`.
 - [ ] Revocation: items 31 and 32.
 - [ ] Secrets and tests: items 33, 34, and 36.
 - [ ] Review the merged answers with the `implementation-review` skill,
       and apply the fix rule.
+
+Command budget design calls, 1 December 2026:
+
+- The runner answers a connection-local cancellation request for a
+  registered Stop target. A connection can drop before receiving a turn.
+  The answer lets the backend choose the ordinary path only when needed.
+- The separate note allowance holds 32 `notice` commands across threads.
+  Notes sent with a `turn` and report repairs use ordinary slots.
+- A notice waiting for its allowance has its own send order. It can wait
+  without blocking a user message for the same turn.
 
 ## Milestone 17: Verification, commit, review, and pull request
 

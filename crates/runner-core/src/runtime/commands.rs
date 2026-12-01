@@ -181,19 +181,15 @@ impl Engine {
             return Ok(());
         }
         if self.shared.read_only(&turn.thread_id).await? {
-            self.shared.commands.resolved(&turn)?;
             return self
                 .shared
                 .read_only_warning(Some(command.command_id))
                 .await;
         }
         if !self.shared.check_end_identity(&turn).await? {
-            return self.shared.commands.resolved(&turn);
+            return Ok(());
         }
-        self.shared
-            .finish(turn.clone(), End::Stopped, None, None)
-            .await?;
-        self.shared.commands.resolved(&turn)
+        self.shared.finish(turn, End::Stopped, None, None).await
     }
 
     pub(super) async fn steer(

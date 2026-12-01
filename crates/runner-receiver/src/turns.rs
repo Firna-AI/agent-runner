@@ -8,6 +8,8 @@ use runner_protocol::refusals::RefusalReason;
 use runner_protocol::turn_events::{ThreadStarted, TurnContext};
 use serde::{Deserialize, Serialize};
 
+use crate::command::{CommandPreparation, ThreadCommand};
+
 /// The last lifecycle state recorded for a known turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TurnStatus {
@@ -20,6 +22,32 @@ pub enum TurnStatus {
 }
 
 pub(crate) type Turns = BTreeMap<ThreadId, BTreeMap<TurnId, TurnStatus>>;
+
+pub(crate) fn prepare_turn(
+    turns: &mut Turns,
+    command: &ThreadCommand,
+) -> Option<CommandPreparation> {
+    let turn = command.register_turn.as_ref()?;
+    let status = if command.check_turn_only {
+        turns
+            .get(&command.thread_id)
+            .and_then(|turns| turns.get(turn))
+            .copied()
+    } else {
+        Some(
+            *turns
+                .entry(command.thread_id.clone())
+                .or_default()
+                .entry(turn.clone())
+                .or_insert(TurnStatus::Sent),
+        )
+    };
+    match status {
+        Some(TurnStatus::Ended) => Some(CommandPreparation::TurnEnded),
+        None => Some(CommandPreparation::TurnUnknown),
+        _ => None,
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct ChildThreads(Turns);

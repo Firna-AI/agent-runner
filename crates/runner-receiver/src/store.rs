@@ -19,7 +19,7 @@ use crate::event_hints::EventHints;
 use crate::incoming::{IncomingEvent, Payload};
 use crate::reports::Reports;
 use crate::tool_parts::ToolAssembly;
-use crate::turns::{ChildThreads, TurnStatus, Turns};
+use crate::turns::{ChildThreads, TurnStatus, Turns, prepare_turn};
 
 /// Storage owned by the backend. All operations are scoped to an authenticated runner.
 #[cfg_attr(test, unimock::unimock(api = StoreMock))]
@@ -34,6 +34,7 @@ pub trait RunnerStore: Send + Sync {
 
     /// Check that the target is writable and its turn has no stored end.
     /// Register a new turn identity if needed, and preserve existing turn state.
+    /// If asked to check only, return `TurnUnknown` for a missing turn without registering it.
     /// Return the command's note IDs that already have a committed read receipt
     /// for this runner and thread, including receipts from earlier streams.
     /// Calls for different threads must be able to proceed independently.
@@ -128,16 +129,8 @@ impl RunnerState {
         {
             return CommandPreparation::ReadOnlyThread;
         }
-        if let Some(turn) = &command.register_turn {
-            let status = self
-                .turns
-                .entry(command.thread_id.clone())
-                .or_default()
-                .entry(turn.clone())
-                .or_insert(TurnStatus::Sent);
-            if *status == TurnStatus::Ended {
-                return CommandPreparation::TurnEnded;
-            }
+        if let Some(refusal) = prepare_turn(&mut self.turns, command) {
+            return refusal;
         }
         let read_notice_ids = self
             .read_notices

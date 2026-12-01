@@ -10,6 +10,7 @@ use runner_receiver::protocol::backend_tools::ToolResult;
 use runner_receiver::protocol::codec::Message;
 use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_receiver::protocol::events::BuiltinEvent;
+use runner_receiver::protocol::handshake::{Capability, KnownCapability};
 use runner_receiver::protocol::ids::{
     CallId, CommandId, NoticeId, RequestId, SecretName, ThreadId, TurnId,
 };
@@ -20,35 +21,49 @@ use runner_receiver::{MemoryStore, Receiver};
 
 use crate::support::{Accept, bounded, delivery, envelope, hello, pipe};
 
+use super::super::turns::{register, turn};
+use super::stop::answer_cancel;
+
 #[tokio::test]
 async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
-    let hello = hello();
+    let mut hello = hello();
+    hello
+        .capabilities
+        .push(Capability::Known(KnownCapability::StopCancel));
     let (transport, mut peer) = pipe();
     let mut offer = serde_json::to_value(Message::Hello(hello.clone())).unwrap();
-    offer["commandBudget"] = 0.into();
-    offer["noticeBudget"] = 0.into();
+    offer["commandBudget"] = 1.into();
+    offer["noticeBudget"] = 1.into();
     peer.send_bytes(&serde_json::to_vec(&offer).unwrap()).await;
     let mut receiver = Receiver::accept(transport, None, Arc::new(MemoryStore::default()), &Accept)
         .await
         .unwrap();
     assert!(matches!(peer.read().await, Some(Message::Welcome(welcome))
-        if welcome.command_budget.map(|count| count.get()) == Some(0)));
+        if welcome.command_budget.map(|count| count.get()) == Some(1)));
 
     assert_eq!(
         serde_json::to_value(receiver.welcome()).unwrap()["noticeBudget"],
-        0
+        1
     );
-
+    let pending = turn("thread", "turn");
+    register(&receiver, &peer, &pending).await;
     let sender = receiver.commands();
-    let notice = Command::Builtin(BuiltinCommand::Notice(NoticeCommand {
-        command_id: CommandId::new("note").unwrap(),
-        thread_id: ThreadId::new("thread").unwrap(),
-        turn_id: TurnId::new("turn").unwrap(),
-        notices: vec![Notice {
-            id: NoticeId::new("note").unwrap(),
-            text: "App note".to_owned(),
-        }],
-    }));
+    let app_note = |id| {
+        Command::Builtin(BuiltinCommand::Notice(NoticeCommand {
+            command_id: CommandId::new(id).unwrap(),
+            thread_id: pending.thread_id.clone(),
+            turn_id: pending.turn_id.clone(),
+            notices: vec![Notice {
+                id: NoticeId::new(id).unwrap(),
+                text: "App note".to_owned(),
+            }],
+        }))
+    };
+    let first = app_note("first-note");
+    bounded(sender.send(first.clone())).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(first)));
+
+    let notice = app_note("next-note");
     let mut awaiting_notice = pin!(sender.send(notice.clone()));
     assert!(
         awaiting_notice
@@ -71,8 +86,15 @@ async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
         thread_id: ThreadId::new("thread").unwrap(),
         turn_id: TurnId::new("turn").unwrap(),
     }));
-    bounded(sender.send(stop.clone())).await.unwrap();
-    assert_eq!(peer.read().await, Some(Message::Command(stop)));
+    let mut cancelling = pin!(sender.send(stop));
+    assert!(
+        cancelling
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    answer_cancel(&mut peer, &pending, true).await;
+    bounded(cancelling).await.unwrap();
 
     peer.send_event_json(
         &hello,

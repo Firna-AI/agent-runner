@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 
 use runner_protocol::codec::Message;
 use runner_protocol::command_budget::{CommandBudget, CommandClass};
-use runner_protocol::handshake::{Hello, Welcome};
+use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
 use runner_protocol::ids::ThreadId;
 use runner_protocol::wire::Count;
 use runner_transport::{Frame, Transport, error};
@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::budget::{Budget, Permit};
 use crate::error::Error;
+use crate::stop::StopRequests;
 use crate::store::RunnerStore;
 
 pub(crate) struct Connection {
@@ -22,6 +23,7 @@ pub(crate) struct Connection {
     command_order: Mutex<BTreeMap<ThreadId, Weak<ThreadCommands>>>,
     pending_resends: Mutex<Vec<watch::Receiver<()>>>,
     budget: Budget,
+    pub(crate) stop_requests: StopRequests,
     pub(crate) store: Arc<dyn RunnerStore>,
     pub(crate) hello: Arc<Hello>,
     pub(crate) welcome: Arc<Welcome>,
@@ -48,6 +50,7 @@ impl Connection {
             command_order: Mutex::default(),
             pending_resends: Mutex::default(),
             budget: Budget::new(welcome.command_budget, welcome.notice_budget),
+            stop_requests: StopRequests::default(),
             store,
             hello,
             welcome,
@@ -56,6 +59,12 @@ impl Connection {
 
     pub(crate) fn close(&self) {
         self.closed.send_replace(true);
+    }
+
+    pub(crate) fn stop_cancel(&self) -> bool {
+        self.welcome
+            .capabilities
+            .contains(&Capability::Known(KnownCapability::StopCancel))
     }
 
     pub(crate) async fn thread_commands(&self, thread: &ThreadId) -> Arc<ThreadCommands> {

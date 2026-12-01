@@ -25,8 +25,9 @@ while reading notifications.
 The receiver tracks ordinary commands and app notes separately when both
 allowances are active. Automatic report repairs use ordinary slots.
 `CommandSender::send` can wait for a grant. Continue calling
-`Receiver::next` while a send is pending. The backend can send Stop and
-replies to runner tool calls and secret requests while it waits for a grant.
+`Receiver::next` while a send is pending. A Stop for a pending or running
+turn can go through while both allowances are empty. Replies to runner
+tool calls and secret requests can also go through.
 [Command budget](../../docs/protocol.md#command-budget)
 
 Advertise backend tools in `WelcomeOptions::tools`. Handle committed
@@ -45,6 +46,9 @@ identifies the first end, including one recorded by a refusal.
 `CommandSender::send` returns `Error::TurnEnded` for a `turn` or `stop`
 whose end the backend already stored. A `RunnerStore` reports this outcome
 from `prepare_command` using `CommandPreparation::TurnEnded`.
+For a Stop lookup with `check_turn_only`, `prepare_command` returns
+`CommandPreparation::TurnUnknown` if the turn is missing. This lookup
+leaves the store unchanged.
 `prepare_command` also returns note IDs already covered by committed
 `notice.read` receipts. The sender omits those notes and skips a `notice`
 whose notes are all read.

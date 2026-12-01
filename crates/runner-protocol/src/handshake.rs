@@ -41,6 +41,8 @@ pub enum KnownCapability {
     Ports,
     /// The runner can send skill reports and answer skill reads.
     Skills,
+    /// The runner accepts connection-local Stop cancellation requests.
+    StopCancel,
     /// The runner accepts on-demand update checks.
     Update,
 }

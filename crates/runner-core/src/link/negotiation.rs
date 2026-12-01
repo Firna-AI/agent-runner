@@ -96,6 +96,10 @@ impl Negotiated {
         }
     }
 
+    pub(super) fn stop_cancel(&self) -> bool {
+        self.capabilities.contains(&KnownCapability::StopCancel)
+    }
+
     pub(crate) fn active(&self, name: &str) -> bool {
         self.extensions
             .iter()

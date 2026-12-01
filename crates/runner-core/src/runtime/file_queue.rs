@@ -7,9 +7,8 @@ use std::future::pending;
 use std::sync::Arc;
 
 use runner_protocol::commands::BuiltinCommand;
-use runner_protocol::ids::{ThreadId, TurnId};
+use runner_protocol::ids::ThreadId;
 use runner_protocol::turn_events::TurnContext;
-use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::error::Error;
@@ -19,7 +18,7 @@ use crate::link::{CommandPermit, Negotiated, QueuedCommand};
 use super::Shared;
 use super::engine::Engine;
 use super::file_input::ReservedMessage;
-use super::turn::stopped;
+use super::turn::until_stopped;
 use super::update_jobs::ServiceJobs;
 
 use self::input::Input;
@@ -41,7 +40,6 @@ pub(super) struct FileQueue {
 #[derive(Default)]
 struct PendingThread {
     commands: VecDeque<Input>,
-    lookup: Option<(TurnId, oneshot::Sender<()>)>,
 }
 
 pub(super) struct Completed {
@@ -63,6 +61,7 @@ impl Engine {
                 negotiated,
                 reservation: None,
                 permit: command.permit,
+                pending_stop: command.pending_stop,
             },
             jobs,
         )
@@ -142,16 +141,6 @@ impl FileQueue {
     }
 
     fn route(&mut self, shared: &Arc<Shared>, input: Input) -> Option<Input> {
-        if let Some(BuiltinCommand::Stop(stop)) = input.builtin()
-            && let Some(thread) = self.waiting.get_mut(&stop.thread_id)
-            && thread
-                .lookup
-                .as_ref()
-                .is_some_and(|(turn, _)| turn == &stop.turn_id)
-            && let Some((_, cancel)) = thread.lookup.take()
-        {
-            let _ = cancel.send(());
-        }
         let Some(thread) = input.thread().cloned() else {
             return Some(input);
         };
@@ -196,38 +185,32 @@ impl FileQueue {
     }
 
     fn resolve(&mut self, shared: Arc<Shared>, thread: ThreadId, input: Input) {
-        let (cancel, cancelled) = oneshot::channel();
         let turn = match input.builtin() {
             Some(BuiltinCommand::Turn(command)) => command.turn_id.clone(),
             Some(BuiltinCommand::Message(command)) => command.turn_id.clone(),
             _ => return,
         };
-        self.waiting.insert(
-            thread.clone(),
-            PendingThread {
-                commands: VecDeque::new(),
-                lookup: Some((turn.clone(), cancel)),
-            },
-        );
+        self.waiting
+            .insert(thread.clone(), PendingThread::default());
         self.running.spawn(async move {
             let context = TurnContext {
                 thread_id: thread.clone(),
                 turn_id: turn,
             };
-            let mut stop = input
-                .reservation
+            let stop = input
+                .pending_stop
                 .as_ref()
-                .map(|reserved| reserved.stop.clone());
-            let attachments = tokio::select! {
-                biased;
-                _ = cancelled => None,
-                _ = async {
-                    match &mut stop {
-                        Some(stop) => stopped(stop).await,
-                        None => pending().await,
-                    }
-                } => None,
-                attachments = input.resolve(&shared, &context) => attachments,
+                .map(|stop| stop.subscribe())
+                .or_else(|| {
+                    input
+                        .reservation
+                        .as_ref()
+                        .map(|reserved| reserved.stop.clone())
+                });
+            let lookup = input.resolve(&shared, &context);
+            let attachments = match stop {
+                Some(stop) => until_stopped(&stop, lookup).await.flatten(),
+                None => lookup.await,
             };
             Ok(Completed {
                 thread,

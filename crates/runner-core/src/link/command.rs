@@ -9,16 +9,19 @@ use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
 use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::sensitive::SensitiveString;
+use runner_protocol::stop::StopCancelResult;
 use runner_protocol::turn_events::TurnContext;
-use runner_transport::Frame;
+use runner_protocol::turns::TurnControl;
+use runner_transport::{Frame, Transport};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::error::Error;
+use crate::runtime::{Receipt, StopSignal};
 use crate::state::{GuardKey, Journal};
 
 use super::command_budget::CommandPermit;
-use super::{Inbound, Negotiated};
+use super::{Inbound, Link, Negotiated};
 
 pub(crate) enum IncomingCommand {
     Valid(Box<Command>),
@@ -37,6 +40,7 @@ pub(crate) struct QueuedCommand {
     pub(crate) input: IncomingCommand,
     pub(crate) guards: Vec<Arc<()>>,
     pub(crate) permit: CommandPermit,
+    pub(crate) pending_stop: Option<StopSignal>,
 }
 
 #[derive(Deserialize)]
@@ -64,11 +68,20 @@ struct GatewayHint {
 }
 
 impl IncomingCommand {
-    pub(super) fn budget_class(&self) -> Option<CommandClass> {
+    fn budget_class(&self) -> Option<CommandClass> {
         match self {
             Self::Valid(command) => command.budget_class(),
             Self::MalformedTurn(_) | Self::Invalid => Some(CommandClass::Ordinary),
         }
+    }
+
+    fn stop(&self) -> Option<&TurnControl> {
+        if let Self::Valid(command) = self
+            && let Command::Builtin(BuiltinCommand::Stop(stop)) = &**command
+        {
+            return Some(stop);
+        }
+        None
     }
 
     pub(crate) fn from_frame(
@@ -82,11 +95,12 @@ impl IncomingCommand {
         }
     }
 
-    pub(super) fn enqueue(
+    fn enqueue(
         self,
         journal: &Journal,
         negotiated: &Arc<Negotiated>,
         permit: CommandPermit,
+        pending_stop: Option<StopSignal>,
     ) -> Result<Inbound, Error> {
         let mut keys = Vec::new();
         match &self {
@@ -123,9 +137,59 @@ impl IncomingCommand {
                 input: self,
                 guards,
                 permit,
+                pending_stop,
             },
             negotiated.clone(),
         ))
+    }
+}
+
+impl Link {
+    pub(super) async fn receive_command(
+        &self,
+        transport: &dyn Transport,
+        negotiated: &Arc<Negotiated>,
+        frame: &Frame,
+        message: Result<Message, runner_transport::error::Error>,
+    ) -> Result<(), Error> {
+        if let Ok(Message::StopCancel(cancel)) = &message
+            && negotiated.stop_cancel()
+        {
+            let known = self.shared.commands.cancel(&cancel.turn)?;
+            let result = StopCancelResult {
+                request: cancel.request,
+                known,
+            };
+            transport.send(&Message::StopCancelResult(result)).await?;
+            return Ok(());
+        }
+
+        let command = IncomingCommand::from_frame(frame, message);
+        let stop = command.stop();
+        let charged_stop = negotiated.renews_commands && negotiated.stop_cancel();
+        if !charged_stop
+            && let Some(stop) = stop
+            && self.shared.commands.stop(stop)?
+        {
+            return Ok(());
+        }
+        let class = command
+            .budget_class()
+            .map(|class| negotiated.command_class(class));
+        let renews =
+            (stop.is_none() || charged_stop) && class.is_some_and(|class| negotiated.renews(class));
+        let permit = self.command_budget.admit(class, renews)?;
+        if charged_stop
+            && let Some(stop) = stop
+            && self.shared.commands.stop(stop)?
+        {
+            return Ok(());
+        }
+        if let Receipt::Queue(pending) = self.shared.receive_command(&command)? {
+            let inbound = command.enqueue(&self.shared.journal, negotiated, permit, pending)?;
+            let _ = self.engine.send(inbound);
+        }
+        Ok(())
     }
 }
 

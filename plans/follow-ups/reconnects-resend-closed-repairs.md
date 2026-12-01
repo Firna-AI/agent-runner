@@ -34,6 +34,6 @@
 - **Previous examples:** Commit `a578cbd` added matching repair replies. Typed sends already check stored state after their slot, in `RunnerStore::prepare_command`.
 - **Related:**
   - [Command budget](../../docs/protocol.md#command-budget) defines the ordinary slot that a report repair reserves.
-  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md`: same code. Both items change the receiver store around `RunnerState::prepare_command`. Option B there changes how the store records Stops, and B here adds a repair admission operation to the same `RunnerStore`.
+  - [Stop admission](../../docs/protocol.md#stop-admission) also uses the receiver store for a check before budget reservation.
 - **Recommendation:** A. It closes the race for the initial list and for repairs queued later, with the store interface that exists now. E is the small option that also removes the extra scan of ordinary reconnects.
 - **Action:** fix after merge, apply A, because the race needs overlapping connections, and the extra refresh leaves the stored report intact.

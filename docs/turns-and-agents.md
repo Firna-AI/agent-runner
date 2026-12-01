@@ -68,9 +68,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   that the turn has no stored end.
 - `stop` closes the agent process of its turn, drops each waiting message
   of the turn, and sends one end with the state `stopped`.
-- A `stop` of a pending turn sends that end at once, with no
-  `turn.started`. A `stop` of an unknown turn also sends one stopped end,
-  and the runner keeps a record of that turn.
+- Stop signals a pending turn before it starts. The runner delivers its
+  stopped end without `turn.started`. A Stop that creates a record also
+  gets one stopped end. See [Stop admission](protocol.md#stop-admission).
 - Reason: work that Stop or a shutdown ended must not run later.
 - At a shutdown, the runner sends a stopped end for each accepted turn
   that has no end. After a restart, it does the same for each turn that

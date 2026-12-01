@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use runner_core::protocol::codec::Message;
-use runner_core::protocol::commands::Command;
+use runner_core::protocol::commands::{BuiltinCommand, Command};
 use runner_core::protocol::envelope::Confirm;
 use runner_core::protocol::handshake::Hello;
 use runner_core::protocol::ids::StreamId;
@@ -18,7 +18,9 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 
-use crate::support::{Host, bounded, builtin, read, send_raw, send_wire, stats, welcome};
+use crate::support::{
+    Host, bounded, builtin, control, read, send_raw, send_wire, stats, turn, welcome,
+};
 
 struct PausedReport {
     samples: AtomicUsize,
@@ -113,6 +115,30 @@ async fn an_ordinary_command_over_the_budget_closes_the_connection() {
             "negotiates={negotiates}: {result:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_stop_for_an_unknown_turn_cannot_add_work_to_a_full_queue() {
+    let (host, paused) = paused_report_host();
+    let (reader, mut writer) = host.stdio_pipe();
+    let hello = offer(&*reader, 32).await;
+    send_wire(&mut writer, accept(&hello)).await;
+    for _ in 0..3 {
+        builtin(&*reader).await;
+    }
+    send_raw(&mut writer, stats("held")).await;
+    bounded(paused.entered.acquire()).await.unwrap().forget();
+    assert_eq!(grant(&*reader).await, 1);
+    for index in 0..32 {
+        send_raw(&mut writer, stats(&format!("queued-{index}"))).await;
+    }
+    send_raw(
+        &mut writer,
+        BuiltinCommand::Stop(control("unknown-stop", &turn("unknown", "turn"))),
+    )
+    .await;
+    writer.shutdown().await.unwrap();
+    assert!(matches!(host.result().await, Err(Error::CommandBudget)));
 }
 
 fn paused_report_host() -> (Host, Arc<PausedReport>) {

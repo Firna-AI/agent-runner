@@ -52,6 +52,7 @@ use crate::state::{Change, Journal};
 
 use self::engine::Engine;
 use self::priority::Commands;
+pub(crate) use self::priority::{Receipt, StopSignal};
 use self::revocation::TurnCredentials;
 use self::update::{UpdateRun, shutdown_for_updates};
 
@@ -196,7 +197,7 @@ impl Shared {
     async fn hello(&self, mut release: Release) -> Result<Hello, Error> {
         release.features.sort();
         release.features.dedup();
-        let mut capabilities = Vec::new();
+        let mut capabilities = vec![Capability::Known(KnownCapability::StopCancel)];
         for capability in self.services.files.capabilities() {
             let enabled = match capability {
                 KnownCapability::Ports => cfg!(target_os = "linux") && self.settings.ports.enabled,
@@ -206,7 +207,7 @@ impl Shared {
                     self.settings.files.context_folder
                         || self.settings.files.attachments_dir.is_some()
                 }
-                KnownCapability::Update => false,
+                KnownCapability::StopCancel | KnownCapability::Update => false,
             };
             if enabled && !capabilities.contains(&Capability::Known(capability)) {
                 capabilities.push(Capability::Known(capability));

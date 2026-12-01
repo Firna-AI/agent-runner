@@ -26,7 +26,7 @@
 - **Related:**
   - [Command budget](../../docs/protocol.md#command-budget) defines the budgets reserved in `send` for `turn` and `notice`.
   - `plans/follow-ups/reconnects-resend-closed-repairs.md` also uses the store check in `send`. Its repair check needs the latest stored state after budget reservation.
-  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md` shares the preparation and budget paths. Its option B changes what the store records for Stop.
+  - [Stop admission](../../docs/protocol.md#stop-admission) uses the same store to check the target before reserving an ordinary slot.
   - `plans/follow-ups/memory-store-bypasses-state-reloads.md` covers the stored receipts that this preparation path reads.
 - **Recommendation:** B. This applies the size limit to what the receiver sends while preserving validation before registration.
 - **Action:** Fix after merge, apply B, because the confirmed failure requires a turn near the limit and the fix changes the receiver's ordered preparation path.

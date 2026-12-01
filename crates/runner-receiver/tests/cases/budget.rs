@@ -1,5 +1,6 @@
 //! Command senders and automatic repairs share the connection budget.
 
+mod stop;
 mod zero;
 
 use std::future::Future;

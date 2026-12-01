@@ -124,6 +124,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `contextFolder` | `files.context_folder` | Context folder entries in the tree report |
 | `ports` | `ports.enabled`, on Linux | `ports.updated` |
 | `skills` | `skills.enabled` | `skills.updated`, `skill.read`, and the Codex skill input |
+| `stopCancel` | Always offered | Priority Stop requests and budgeted Stops that can create records |
 | `update` | `update.enabled`, on Linux | `update.check` |
 
 - The runner offers a capability only when its gate is on.
@@ -253,8 +254,8 @@ is confirmed. The backend owns retries after it stores the end, as
   the gateway URL and the turn token of the agent. No command carries a
   real login.
 - Commands of one thread take effect in the order of arrival. Commands of
-  different threads do not wait for each other. `stop` waits for no
-  earlier command.
+  different threads do not wait for each other. A Stop that signals a
+  pending or running turn waits for no earlier command.
 - A command that the runner cannot read, or whose type it does not know,
   changes nothing. The runner sends `runner.warning` with the code
   `invalid_command`. A `turn` with usable `threadId` and `turnId` gets
@@ -272,7 +273,8 @@ is confirmed. The backend owns retries after it stores the end, as
   ordinary command also spends one ordinary slot, including a repeated
   command or a report repair. The backend waits when the allowance for its
   command is zero. Waiting for a note slot does not delay ordinary sends.
-- `stop` and `confirm` use no slot and can always be sent.
+- With `stopCancel` accepted, `stop` spends an ordinary slot and may
+  create a record. `confirm` and `stop.cancel` use no slot.
 - `tool.result`, `secret.grant`, and `secret.deny` also use no slot.
   The runner handles each reply directly. Its own open requests bound
   the replies it can accept.
@@ -292,6 +294,31 @@ is confirmed. The backend owns retries after it stores the end, as
   If it echoes neither offer, the runner still enforces both queue limits.
   The runner closes the connection when the backend exceeds an allowance
   or sends another command to a full queue for its class.
+
+### Stop admission
+
+- With `stopCancel` accepted, the backend can send `stop.cancel` for a
+  turn whose end it has yet to store. The message carries `threadId`,
+  `turnId`, and a positive `request` number unique on that connection.
+- The runner signals the turn directly if it received its `turn` command
+  and the turn is still pending or running. Repeat requests for these
+  turns also signal directly. A `stop.cancel` never queues work or creates
+  a turn record.
+- The runner sends `stop.cancel.result` with the same `request` and
+  `known` set to `true` if it signalled the turn. It sets `known` to
+  `false` otherwise. The result goes only on that connection and has no
+  event number.
+- Registration on the backend before a connection dropped does not prove
+  that the runner received the turn. The backend uses the same cancellation
+  request on a new connection for a registered turn with no stored end.
+- A backend with no registration for the target, or with a `known: false`
+  result, waits for an ordinary slot before sending `stop`. It checks for
+  a stored end again before sending. A `stop` that finds a pending or
+  running turn still signals it directly. A `stop` that finds an ended
+  record sends no second end.
+- Without `stopCancel`, `stop` still signals a pending or running turn
+  directly. A `stop` that must queue work uses the runner's hard ordinary
+  queue limit even though the backend spends no advertised slot for it.
 
 ## Events
 

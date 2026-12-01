@@ -71,7 +71,7 @@ pub enum Command {
 }
 
 impl Command {
-    /// Whether this command normally spends an ordinary slot.
+    /// Whether this command spends an ordinary slot with current peers.
     pub fn uses_command_budget(&self) -> bool {
         self.budget_class() == Some(CommandClass::Ordinary)
     }
@@ -86,8 +86,7 @@ impl Command {
         match self {
             Self::Builtin(BuiltinCommand::Notice(_)) => Some(CommandClass::Notice),
             Self::Builtin(
-                BuiltinCommand::Stop(_)
-                | BuiltinCommand::ToolResult(_)
+                BuiltinCommand::ToolResult(_)
                 | BuiltinCommand::SecretGrant(_)
                 | BuiltinCommand::SecretDeny(_),
             ) => None,

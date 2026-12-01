@@ -10,7 +10,6 @@ use tokio::sync::watch;
 
 use crate::error::Error;
 use crate::link::{CommandPermit, IncomingCommand, Negotiated};
-use crate::runtime::StopSignal;
 
 use super::super::Shared;
 use super::super::engine::Engine;
@@ -24,8 +23,7 @@ pub(super) struct Input {
     pub(super) negotiated: Arc<Negotiated>,
     pub(super) reservation: Option<ReservedMessage>,
     pub(super) permit: CommandPermit,
-    pub(super) pending_stop: Option<StopSignal>,
-    pub(super) active_stop: Option<watch::Receiver<bool>>,
+    pub(super) stop: Option<watch::Receiver<bool>>,
 }
 
 impl Input {
@@ -36,7 +34,6 @@ impl Input {
         attachments: ResolvedAttachments,
     ) -> Result<(), Error> {
         let _guards = self.guards;
-        let _pending_stop = self.pending_stop;
         engine
             .command(
                 self.command,

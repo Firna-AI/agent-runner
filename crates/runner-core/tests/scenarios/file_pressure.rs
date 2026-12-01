@@ -37,21 +37,7 @@ async fn a_pending_attachment_upload_does_not_hold_another_thread() {
         |settings| settings.files.context_folder = true,
     );
     let (reader, mut writer) = begin_stdio(&host).await;
-    send_raw(
-        &mut writer,
-        BuiltinCommand::AttachmentPut(AttachmentPut {
-            command_id: CommandId::new("upload").unwrap(),
-            thread_id: ThreadId::new("uploading").unwrap(),
-            attachment_id: AttachmentId::new("file").unwrap(),
-            name: "file.txt".into(),
-            media_type: "text/plain".into(),
-            size_bytes: Count::ZERO,
-            part_number: PositiveCount::ONE,
-            part_count: PositiveCount::ONE,
-            data: String::new(),
-        }),
-    )
-    .await;
+    send_raw(&mut writer, upload("uploading")).await;
     bounded(files.entered.notified()).await;
     send_raw(
         &mut writer,
@@ -138,8 +124,22 @@ async fn an_orphan_message_does_not_hold_a_stop_behind_attachment_io() {
 }
 
 #[derive(Default)]
-struct HeldFiles {
-    entered: Notify,
+pub(super) struct HeldFiles {
+    pub(super) entered: Notify,
+}
+
+pub(super) fn upload(thread: &str) -> BuiltinCommand {
+    BuiltinCommand::AttachmentPut(AttachmentPut {
+        command_id: CommandId::new("upload").unwrap(),
+        thread_id: ThreadId::new(thread).unwrap(),
+        attachment_id: AttachmentId::new("file").unwrap(),
+        name: "file.txt".into(),
+        media_type: "text/plain".into(),
+        size_bytes: Count::ZERO,
+        part_number: PositiveCount::ONE,
+        part_count: PositiveCount::ONE,
+        data: String::new(),
+    })
 }
 
 #[async_trait]

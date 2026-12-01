@@ -53,7 +53,6 @@ use crate::state::{Change, Journal};
 
 use self::engine::Engine;
 use self::priority::Commands;
-pub(crate) use self::priority::{Receipt, StopSignal};
 use self::revocation::TurnCredentials;
 use self::update::{UpdateRun, shutdown_for_updates};
 

@@ -1,12 +1,14 @@
 //! Keep Stop signals available from command receipt through worker exit.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
+use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turn_events::TurnContext;
-use runner_protocol::turns::TurnControl;
+use runner_protocol::turns::{TurnCommand, TurnControl};
 use tokio::sync::watch;
 
 use crate::error::Error;
@@ -16,128 +18,178 @@ use super::Shared;
 
 type TurnKey = (ThreadId, TurnId);
 
-pub(crate) type StopSignal = Arc<watch::Sender<bool>>;
-
 #[derive(Clone, Default)]
 pub(crate) struct Commands(Arc<Mutex<Tracked>>);
-
-pub(crate) enum Receipt {
-    Handled,
-    Queue(Option<StopSignal>),
-}
 
 #[derive(Default)]
 struct Tracked {
     seen: BTreeSet<CommandId>,
-    pending: BTreeMap<TurnKey, Weak<watch::Sender<bool>>>,
-    active: BTreeMap<TurnKey, watch::Sender<bool>>,
+    turns: BTreeMap<TurnKey, TrackedTurn>,
+}
+
+struct TrackedTurn {
+    stop: watch::Sender<bool>,
+    pending: Option<PendingTurn>,
+    running: bool,
+}
+
+pub(super) struct PendingTurn {
+    queued: usize,
+    gateway: String,
+    token: SensitiveString,
+    _turn_pin: Arc<()>,
 }
 
 impl Shared {
-    pub(crate) fn receive_command(&self, input: &IncomingCommand) -> Result<Receipt, Error> {
-        let (id, turn) = match input {
+    pub(crate) fn should_queue(&self, input: &IncomingCommand) -> Result<bool, Error> {
+        let id = match input {
             IncomingCommand::Valid(command) => {
-                let turn = match &**command {
-                    Command::Builtin(BuiltinCommand::Turn(turn)) => {
-                        self.register_turn_secrets(turn)?;
-                        Some((turn.thread_id.clone(), turn.turn_id.clone()))
-                    }
-                    _ => None,
-                };
-                (Some(command_id(command)), turn)
+                if let Command::Builtin(BuiltinCommand::Turn(turn)) = &**command {
+                    self.register_turn_secrets(turn)?;
+                }
+                Some(command_id(command))
             }
             IncomingCommand::MalformedTurn(turn) => {
                 if let Some(token) = &turn.token {
                     self.services.filter.register_token(token)?;
                 }
-                (turn.command_id.as_ref(), None)
+                turn.command_id.as_ref()
             }
-            IncomingCommand::Invalid => (None, None),
+            IncomingCommand::Invalid => None,
         };
-        let pending = {
-            let mut tracked = self.commands.0.lock().or(Err(Error::Task))?;
-            if id.is_some_and(|id| !tracked.seen.insert(id.clone())) {
-                return Ok(Receipt::Handled);
-            }
-            turn.map(|turn| tracked.track_pending(turn))
-        };
+        if let Some(id) = id
+            && !self
+                .commands
+                .0
+                .lock()
+                .or(Err(Error::Task))?
+                .seen
+                .insert(id.clone())
+        {
+            return Ok(false);
+        }
         if let IncomingCommand::Valid(command) = input
             && let Command::Builtin(command) = &**command
             && self.answer_tool(command)?
         {
-            return Ok(Receipt::Handled);
+            return Ok(false);
         }
-        Ok(Receipt::Queue(pending))
+        Ok(true)
     }
 }
 
 impl Commands {
+    pub(crate) fn track_pending(
+        &self,
+        command: &TurnCommand,
+        turn_pin: Arc<()>,
+    ) -> Result<watch::Receiver<bool>, Error> {
+        let mut tracked = self.0.lock().or(Err(Error::Task))?;
+        let key = (command.thread_id.clone(), command.turn_id.clone());
+        let turn = tracked.turns.entry(key).or_insert_with(|| TrackedTurn {
+            stop: watch::Sender::new(false),
+            pending: None,
+            running: false,
+        });
+        let pending = turn.pending.get_or_insert_with(|| PendingTurn {
+            queued: 0,
+            gateway: command.credential.gateway_url.clone(),
+            token: command.credential.token.clone(),
+            _turn_pin: turn_pin,
+        });
+        pending.queued += 1;
+        Ok(turn.stop.subscribe())
+    }
+
     pub(crate) fn stop(&self, command: &TurnControl) -> Result<bool, Error> {
         let mut tracked = self.0.lock().or(Err(Error::Task))?;
         if tracked.seen.contains(&command.command_id) {
             return Ok(true);
         }
-        let found = tracked.signal(&(command.thread_id.clone(), command.turn_id.clone()));
-        if found {
-            tracked.seen.insert(command.command_id.clone());
-        }
-        Ok(found)
+        let key = (command.thread_id.clone(), command.turn_id.clone());
+        let Some(turn) = tracked.turns.get(&key) else {
+            return Ok(false);
+        };
+        turn.stop.send_replace(true);
+        tracked.seen.insert(command.command_id.clone());
+        Ok(true)
     }
 
     pub(super) fn pending_stopped(&self, turn: &TurnContext) -> Result<bool, Error> {
         let tracked = self.0.lock().or(Err(Error::Task))?;
         let key = (turn.thread_id.clone(), turn.turn_id.clone());
         Ok(tracked
-            .pending(&key)
-            .is_some_and(|pending| *pending.borrow()))
+            .turns
+            .get(&key)
+            .is_some_and(|turn| *turn.stop.borrow()))
     }
 
-    pub(super) fn watch(
+    pub(super) fn dispatched(
         &self,
         turn: &TurnContext,
-    ) -> Result<(watch::Sender<bool>, watch::Receiver<bool>), Error> {
+        starting: bool,
+    ) -> Result<Option<watch::Receiver<bool>>, Error> {
         let mut tracked = self.0.lock().or(Err(Error::Task))?;
         let key = (turn.thread_id.clone(), turn.turn_id.clone());
-        let sender = tracked
-            .pending(&key)
-            .map_or_else(|| watch::Sender::new(false), |pending| (*pending).clone());
-        tracked.active.insert(key, sender.clone());
-        let receiver = sender.subscribe();
-        Ok((sender, receiver))
+        let Entry::Occupied(mut entry) = tracked.turns.entry(key) else {
+            return Err(Error::Task);
+        };
+        let turn = entry.get_mut();
+        let pending = turn.pending.as_mut().ok_or(Error::Task)?;
+        pending.queued -= 1;
+        if pending.queued == 0 {
+            turn.pending = None;
+        }
+        if starting {
+            turn.running = true;
+            return Ok(Some(turn.stop.subscribe()));
+        }
+        if !turn.running && turn.pending.is_none() {
+            entry.remove();
+        }
+        Ok(None)
     }
 
     pub(super) fn resolved(&self, turn: &TurnContext) -> Result<(), Error> {
         let mut tracked = self.0.lock().or(Err(Error::Task))?;
         let key = (turn.thread_id.clone(), turn.turn_id.clone());
-        tracked.active.remove(&key);
+        if let Entry::Occupied(mut entry) = tracked.turns.entry(key) {
+            if entry.get().pending.is_none() {
+                entry.remove();
+            } else {
+                entry.get_mut().running = false;
+            }
+        }
         Ok(())
+    }
+
+    pub(super) fn shutdown(&self) -> Result<Vec<(TurnContext, PendingTurn)>, Error> {
+        let turns = std::mem::take(&mut self.0.lock().or(Err(Error::Task))?.turns);
+        let mut stopped = Vec::new();
+        for ((thread_id, turn_id), turn) in turns {
+            if *turn.stop.borrow()
+                && let Some(pending) = turn.pending
+            {
+                stopped.push((TurnContext { thread_id, turn_id }, pending));
+            }
+            if turn.running {
+                turn.stop.send_replace(true);
+            }
+        }
+        Ok(stopped)
     }
 }
 
-impl Tracked {
-    fn pending(&self, key: &TurnKey) -> Option<StopSignal> {
-        self.pending.get(key).and_then(Weak::upgrade)
-    }
-
-    fn track_pending(&mut self, key: TurnKey) -> StopSignal {
-        self.pending.retain(|_, pending| pending.strong_count() > 0);
-        let slot = self.pending.entry(key).or_default();
-        if let Some(pending) = slot.upgrade() {
-            return pending;
+impl PendingTurn {
+    pub(super) async fn finish(self, shared: &Shared, turn: TurnContext) -> Result<(), Error> {
+        if shared.check_turn(&turn).is_err()
+            || shared.read_only(&turn.thread_id).await?
+            || !shared.check_end_identity(&turn).await?
+        {
+            return Ok(());
         }
-        let pending = Arc::new(watch::Sender::new(false));
-        *slot = Arc::downgrade(&pending);
-        pending
-    }
-
-    fn signal(&self, key: &TurnKey) -> bool {
-        if let Some(active) = self.active.get(key) {
-            active.send_replace(true);
-        } else if let Some(pending) = self.pending(key) {
-            pending.send_replace(true);
-        } else {
-            return false;
-        }
-        true
+        shared
+            .finish_pending_stop(turn, (&self.gateway, &self.token))
+            .await
     }
 }

@@ -30,7 +30,7 @@ pub(super) struct Engine {
 
 pub(super) struct Active {
     pub(super) id: TurnId,
-    pub(super) stop: watch::Sender<bool>,
+    pub(super) stop: watch::Receiver<bool>,
     pub(super) intake: Arc<Intake>,
 }
 
@@ -66,22 +66,23 @@ impl Engine {
             update_work,
             jobs.pending.clone(),
         ));
-        let result = self
+        let mut result = self
             .drive(&mut inbox, shutdown, &mut stop, &jobs, &mut activity)
             .await;
+        inbox.close();
+        let pending_stops = self.shared.commands.shutdown()?;
         self.file_queue.abort();
         self.jobs.abort_all();
         while self.jobs.join_next().await.is_some() {}
-        for active in self.active.values() {
-            active.stop.send_replace(true);
-        }
-        let mut result = result;
         while let Some(worker) = self.turns.join_next().await {
             let ended = match worker {
                 Ok((_, result)) => result,
                 Err(_) => Err(Error::Task),
             };
             result = result.and(ended);
+        }
+        for (turn, pending) in pending_stops {
+            result = result.and(pending.finish(&self.shared, turn).await);
         }
         if self.shared.journal.reconciled() {
             result = result.and(self.shared.recover().await);
@@ -163,14 +164,18 @@ impl Engine {
         negotiated: Arc<Negotiated>,
     ) -> Result<(), Error> {
         let turn = request.turn.clone();
-        let (stop, cancelled) = self.shared.commands.watch(&turn)?;
+        let stop = self
+            .shared
+            .commands
+            .dispatched(&turn, true)?
+            .ok_or(Error::Task)?;
         let (commands, work) = mpsc::unbounded_channel();
         let intake = Arc::new(Intake::new(commands));
         self.active.insert(
             turn.thread_id.clone(),
             Active {
                 id: turn.turn_id.clone(),
-                stop,
+                stop: stop.clone(),
                 intake: intake.clone(),
             },
         );
@@ -178,7 +183,7 @@ impl Engine {
             shared: self.shared.clone(),
             request,
             negotiated,
-            stop: cancelled,
+            stop,
             commands: work,
             intake,
         };

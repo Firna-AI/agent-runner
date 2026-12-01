@@ -112,9 +112,8 @@ impl Shared {
             Ok(Admission::Start(saved)) => saved,
             Ok(Admission::Skip) => return Ok(None),
             Ok(Admission::Stopped) => {
-                self.revoke_refused_turn(&turn, Some(bearer(&command.credential)))
-                    .await;
-                self.finish(turn, End::Stopped, None, None).await?;
+                self.finish_pending_stop(turn, bearer(&command.credential))
+                    .await?;
                 return Ok(None);
             }
             Ok(Admission::Deny(failure)) => {
@@ -170,6 +169,15 @@ impl Shared {
             settings: Arc::new(self.settings.agents.clone()),
             skill_directory: None,
         }))
+    }
+
+    pub(super) async fn finish_pending_stop(
+        &self,
+        turn: TurnContext,
+        credential: Bearer<'_>,
+    ) -> Result<(), Error> {
+        self.revoke_refused_turn(&turn, Some(credential)).await;
+        self.finish(turn, End::Stopped, None, None).await
     }
 
     pub(super) async fn screen_turn(

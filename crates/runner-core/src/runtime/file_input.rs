@@ -56,7 +56,7 @@ impl Engine {
             turn_id: command.turn_id.clone(),
         };
         let started = self.shared.turn_started(&turn).await;
-        let stop = active.stop.subscribe();
+        let stop = active.stop.clone();
         let reserved =
             active
                 .intake

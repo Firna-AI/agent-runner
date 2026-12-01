@@ -54,6 +54,10 @@ impl Engine {
 
         match command {
             BuiltinCommand::Turn(mut command) => {
+                let turn = TurnContext {
+                    thread_id: command.thread_id.clone(),
+                    turn_id: command.turn_id.clone(),
+                };
                 let invalid_author = command
                     .commit_author
                     .as_ref()
@@ -77,6 +81,8 @@ impl Engine {
                             .await?;
                     }
                     self.start(request, negotiated)?;
+                } else {
+                    self.shared.commands.dispatched(&turn, false)?;
                 }
             }
             BuiltinCommand::Stop(command) => return self.stop(command).await,
@@ -171,14 +177,6 @@ impl Engine {
         let turn = context(&command);
         if self.shared.check_turn(&turn).is_err() {
             return self.shared.invalid(None).await;
-        }
-        if let Some(active) = self
-            .active
-            .get(&turn.thread_id)
-            .filter(|active| active.id == turn.turn_id)
-        {
-            active.stop.send_replace(true);
-            return Ok(());
         }
         if self.shared.read_only(&turn.thread_id).await? {
             return self

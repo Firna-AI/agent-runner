@@ -15,10 +15,11 @@ use runner_protocol::turns::TurnControl;
 use runner_transport::Frame;
 use serde::Deserialize;
 use serde_json::value::RawValue;
+use tokio::sync::watch;
 
 use crate::error::Error;
-use crate::runtime::{Receipt, StopSignal};
-use crate::state::{GuardKey, Journal};
+use crate::runtime::Shared;
+use crate::state::GuardKey;
 
 use super::command_budget::CommandPermit;
 use super::{Inbound, Link, Negotiated};
@@ -40,7 +41,7 @@ pub(crate) struct QueuedCommand {
     pub(crate) input: IncomingCommand,
     pub(crate) guards: Vec<Arc<()>>,
     pub(crate) permit: CommandPermit,
-    pub(crate) pending_stop: Option<StopSignal>,
+    pub(crate) pending_stop: Option<watch::Receiver<bool>>,
 }
 
 #[derive(Deserialize)]
@@ -97,16 +98,17 @@ impl IncomingCommand {
 
     fn enqueue(
         self,
-        journal: &Journal,
+        shared: &Shared,
         negotiated: &Arc<Negotiated>,
         permit: CommandPermit,
-        pending_stop: Option<StopSignal>,
     ) -> Result<Inbound, Error> {
         let mut keys = Vec::new();
+        let mut pending_turn = None;
         match &self {
             Self::Valid(command) => {
                 match &**command {
                     Command::Builtin(BuiltinCommand::Turn(turn)) => {
+                        pending_turn = Some(turn.as_ref());
                         keys.push(GuardKey::Turn(turn.thread_id.clone(), turn.turn_id.clone()));
                         keys.extend(
                             turn.notices.iter().flatten().map(|note| {
@@ -131,7 +133,13 @@ impl IncomingCommand {
             )),
             Self::Invalid => {}
         }
-        let guards = journal.pin_guards(keys)?;
+        let guards = shared.journal.pin_guards(keys)?;
+        let pending_stop = if let Some(turn) = pending_turn {
+            let turn_pin = guards.first().cloned().ok_or(Error::Task)?;
+            Some(shared.commands.track_pending(turn, turn_pin)?)
+        } else {
+            None
+        };
         Ok(Inbound::Command(
             QueuedCommand {
                 input: self,
@@ -187,8 +195,8 @@ impl Link {
         {
             return Ok(());
         }
-        if let Receipt::Queue(pending) = self.shared.receive_command(&command)? {
-            let inbound = command.enqueue(&self.shared.journal, negotiated, permit, pending)?;
+        if self.shared.should_queue(&command)? {
+            let inbound = command.enqueue(&self.shared, negotiated, permit)?;
             let _ = self.engine.send(inbound);
         }
         Ok(())

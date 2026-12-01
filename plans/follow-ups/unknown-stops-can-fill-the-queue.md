@@ -24,7 +24,7 @@
 - **Related:**
   - `plans/follow-ups/stop-drops-detached-turn-saves.md` uses the same blocked-save setup to check how Stop affects durable writes.
   - [Turns](../../docs/turns-and-agents.md#turns) defines when the receiver refuses repeats and when the runner retires the records that unknown Stops create.
-  - `plans/follow-ups/held-app-notes-can-fill-the-command-budget.md`: same cause and shared wider fix. Held app notes are another command class that the one shared budget cannot hold without blocking other commands. Option C here and option B there can share one allowance for each command class.
+  - [Command budget](../../docs/protocol.md#command-budget) gives app notes a separate allowance. Option C here could use the same model for Stops that create records.
   - `plans/follow-ups/reconnects-resend-closed-repairs.md`: same code. Both items change the receiver store around `RunnerState::prepare_command`. Option B there adds a repair admission operation to the same `RunnerStore`.
 - **Recommendation:** B. It bounds new work and preserves cancellation for turns the runner already admitted.
 - **Action:** Ask the user, because B limits which Stops the backend can send at zero budget and changes the ordering rule for unknown Stops.

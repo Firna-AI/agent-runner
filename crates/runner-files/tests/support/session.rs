@@ -84,6 +84,7 @@ impl Session {
                 extensions: Vec::new(),
                 tools: Vec::new(),
                 command_budget: None,
+                notice_budget: None,
             }))
             .await;
         session

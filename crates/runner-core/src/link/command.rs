@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use runner_protocol::codec::Message;
+use runner_protocol::command_budget::CommandClass;
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
 use runner_protocol::json::repair_lone_surrogates;
@@ -63,10 +64,10 @@ struct GatewayHint {
 }
 
 impl IncomingCommand {
-    pub(super) fn uses_command_budget(&self) -> bool {
+    pub(super) fn budget_class(&self) -> Option<CommandClass> {
         match self {
-            Self::Valid(command) => command.uses_command_budget(),
-            Self::MalformedTurn(_) | Self::Invalid => true,
+            Self::Valid(command) => command.budget_class(),
+            Self::MalformedTurn(_) | Self::Invalid => Some(CommandClass::Ordinary),
         }
     }
 

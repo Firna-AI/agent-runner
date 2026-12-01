@@ -10,6 +10,7 @@ mod file_steering;
 mod git_credentials;
 mod lifecycle;
 mod link;
+mod note_budget;
 mod output;
 mod reconnect_logs;
 mod replay;

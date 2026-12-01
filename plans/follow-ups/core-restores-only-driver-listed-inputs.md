@@ -41,6 +41,6 @@
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. Its finalizer runs the restore after the close, so both items change the close path of `TurnWorker::run`.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A adds a cleanup deadline to `AgentClose` and `Session::close`, the close contract that C and E change.
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same code. Its failure cleanup in `TurnWorker::run` includes the restore after the close at `turn.rs:148` to `:151`, which C changes.
-  - `plans/follow-ups/held-app-notes-can-fill-the-command-budget.md`: same code. A held note keeps its command slot in `Inputs::accepted`. Option D there releases that slot at the accepted stage of the record of C.
+  - [Command budget](../../docs/protocol.md#command-budget) states when a held note returns its allowance. The slot of a held `notice` lives in `Inputs::accepted` today.
 - **Recommendation:** C. It needs only the consumption reports that the contract already requires, and it removes the lists that each driver must keep correct.
 - **Action:** fix after merge, apply C, because the applied fixes restore each input that the two drivers list and stop note-only interrupts today, and C changes how each driver and core share the ownership of input.

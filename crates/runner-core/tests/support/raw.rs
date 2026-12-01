@@ -21,6 +21,7 @@ pub(crate) fn welcome(hello: &Hello, through: u64) -> Message {
         extensions: Vec::new(),
         tools: Vec::new(),
         command_budget: None,
+        notice_budget: None,
     })
 }
 

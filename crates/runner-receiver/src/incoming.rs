@@ -1,6 +1,7 @@
 //! Decode runner messages and recover numbered identities for refusals.
 
 use runner_protocol::codec::Message;
+use runner_protocol::command_budget::CommandBudget;
 use runner_protocol::envelope::EventEnvelope;
 use runner_protocol::error::{self, SizeKind};
 use runner_protocol::events::{BuiltinEvent, Event};
@@ -95,7 +96,7 @@ pub(crate) enum Payload {
 pub(crate) enum Incoming {
     Event(IncomingEvent),
     Reply(Reply),
-    CommandBudget(PositiveCount),
+    CommandBudget(CommandBudget),
 }
 
 #[derive(Deserialize)]
@@ -137,7 +138,7 @@ impl Incoming {
                 },
             },
             Ok(Message::Reply(reply)) => return Ok(Self::Reply(reply)),
-            Ok(Message::CommandBudget(grant)) => return Ok(Self::CommandBudget(grant.commands)),
+            Ok(Message::CommandBudget(grant)) => return Ok(Self::CommandBudget(grant)),
             Ok(_) => return Err(Error::UnexpectedMessage),
             Err(runner_transport::error::Error::Protocol { source }) => {
                 let reason = match source {

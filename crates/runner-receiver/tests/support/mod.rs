@@ -85,6 +85,7 @@ pub(crate) fn hello() -> Hello {
         agents: Vec::new(),
         roots: vec![RootId::new("repo").unwrap()],
         command_budget: None,
+        notice_budget: None,
         capabilities: Vec::new(),
         extensions: Vec::new(),
     }

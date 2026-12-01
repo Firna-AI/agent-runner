@@ -230,6 +230,7 @@ impl Shared {
                 .collect(),
             capabilities,
             command_budget: None,
+            notice_budget: None,
             extensions: self
                 .services
                 .extensions

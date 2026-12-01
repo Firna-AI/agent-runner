@@ -115,6 +115,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 - App notes never start a reply or keep a turn open on their own. The
   driver holds notes that arrive between replies and sends them with
   the next user message. If the turn ends first, those notes stay unread.
+- A held `notice` uses the note allowance until its notes are consumed or
+  the turn ends. A user message can still use an ordinary slot.
+  See [Command budget](protocol.md#command-budget).
 - The `notices` of a `turn` reach the agent in the prompt of its message,
   after the message.
 - The agent gets the notes of a thread in the order of the backend.

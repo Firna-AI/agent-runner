@@ -104,6 +104,9 @@ pub struct Hello {
     /// Ordinary commands the backend may send after accepting this budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_budget: Option<Count>,
+    /// Note commands the backend may send after accepting this budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_budget: Option<Count>,
 }
 
 /// The backend's acceptance of the connection.
@@ -127,6 +130,9 @@ pub struct Welcome<Tool = BackendTool> {
     /// Echo of the runner's initial command budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_budget: Option<Count>,
+    /// Echo of the runner's initial note budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_budget: Option<Count>,
 }
 
 impl Welcome<BackendToolOffer> {
@@ -154,6 +160,7 @@ impl Welcome<BackendToolOffer> {
                 extensions: self.extensions,
                 tools,
                 command_budget: self.command_budget,
+                notice_budget: self.notice_budget,
             },
             dropped,
         )

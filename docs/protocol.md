@@ -69,6 +69,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `capabilities` | array | The capabilities that the runner offers. |
 | `extensions` | array | The extension names that the runner offers. |
 | `commandBudget` | integer | Optional. The number of ordinary commands the runner has room for when this connection opens. |
+| `noticeBudget` | integer | Optional. The number of note commands the runner has room for when this connection opens. |
 
 | `welcome` field | Type | Meaning |
 | --- | --- | --- |
@@ -80,6 +81,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `extensions` | array | The offered extensions that the backend accepts. |
 | `tools` | array | The [backend tools](secrets.md#backend-tools). |
 | `commandBudget` | integer | Optional. Echoes the offered budget to activate it on this connection. |
+| `noticeBudget` | integer | Optional. Echoes the offered note budget to activate it on this connection. |
 
 ```json
 {"type":"hello","protocolVersion":1,"runnerId":"runner-7f3a",
@@ -87,13 +89,13 @@ answers with `welcome`. The runner takes commands only after `welcome`.
  "release":{"version":"1.4.0","target":"x86_64-unknown-linux-musl","features":["boat"]},
  "agents":[{"agent":"claude","version":"2.1.318","loginKinds":["token","api-key"]}],
  "roots":["repo","notes"],"capabilities":["attachments","skills","update"],
- "extensions":[],"commandBudget":32}
+ "extensions":[],"commandBudget":32,"noticeBudget":32}
 ```
 
 ```json
 {"type":"welcome","protocolVersion":1,"acceptedProtocolVersions":[1],
  "streamId":"0b9c2e4a","confirmedThrough":41,
- "capabilities":["attachments","skills"],"extensions":[],"tools":[],"commandBudget":32}
+ "capabilities":["attachments","skills"],"extensions":[],"tools":[],"commandBudget":32,"noticeBudget":32}
 ```
 
 - The receiver gives the runner ID, the release, and the runner token of
@@ -261,30 +263,35 @@ is confirmed. The backend owns retries after it stores the end, as
 
 ### Command budget
 
-- The runner offers its current command budget in `hello`. The backend
-  echoes that value in `welcome`. The initial budget can be zero.
-- The backend spends one slot for each ordinary command, including a
-  repeated command or a report repair. It waits for a grant when its
-  remaining budget is zero. `stop` and `confirm` use no slot and can
-  always be sent.
+- The runner has 32 ordinary slots and 32 note slots across connections.
+  It offers available slots as `commandBudget` and `noticeBudget` in
+  `hello`. The backend echoes each accepted value in `welcome`. Either
+  offer can be zero.
+- Each `notice` spends one note slot, including a repeated `notice`.
+  `turn` spends an ordinary slot even when it carries notes. Each other
+  ordinary command also spends one ordinary slot, including a repeated
+  command or a report repair. The backend waits when the allowance for its
+  command is zero. Waiting for a note slot does not delay ordinary sends.
+- `stop` and `confirm` use no slot and can always be sent.
 - `tool.result`, `secret.grant`, and `secret.deny` also use no slot.
   The runner handles each reply directly. Its own open requests bound
   the replies it can accept.
 - The backend discards a repair still waiting to send when a complete
   report ends it. See [Repairs](refusals.md#repairs).
 - The runner renews slots as commands leave their last runner queue.
-  A command that waits for a report worker or for agent input still uses
-  its slot. The runner can grant several available slots in one message.
-  It sends each grant as a connection-local `command.budget` with a
-  positive integer `commands`. The backend adds that number to its
-  remaining budget.
+  A command waiting for a report worker or agent input still uses its
+  slot. A held `notice` keeps its slot until the notes are consumed or the
+  turn ends. A connection-local `command.budget` gives counts in `commands`
+  and, when echoed, `notices`. Each count adds slots to its own allowance.
+  Counts are nonnegative and at least one is positive.
 - Grants have no event number and need no confirmation. The next
   connection starts with its own offer. Commands that still wait in
   the runner reduce that offer.
-- A runner sends grants only after a `welcome` echoes its offer. The
-  runner still limits its queues when an older backend omits the echo.
-  The runner closes the connection if the backend exceeds its active
-  budget or fills those queues and sends another ordinary command.
+- Grants renew only the allowances echoed in `welcome`. If the backend
+  echoes only `commandBudget`, each `notice` spends an ordinary slot.
+  If it echoes neither offer, the runner still enforces both queue limits.
+  The runner closes the connection when the backend exceeds an allowance
+  or sends another command to a full queue for its class.
 
 ## Events
 

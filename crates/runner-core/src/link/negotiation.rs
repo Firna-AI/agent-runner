@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_protocol::backend_tools::BackendTool;
 use runner_protocol::codec::Message;
+use runner_protocol::command_budget::CommandClass;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::ExtensionName;
 use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
@@ -23,6 +24,7 @@ pub(crate) struct Negotiated {
     pub(crate) tools: Arc<[BackendTool]>,
     pub(crate) dropped_tools: bool,
     pub(super) renews_commands: bool,
+    pub(super) renews_notices: bool,
     pub(crate) replies: mpsc::Sender<PendingReply>,
     pub(crate) reply_slots: Semaphore,
     open: AtomicBool,
@@ -38,6 +40,7 @@ impl Negotiated {
         if welcome.stream_id != hello.stream_id
             || welcome.protocol_version != hello.protocol_version
             || (welcome.command_budget.is_some() && welcome.command_budget != hello.command_budget)
+            || (welcome.notice_budget.is_some() && welcome.notice_budget != hello.notice_budget)
             || !welcome
                 .accepted_protocol_versions
                 .contains(&hello.protocol_version)
@@ -71,10 +74,26 @@ impl Negotiated {
             tools: welcome.tools.into(),
             dropped_tools,
             renews_commands: welcome.command_budget.is_some(),
+            renews_notices: welcome.notice_budget.is_some(),
             replies,
             reply_slots: Semaphore::new(4),
             open: AtomicBool::new(true),
         })
+    }
+
+    pub(super) fn command_class(&self, class: CommandClass) -> CommandClass {
+        if class == CommandClass::Notice && self.renews_commands && !self.renews_notices {
+            CommandClass::Ordinary
+        } else {
+            class
+        }
+    }
+
+    pub(super) fn renews(&self, class: CommandClass) -> bool {
+        match class {
+            CommandClass::Ordinary => self.renews_commands,
+            CommandClass::Notice => self.renews_notices,
+        }
     }
 
     pub(crate) fn active(&self, name: &str) -> bool {

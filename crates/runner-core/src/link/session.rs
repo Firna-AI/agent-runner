@@ -59,7 +59,9 @@ impl Link {
             match connected {
                 Ok(connection) => {
                     self.hello.stream_id = self.shared.journal.stream_id().await;
-                    self.hello.command_budget = Some(self.command_budget.offer()?);
+                    let (commands, notices) = self.command_budget.offer()?;
+                    self.hello.command_budget = Some(commands);
+                    self.hello.notice_budget = Some(notices);
                     let local = connection.shutdown_on_eof;
                     match self
                         .session(connection, drain.clone(), &mut backoff, &mut recovered)
@@ -201,9 +203,12 @@ impl Link {
                         return pending().await;
                     }
                     let command = IncomingCommand::from_frame(&frame, message);
+                    let class = command
+                        .budget_class()
+                        .map(|class| negotiated.command_class(class));
                     let permit = self
                         .command_budget
-                        .admit(&command, negotiated.renews_commands)?;
+                        .admit(class, class.is_some_and(|class| negotiated.renews(class)))?;
                     if self.shared.receive_command(&command)? {
                         let inbound = command.enqueue(&self.shared.journal, negotiated, permit)?;
                         let _ = self.engine.send(inbound);
@@ -255,7 +260,7 @@ impl Link {
             changed.borrow_and_update();
             let event = tokio::select! {
                 event = self.shared.journal.next(&negotiated.stream, sent) => event?,
-                output = self.command_budget.outbound(negotiated.renews_commands, &mut replies) => {
+                output = self.command_budget.outbound(negotiated, &mut replies) => {
                     output?.send(transport).await?;
                     continue;
                 }
@@ -278,7 +283,7 @@ impl Link {
             }
             tokio::select! {
                 result = changed.changed() => result.or(Err(Error::Task))?,
-                output = self.command_budget.outbound(negotiated.renews_commands, &mut replies) => output?.send(transport).await?,
+                output = self.command_budget.outbound(negotiated, &mut replies) => output?.send(transport).await?,
                 _ = drained(drain) => {},
             }
         }

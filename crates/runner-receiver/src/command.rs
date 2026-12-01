@@ -54,6 +54,9 @@ impl CommandSender {
 
 async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     let stop = matches!(&command, Command::Builtin(BuiltinCommand::Stop(_)));
+    let class = command.budget_class();
+    let separate_notice =
+        command.uses_notice_budget() && connection.welcome.notice_budget.is_some();
     let target = match &command {
         Command::Builtin(command) => {
             if let Some(capability) = required_capability(command)
@@ -84,6 +87,16 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     };
     let carries_notes = !target.notice_ids.is_empty();
     let locks = connection.thread_commands(&target.thread_id).await;
+    let _notice_order = if separate_notice {
+        Some(locks.notice_order.lock().await)
+    } else {
+        None
+    };
+    let notice_permit = if separate_notice {
+        connection.reserve(class).await?
+    } else {
+        None
+    };
     let _order = if stop {
         None
     } else {
@@ -94,10 +107,10 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     {
         return Err(Error::CommandEncoding(source));
     }
-    let permit = if stop {
-        None
+    let permit = if separate_notice {
+        notice_permit
     } else {
-        connection.reserve_command().await?
+        connection.reserve(class).await?
     };
     let _notes = if carries_notes {
         Some(locks.notes.read().await)

@@ -41,6 +41,7 @@ impl WelcomeOptions {
             extensions: intersect(self.extensions, &hello.extensions),
             tools: self.tools,
             command_budget: hello.command_budget,
+            notice_budget: hello.notice_budget,
         }
     }
 }

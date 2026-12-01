@@ -9,15 +9,16 @@ use runner_core::protocol::events::{BuiltinEvent, Event};
 use runner_core::protocol::stop::{StopCancel, StopCancelResult};
 use runner_core::protocol::turn_events::TurnEndState;
 use runner_core::protocol::turns::TurnCommand;
-use runner_core::protocol::wire::PositiveCount;
+use runner_core::protocol::wire::{Count, PositiveCount};
 use runner_core::transport::Transport;
 use runner_core::{Disk, DiskError, Error, MemoryDisk, Services, async_trait};
+use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, DuplexStream, WriteHalf};
 use tokio::sync::Notify;
 
 use crate::support::{
-    Host, ScriptedDriver, begin_stdio, bounded, builtin, control, read, send_line, send_raw,
-    send_wire, turn,
+    Host, ScriptedDriver, begin_stdio, begin_stdio_with, bounded, builtin, control, read,
+    send_line, send_raw, send_wire, turn, welcome,
 };
 
 use super::file_pressure::{HeldFiles, upload};
@@ -53,6 +54,42 @@ async fn a_stop_cancel_miss_allows_a_fallback_with_the_same_command_id() {
     ));
     writer.shutdown().await.unwrap();
     assert_eq!(read(&*reader).await, None);
+    host.wait().await;
+}
+
+#[tokio::test]
+async fn a_fallback_stop_renews_only_ordinary_credit_with_both_budgets() {
+    let host = Host::spawn(Arc::new(MemoryDisk::default()), Services::default());
+    let (reader, mut writer) = begin_stdio_with(&host, |hello| {
+        let Message::Welcome(mut accepted) = welcome(hello, 0) else {
+            unreachable!();
+        };
+        assert!(
+            hello
+                .command_budget
+                .is_some_and(|count| count > Count::ZERO)
+        );
+        assert!(hello.notice_budget.is_some_and(|count| count > Count::ZERO));
+        accepted.command_budget = hello.command_budget;
+        accepted.notice_budget = hello.notice_budget;
+        Message::Welcome(accepted)
+    })
+    .await;
+    send_fallback_stop(&mut writer).await;
+
+    let grant = loop {
+        let frame = bounded(reader.receive()).await.unwrap().unwrap();
+        let value: Value = serde_json::from_slice(frame.as_bytes()).unwrap();
+        if value["type"] == "command.budget" {
+            break value;
+        }
+        assert_eq!(value["type"], "event");
+    };
+    assert_eq!(
+        grant,
+        json!({"type":"command.budget", "commands":1, "notices":0})
+    );
+    writer.shutdown().await.unwrap();
     host.wait().await;
 }
 

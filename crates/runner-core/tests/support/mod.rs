@@ -34,7 +34,7 @@ use self::clock::TestClock;
 
 pub(crate) use self::driver::{AgentPeer, Call, ScriptedDriver, Start};
 pub(crate) use self::raw::{
-    begin_stdio, builtin, read, send_line, send_raw, send_wire, stats, welcome,
+    begin_stdio, begin_stdio_with, builtin, read, send_line, send_raw, send_wire, stats, welcome,
 };
 
 pub(crate) const TOKEN: &str = "test-turn-token-abcdef0123456789";

@@ -27,11 +27,18 @@ pub(crate) fn welcome(hello: &Hello, through: u64) -> Message {
 }
 
 pub(crate) async fn begin_stdio(host: &Host) -> (Box<dyn Transport>, WriteHalf<DuplexStream>) {
+    begin_stdio_with(host, |hello| welcome(hello, 0)).await
+}
+
+pub(crate) async fn begin_stdio_with(
+    host: &Host,
+    accept: impl FnOnce(&Hello) -> Message,
+) -> (Box<dyn Transport>, WriteHalf<DuplexStream>) {
     let (reader, mut writer) = host.stdio_pipe();
     let Some(Message::Hello(hello)) = read(&*reader).await else {
         panic!("expected hello");
     };
-    send_wire(&mut writer, welcome(&hello, 0)).await;
+    send_wire(&mut writer, accept(&hello)).await;
     for _ in 0..3 {
         builtin(&*reader).await;
     }

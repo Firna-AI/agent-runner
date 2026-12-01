@@ -31,6 +31,7 @@ async fn a_reconnect_uses_ordinary_credit_only_when_stop_needs_to_create_a_recor
     let mut hello = hello();
     hello.stop_cancel = Some(True::default());
     hello.command_budget = Some(Count::new(2).unwrap());
+    hello.notice_budget = Some(Count::new(2).unwrap());
     let pending = turn("pending-thread", "pending-turn");
     let lost = turn("lost-thread", "lost-turn");
     {

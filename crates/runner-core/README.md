@@ -51,9 +51,9 @@ agent. Launch the MCP server using `command()` and `args()`. Export the
 variables from `env()` to the agent process and its MCP subprocess. Keep
 the process key in the environment. Pass the agent's final environment to
 `set_agent_environment()` before spawning. The runner uses that snapshot
-for approved commands. Use `socket_path()` when a driver needs to mount
-or forward the private socket. Embedders can set the MCP executable with
-`Runtime::with_mcp_program`.
+for approved commands on Linux hosts with cgroup delegation. Use
+`socket_path()` when a driver needs to mount or forward the private socket.
+Embedders can set the MCP executable with `Runtime::with_mcp_program`.
 
 The private runner server uses `Services::git_credentials` to relay GitHub
 credential requests for authenticated agent processes to the sidecar.

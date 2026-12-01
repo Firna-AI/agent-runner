@@ -17,6 +17,7 @@ use crate::filter::OutputFilter;
 
 use super::config::{AgentEnvironment, RunnerMcp};
 use super::pending::Pending;
+#[cfg(target_os = "linux")]
 use super::process::{CommandRunner, Shell};
 use super::wire::ToolError;
 
@@ -31,6 +32,7 @@ pub(crate) struct Tools {
     sessions: Arc<Sessions>,
     pub(super) approvals: Pending<RequestId, Decision>,
     pub(super) calls: Pending<CallId, ToolResult>,
+    #[cfg(target_os = "linux")]
     pub(super) process: Box<dyn CommandRunner>,
 }
 
@@ -69,6 +71,7 @@ impl Tools {
             sessions: Arc::default(),
             approvals: Pending::default(),
             calls: Pending::default(),
+            #[cfg(target_os = "linux")]
             process: Box::new(Shell),
         }
     }

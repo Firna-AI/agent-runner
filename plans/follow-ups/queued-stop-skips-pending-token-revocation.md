@@ -1,0 +1,32 @@
+# A queued Stop skips pending token revocation
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1137.
+- **Location:** `crates/runner-core/src/runtime/commands.rs:179`, `crates/runner-core/src/runtime/end.rs:145`, `crates/runner-core/src/runtime/priority.rs:45` and `:119`, `crates/runner-core/src/runtime/prepare.rs:105`, `crates/runner-core/src/runtime/revocation.rs:40`, [Turn revocation](../../docs/credential-sidecar.md#turn-revocation).
+- **Reason:** The queued path predates the reviewed change.
+
+- **Terms:**
+  - **Pending turn:** A received `turn` command whose agent has yet to start.
+  - **Queued Stop:** An ordinary `stop` command waiting to run on the target thread.
+  - **Turn token:** The credential that authorizes gateway requests for a turn.
+  - **Model gateway URL:** The base address for an agent's model requests.
+- **Background:** A queued Stop can wait behind an attachment upload while the runner receives the target `turn`. A `stop.cancel` retry with the same command ID can then signal that pending turn and receive `known: true` in `stop.cancel.result`. The runner holds the token and its model gateway URL in `PendingTurn.credential` before admission. The revocation contract calls for an attempt before publication when the runner has the token and a usable model gateway URL.
+- **Problem:** The original queue entry can run first and save a stopped end. `Engine::stop` calls `Shared::finish`, which revokes only credentials saved at admission. Releasing the upload after `known: true` produced one stopped end with zero revocation calls. A queued Stop that runs ahead of its received turn also skips revocation when there is no retry.
+- **Impact if no action:** A holder of the pending turn's token can still use it until expiry. The impact is Low because the Stop ended the turn before any agent received the token.
+- **Root question:** How can a queued Stop revoke a pending turn's token before publishing its end?
+- **Options:**
+  - **A.** Read the pending credential when the queued Stop ends the turn. Attempt revocation after checking that the model gateway URL is usable. This adds credential selection to the queued Stop path. Effort: Small.
+  - **B.** Give the queued Stop and pending turn one owner for revocation and end publication. Keep the credential available to that owner. Extend the retry case to release the upload and assert a revocation attempt before the single end. Effort: Medium.
+  - **C.** Give all turn ends one per-turn finalizer that owns credentials and publishes the end. This changes the exit paths of running turns too. Effort: Large.
+- **Left out:** Skipping a queued entry when a retry takes it over only addresses cases with a retry. Revoking after publication would break the turn revocation contract.
+- **Wider fix:** B. Every Stop path for a pending turn would use the same owner and credential.
+- **Previous examples:** Commit `9ce6caa` established revocation before the end. Commit `4bb50e3` covered persistence of queued revocations. The test `shutdown_ends_a_pending_turn_when_a_queued_stop_is_retried` at `crates/runner-core/tests/scenarios/stop.rs:110` closes input while the upload is held and configures no revoker.
+- **Related:**
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md` covers the revocation wait and proposes shared finalization.
+  - `plans/follow-ups/received-turns-lost-at-shutdown.md` covers paths that can end additional pending turns during shutdown.
+  - `plans/follow-ups/stop-during-failure-skips-file-scan.md` changes the same `Shared::finish` path and proposes one finalization path for its callers.
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md` also proposes one finalizer for running turns, as in C.
+  - `plans/follow-ups/stop-admission-refusal-precedence.md` covers which end to publish when admission also refuses the turn.
+- **Recommendation:** B. One owner keeps the credential available and orders revocation before the single end.
+- **Action:** fix after merge, apply B, because the missed revocation predates this change and the token never reached an agent.

@@ -7,7 +7,7 @@ use std::io::{BufRead, Write};
 use runner_protocol::sensitive::SensitiveString;
 use serde::{Deserialize, Serialize};
 
-use crate::oauth::valid_secret;
+use crate::login_record::valid_secret;
 
 const MAX_GIT_INPUT: u64 = 128 * 1024;
 

@@ -42,7 +42,7 @@ refresh_url = '{}/refresh'
         ),
     )
     .await;
-    let listener = TcpListener::bind(gateway.listen()).await.unwrap();
+    let listener = TcpListener::bind(gateway.listen().unwrap()).await.unwrap();
     let (stop, shutdown) = oneshot::channel();
     let running = tokio::spawn(gateway.serve(listener, async {
         let _ = shutdown.await;

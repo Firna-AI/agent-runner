@@ -14,6 +14,10 @@ mod oauth_tests;
 mod partial_refresh_tests;
 #[path = "gateway/revocation_tests.rs"]
 mod revocation_tests;
+#[path = "gateway/store_login_tests.rs"]
+mod store_login_tests;
+#[path = "gateway/store_revocation_tests.rs"]
+mod store_revocation_tests;
 #[path = "gateway/stream_tests.rs"]
 mod stream_tests;
 mod support;

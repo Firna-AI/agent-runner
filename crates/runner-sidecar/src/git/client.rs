@@ -10,7 +10,7 @@ use runner_protocol::sensitive::SensitiveString;
 
 use crate::error::Error;
 use crate::http;
-use crate::oauth::valid_secret;
+use crate::login_record::valid_secret;
 
 use super::Grant;
 

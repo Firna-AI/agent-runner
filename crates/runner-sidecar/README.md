@@ -1,14 +1,18 @@
 # runner-sidecar
 
 The `agent-runner-sidecar` binary serves model and GitHub credentials
-outside the runner's trust boundary. Embed the library to host the same
-gateway or to sign turn tokens in a backend.
+outside the runner's trust boundary. Embed the library to sign turn
+tokens in a backend. A backend can also serve the same gateway in its
+own server, with its own login store and revocation store.
 
 ## Responsibilities
 
 - Check Ed25519 turn tokens against configured public keys and login IDs.
 - Forward Claude and Codex requests using the provider login.
-- Refresh and save OAuth credentials for Claude, ChatGPT, and GitHub.
+- Refresh and save OAuth credentials for Claude, ChatGPT, and GitHub. Each
+  login has one refresh at a time across the gateways of a login store.
+- Ask the revocation store whether each turn token can start a request.
+- Keep the logins and the revocations of the binary in private files.
 
 ## What This Crate Does
 
@@ -17,9 +21,16 @@ settings. It serves HTTP so that deployments can terminate TLS at an
 edge they control. The model gateway bases are `/v1/model/claude` and
 `/v1/model/codex`. The runner uses `POST /v1/git/credential` for GitHub.
 It uses `POST /v1/turn/revoke` when a turn ends. The sidecar retains revoked
-token digests past expiry. See [Turn revocation](../../docs/credential-sidecar.md#turn-revocation)
+token digests past expiry. See [The file stores](../../docs/sidecar-stores.md#the-file-stores)
 for `revocation_retention_seconds`. Configure `revocations_file` when
 the settings directory is read only.
+
+`Gateway::load` builds the gateway of the binary from its TOML settings,
+with file stores that stay private to this crate. `Gateway::new` builds
+a gateway from a `GatewaySettings`: the public keys by `kid`, a login
+store, and a revocation store. It refuses an empty key list, an empty
+`kid`, and a weak key. A gateway from `Gateway::new` has no listen
+address, so `Gateway::listen` returns `None`.
 
 Backends can use `runner_sidecar::token::sign` to issue a signed `tt1`
 token. Use the prefix that matches the client and login kind.
@@ -35,7 +46,53 @@ Conductive's pinned [gateway token code](https://github.com/Firna-AI/conductive/
 and [gateway documentation](https://github.com/Firna-AI/conductive/blob/e3a55a956cc4ac78c3ceefcf4eb90dd2d3811292/worker/model-gateway/README.md)
 give the prefixes used by the agent programs.
 
+### Stores
+
+A backend implements `runner_sidecar::logins::LoginStore` and
+`runner_sidecar::revocation::RevocationStore` with
+`#[async_trait::async_trait]`. The records use `SensitiveString`,
+`Agent`, and `Timestamp` from `runner-protocol`, and `Url` from `url`.
+The [test stores](tests/support/stores.rs) keep both in memory. Each
+store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-of-a-store).
+
+- `model_login` and `github_login` return a login with its latest saved
+  `Tokens`, or `None` for an unknown ID. The gateway calls them at each
+  request.
+- A `ModelLogin` holds an `agent`, an optional `upstream`, and a
+  `ModelCredential`. The credential is an `ApiKey`, or `OAuth` with
+  `tokens`, the `account_id` of a ChatGPT login, and an optional
+  `refresh_url` and `client_id`. A `GitHubLogin` holds `tokens`,
+  `client_id`, `client_secret`, and an optional `refresh_url`. `None`
+  takes the provider default, as in the TOML settings.
+- The gateway checks each login as it checks the TOML settings. An
+  endpoint uses HTTPS, or HTTP on a numeric loopback address, with no
+  user information, query, or fragment. Each API key, token, client
+  secret, and `account_id` is non-empty printable ASCII with no spaces. A
+  `client_id` is not empty. A ChatGPT login needs an `account_id`, and a
+  Claude OAuth login has none.
+- `lock_tokens` waits for the rotation right of a `LoginId`, a model ID
+  or a GitHub ID, and returns a `TokenLock`. Dropping the lock releases
+  the right. Keep login reads available while a gateway holds a lock. A
+  gateway keeps a lock while a failed save waits for its retry.
+- `TokenLock::tokens` returns the latest saved tokens. `TokenLock::save`
+  returns `Ok` only after the tokens are durable.
+- `Gateway::renew_logins` asks `renewable_logins` every 30 seconds. It
+  renews each named login that is about to expire, also when no request
+  uses it. The default of `renewable_logins` names no login.
+- `permits` and `revoke` get a `VerifiedToken`. Its `claims()` give the
+  signed claims, with the `turn_id` and the `exp`. Its `digest()` gives
+  the unpadded base64url SHA-256 digest of the token. Its `checked_at()`
+  gives the time of the check. It holds no token text.
+- `permits` returns `false` for a revoked token until the token expires.
+  It can also return `false` for a turn that has ended.
+- `revoke` returns `Ok` only after the record is durable and each gateway
+  of the store sees it.
+- `LoginStoreError` and `RevocationStoreError` carry no detail. Log the
+  detail in the store, with no login, token, or secret.
+
 ## Quick Start
+
+### Run the sidecar
 
 Save this example as `sidecar.toml` in a directory accessible only to the
 sidecar user. Replace the public key with the 32 raw Ed25519 public-key
@@ -71,7 +128,59 @@ absolute paths. The sidecar replaces these files as credentials rotate.
 A login can override its model `upstream` or OAuth `refresh_url`.
 Model OAuth accepts a `client_id` override for the grant that it holds.
 Endpoints use HTTPS. Local fixtures can use HTTP on a numeric loopback
-address. See the [provisioning instructions](../../docs/credential-sidecar.md#first-sign-in).
+address. See the [provisioning instructions](../../docs/sidecar-stores.md#first-sign-in).
+
+### Embed the gateway
+
+This backend serves the gateway under `/gateway` beside its own routes.
+It supplies a login store and a revocation store, as [Stores](#stores)
+says.
+
+```rust
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::routing::get;
+use ed25519_dalek::VerifyingKey;
+use runner_sidecar::logins::LoginStore;
+use runner_sidecar::revocation::RevocationStore;
+use runner_sidecar::{Gateway, GatewaySettings};
+use tokio::net::TcpListener;
+
+async fn serve(
+    key: VerifyingKey,
+    logins: Arc<dyn LoginStore>,
+    revocations: Arc<dyn RevocationStore>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let gateway = Gateway::new(GatewaySettings {
+        keys: BTreeMap::from([("2026-11".to_owned(), key)]),
+        logins,
+        revocations,
+    })?;
+    let app = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .nest("/gateway", gateway.router());
+    let listener = TcpListener::bind("127.0.0.1:8080").await?;
+    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown);
+    let served = tokio::select! {
+        served = server => served,
+        () = gateway.renew_logins() => Ok(()),
+    };
+    gateway.finish().await;
+    served?;
+    Ok(())
+}
+```
+
+A Claude turn then gets `http://127.0.0.1:8080/gateway/v1/model/claude`
+as its `gatewayUrl`, and `http://127.0.0.1:8080/gateway/v1/git/credential`
+as its `gitCredentialUrl`. The runner builds the revoke URL from
+`gatewayUrl`. `renew_logins` renews idle logins until the caller drops
+it. `finish` waits for the rotations that still run. `Gateway::serve`
+does the same three steps for one listener.
 
 ## Development
 
@@ -81,13 +190,25 @@ cargo test --locked -p runner-sidecar
 
 ### Key Code
 
-- [Gateway](src/lib.rs) loads the settings and serves the gateway.
+- [Gateway](src/gateway.rs) builds the gateway from `GatewaySettings` or
+  the TOML settings, and serves its router.
+- [Logins](src/logins.rs) defines the login records, `LoginStore`, and
+  `TokenLock`.
+- [Login checks](src/login_record.rs) checks each login that a store
+  returns.
+- [Rotation](src/oauth/rotation.rs) runs one refresh at a time for each
+  login and saves it through the login store.
+- [Revocation](src/revocation/mod.rs) defines `RevocationStore` and
+  `VerifiedToken`, and exposes the revoke client.
+- [Revocation file](src/revocation/file.rs) keeps the deny list of the
+  binary.
+- [File logins](src/file_logins.rs) serves the logins and the credential
+  files of the binary.
 - [Token](src/token.rs) defines the signed format and validates claims.
-- [OAuth](src/oauth/mod.rs) serializes and saves credential rotations.
 - [Git client](src/git/client.rs) relays a runner request to the sidecar.
-- [Revocation](src/revocation/mod.rs) persists the deny list and exposes the client.
 
 ### Related Docs
 
 - [Architecture](../../docs/architecture.md#crates)
 - [Credential sidecar](../../docs/credential-sidecar.md)
+- [Sidecar stores](../../docs/sidecar-stores.md)

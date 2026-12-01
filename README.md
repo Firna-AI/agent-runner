@@ -90,7 +90,9 @@ Windows is not supported.
 - [Turns and agents](docs/turns-and-agents.md): the threads, the turns,
   steering, app notes, and the agents.
 - [Credential sidecar](docs/credential-sidecar.md): the turn token, the
-  gateway routes, the logins, and the accepted risks.
+  gateway routes, and the accepted risks.
+- [Sidecar stores](docs/sidecar-stores.md): the logins, turn revocation,
+  and the login and revocation stores.
 - [Secrets](docs/secrets.md): the request, the approval, the run, backend
   tools, and the output filter.
 - [Files and stats](docs/files-and-stats.md): the roots, the reports, the
@@ -123,3 +125,7 @@ the source and as a consumer.
 
 This workspace does not edit Conductive. Conductive adopts the library in
 a separate change.
+
+## License
+
+This workspace uses the [MIT license](LICENSE).

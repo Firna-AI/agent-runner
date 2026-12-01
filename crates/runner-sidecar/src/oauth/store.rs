@@ -6,20 +6,16 @@ use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
 use crate::error::Error;
+use crate::logins::{LoginStoreError, Tokens};
 use crate::storage::replace_json;
-
-use super::{LoginUnavailable, Tokens};
-
-#[cfg_attr(test, unimock::unimock(api = TokenStoreMock))]
-#[async_trait::async_trait]
-pub(crate) trait TokenStore: Send + Sync {
-    async fn save(&self, tokens: Arc<Tokens>) -> Result<(), LoginUnavailable>;
-}
 
 pub(crate) struct CredentialFile {
     path: PathBuf,
     _lock: File,
+    rotation: Arc<Mutex<()>>,
 }
 
 impl CredentialFile {
@@ -42,19 +38,27 @@ impl CredentialFile {
                 return Err(Error::Store);
             }
             let tokens = serde_json::from_reader(BufReader::new(file)).or(Err(Error::Store))?;
-            Ok((Self { path, _lock: lock }, tokens))
+            Ok((
+                Self {
+                    path,
+                    _lock: lock,
+                    rotation: Default::default(),
+                },
+                tokens,
+            ))
         })
         .await
         .or(Err(Error::Store))?
     }
-}
+    pub(crate) async fn lock_tokens(&self) -> OwnedMutexGuard<()> {
+        self.rotation.clone().lock_owned().await
+    }
 
-#[async_trait::async_trait]
-impl TokenStore for CredentialFile {
-    async fn save(&self, tokens: Arc<Tokens>) -> Result<(), LoginUnavailable> {
+    pub(crate) async fn save(&self, tokens: &Tokens) -> Result<(), LoginStoreError> {
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || replace_json(&path, &*tokens).or(Err(LoginUnavailable)))
+        let tokens = tokens.clone();
+        tokio::task::spawn_blocking(move || replace_json(&path, &tokens).or(Err(LoginStoreError)))
             .await
-            .or(Err(LoginUnavailable))?
+            .or(Err(LoginStoreError))?
     }
 }

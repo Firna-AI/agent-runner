@@ -130,6 +130,29 @@ All calls in this section are my calls of 2026-12-01.
   token expires. A store that prunes keeps the cutoff rule. A store can
   also return `false` for a turn that its records show as ended.
 
+### Calls made during the implementation
+
+My calls of 2026-12-01, after checks of the delegated work:
+
+- `ModelCredential::OAuth` has `refresh_url: Option<Url>` and
+  `client_id: Option<String>`, and `GitHubLogin` has
+  `refresh_url: Option<Url>`. `None` uses the provider default, as the
+  TOML settings do. Reason: a backend then needs no copy of provider
+  constants.
+- `ModelLogin::upstream` is `Option<Url>`, so that an explicit upstream
+  stays distinct from the provider default. ChatGPT routing and the
+  masking of upstream origins depend on that difference.
+- `TokenLock::tokens()` is async and returns a `Result`, so that a
+  database store can read under its lock.
+- A `githubLoginId` that the store does not hold keeps HTTP 403
+  `login_unavailable`, as on `main`.
+- The docs add one store guarantee: login reads stay available while a
+  gateway holds the rotation right. Reason: after a failed save the
+  gateway keeps the right, and each next use reads the login first.
+- `docs/credential-sidecar.md` passed 250 lines, so the logins, turn
+  revocation, first sign-in, and the store rules moved to
+  `docs/sidecar-stores.md`. Links in four follow-up items moved with them.
+
 ## Milestone 1: License file
 
 Depends on: none
@@ -144,15 +167,15 @@ Depends on: none
 The code of the three library changes. They share the gateway state, so
 one implementor builds them together.
 
-- [ ] Add `runner_sidecar::logins` with the public API above. Move the
+- [x] Add `runner_sidecar::logins` with the public API above. Move the
       file login store behind `LoginStore`.
-- [ ] Read logins from the store at each request. Keep one rotation at a
+- [x] Read logins from the store at each request. Keep one rotation at a
       time across gateways through `lock_tokens`.
-- [ ] Add `RevocationStore` and `VerifiedToken`. Move the deny-list file
+- [x] Add `RevocationStore` and `VerifiedToken`. Move the deny-list file
       behind `RevocationStore`.
-- [ ] Add `Gateway::new`, `GatewaySettings`, `renew_logins`, and `finish`.
+- [x] Add `Gateway::new`, `GatewaySettings`, `renew_logins`, and `finish`.
       Change `listen()` to return an `Option`. Keep `Gateway::load`.
-- [ ] Tests with in-memory fake stores over loopback HTTP: a rotation
+- [x] Tests with in-memory fake stores over loopback HTTP: a rotation
       saved through the store, a login added and removed at run time, two
       gateways that share one login store and refresh once, two gateways
       that share one revocation store, and a turn that the store reports
@@ -162,20 +185,21 @@ one implementor builds them together.
 
 Depends on: 2
 
-- [ ] Update `docs/credential-sidecar.md` with the store requirements and
+- [x] Update `docs/credential-sidecar.md` with the store requirements and
       the guarantees that move to the store implementer. Split the doc
       into linked pages, because it passes 250 lines.
-- [ ] Update `docs/architecture.md` and `docs/deployment.md` where they
+- [x] Update `docs/architecture.md` and `docs/deployment.md` where they
       change.
-- [ ] Update `crates/runner-sidecar/README.md`: embedding, the stores, and
+- [x] Update `crates/runner-sidecar/README.md`: embedding, the stores, and
       the key code.
 
 ## Milestone 4: Verification, commit, review, and pull request
 
 Depends on: every other milestone
 
-- [ ] Run the targeted tests and the complete gate named in `AGENTS.md`.
-- [ ] Commit with Conventional Commits and push the branch.
+- [x] Run the targeted tests and the complete gate named in `AGENTS.md`.
+      Log: `.context/sidecar-backend-stores/gate/combined.log`.
+- [x] Commit with Conventional Commits and push the branch.
 - [ ] Review the complete local diff against `origin/main` with the
       `implementation-review` skill after the push. Report the findings,
       then apply the fix rule: fix the `fix now` findings, record

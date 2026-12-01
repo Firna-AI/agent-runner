@@ -7,7 +7,8 @@ use axum::body::{Body, BodyDataStream, Bytes};
 use axum::http::HeaderValue;
 use futures_util::{StreamExt as _, stream};
 
-use crate::logins::{Access, ModelLogin};
+use crate::login_record::Access;
+use crate::logins::ModelLogin;
 use crate::refusal::Refusal;
 
 const REPLACEMENT: &[u8] = b"[redacted]";
@@ -24,8 +25,8 @@ impl Mask {
         if let Some(refresh) = access.refresh_value() {
             patterns.push(refresh.to_owned());
         }
-        if login.custom_upstream {
-            patterns.push(login.upstream.origin().ascii_serialization());
+        if let Some(upstream) = &login.upstream {
+            patterns.push(upstream.origin().ascii_serialization());
         }
         let header_patterns = patterns
             .iter()

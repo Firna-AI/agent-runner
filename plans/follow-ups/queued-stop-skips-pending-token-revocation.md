@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1137.
-- **Location:** `crates/runner-core/src/runtime/commands.rs:179`, `crates/runner-core/src/runtime/end.rs:145`, `crates/runner-core/src/runtime/priority.rs:45` and `:119`, `crates/runner-core/src/runtime/prepare.rs:105`, `crates/runner-core/src/runtime/revocation.rs:40`, [Turn revocation](../../docs/credential-sidecar.md#turn-revocation).
+- **Location:** `crates/runner-core/src/runtime/commands.rs:179`, `crates/runner-core/src/runtime/end.rs:145`, `crates/runner-core/src/runtime/priority.rs:45` and `:119`, `crates/runner-core/src/runtime/prepare.rs:105`, `crates/runner-core/src/runtime/revocation.rs:40`, [Turn revocation](../../docs/sidecar-stores.md#turn-revocation).
 - **Reason:** The queued path predates the reviewed change.
 
 - **Terms:**

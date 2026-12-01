@@ -34,9 +34,8 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<(), Error> {
     let gateway = Gateway::load(&cli.config).await?;
-    let listener = TcpListener::bind(gateway.listen())
-        .await
-        .or(Err(Error::Listener))?;
+    let address = gateway.listen().ok_or(Error::Listener)?;
+    let listener = TcpListener::bind(address).await.or(Err(Error::Listener))?;
     let mut interrupt = signal(SignalKind::interrupt()).or(Err(Error::Listener))?;
     let mut terminate = signal(SignalKind::terminate()).or(Err(Error::Listener))?;
     gateway

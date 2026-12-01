@@ -10,8 +10,8 @@ These docs hold the requirements:
   events that the receiver refuses.
 - [Turns and agents](turns-and-agents.md): the threads, the turns,
   steering, app notes, and the agents.
-- [Credential sidecar](credential-sidecar.md): the turn token, the
-  gateway, and the real logins.
+- [Credential sidecar](credential-sidecar.md): the turn token and the
+  gateway. [Sidecar stores](sidecar-stores.md) gives the logins and stores.
 - [Secrets](secrets.md): approved runs with secret values, backend tools,
   and the output filter.
 - [Files and stats](files-and-stats.md): the roots, the file reports, the
@@ -36,7 +36,7 @@ These docs hold the requirements:
 - The **sidecar** holds the real logins of the agents. It serves the
   **gateway**. The gateway takes each model request with a turn token,
   adds the real login, and sends the request on to the provider
-  (Decision 4). A backend can serve the same gateway.
+  (Decision 4). A backend can serve the same gateway with its own stores.
 - The **feed** is an HTTPS address that serves signed release manifests
   and their parts.
 
@@ -82,9 +82,9 @@ The dependency direction:
 - `runner-agents`, `runner-files`, `runner-stats`, and `runner-update`
   implement traits of `runner-core`. `runner-cli` composes them with a
   transport.
-- `runner-sidecar` depends only on `runner-protocol`, for the turn token
-  format. So a backend that signs turn tokens and a sidecar that checks
-  them share one implementation.
+- `runner-sidecar` depends only on `runner-protocol` among the workspace
+  crates, for the turn token format. So a backend that signs turn tokens
+  and a sidecar that checks them share one implementation.
 
 ## Trust boundaries
 
@@ -96,7 +96,8 @@ The dependency direction:
 - **The sidecar boundary** holds the real logins and their refresh
   tokens. The sidecar runs in another container, as another user, or on
   another host. Reason: a process of the agent user can read each file of
-  that user.
+  that user. When a backend serves the gateway, the backend and its login
+  store hold this boundary.
 - **The backend** holds the check of each runner token, the private key
   that signs turn tokens, the secret values, and the backend tools. It
   decides which turns run.
@@ -121,8 +122,9 @@ These rules hold at the boundaries:
    starts the agent process, and streams its output as events. The
    backend confirms each stored event. The turn gets exactly one end.
 2. **Model requests.** The agent program sends each model request to the
-   gateway with the turn token. The gateway checks the token, adds the
-   real login, and streams the answer back.
+   gateway with the turn token. The gateway checks the token and asks the
+   revocation store whether the token can start a request. It reads the
+   real login from the login store, adds it, and streams the answer back.
 3. **Secret runs and backend tools.** The agent calls a tool of the
    `agent-runner mcp` server. The server asks the runner over a private
    socket. The runner sends `secret.request` or `tool.call` to the

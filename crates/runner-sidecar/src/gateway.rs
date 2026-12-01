@@ -1,0 +1,115 @@
+//! Compose the credential gateway for a sidecar process or an embedding server.
+
+use std::collections::BTreeMap;
+use std::future::{Future, IntoFuture};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+
+use axum::Router;
+use ed25519_dalek::VerifyingKey;
+use tokio::net::TcpListener;
+
+use crate::clock::{Clock, WallClock};
+use crate::error::Error;
+use crate::http;
+use crate::logins::LoginStore;
+use crate::oauth::OAuth;
+use crate::oauth::provider::HttpRefresh;
+use crate::revocation::{DenyList, RevocationStore};
+use crate::server::State;
+use crate::settings;
+use crate::token::Keyring;
+
+/// Settings supplied by an embedding server.
+pub struct GatewaySettings {
+    /// Verification keys indexed by the token's key ID.
+    pub keys: BTreeMap<String, VerifyingKey>,
+    /// The store that owns the login records and OAuth rotations.
+    pub logins: Arc<dyn LoginStore>,
+    /// The store that decides whether a verified turn can start a request.
+    pub revocations: Arc<dyn RevocationStore>,
+}
+
+/// The model and Git credential gateway.
+pub struct Gateway {
+    listen: Option<SocketAddr>,
+    state: Arc<State>,
+}
+
+impl Gateway {
+    /// Build a gateway using stores supplied by the embedding server.
+    pub fn new(settings: GatewaySettings) -> Result<Self, Error> {
+        Self::build(
+            None,
+            Keyring::new(settings.keys)?,
+            settings.logins,
+            settings.revocations,
+        )
+    }
+
+    /// Load the sidecar's private TOML settings and file stores.
+    pub async fn load(path: &Path) -> Result<Self, Error> {
+        let (listen, keys, logins, revocations) = settings::load(path).await?;
+        let revocations = DenyList::open(
+            revocations.path,
+            WallClock.now().ok_or(Error::Revocations)?,
+            revocations.retention,
+        )
+        .await?;
+        Self::build(Some(listen), keys, Arc::new(logins), Arc::new(revocations))
+    }
+
+    fn build(
+        listen: Option<SocketAddr>,
+        keys: Keyring,
+        logins: Arc<dyn LoginStore>,
+        revocations: Arc<dyn RevocationStore>,
+    ) -> Result<Self, Error> {
+        let client = http::client()?;
+        let clock: Arc<dyn Clock> = Arc::new(WallClock);
+        let refresher = Arc::new(HttpRefresh(client.clone(), clock.clone()));
+        let state = Arc::new(State {
+            keys,
+            http: Arc::new(client),
+            oauth: Arc::new(OAuth::new(clock, refresher, logins)),
+            revocations,
+        });
+        Ok(Self { listen, state })
+    }
+
+    /// The address named in the TOML settings, if the gateway was loaded from TOML.
+    pub fn listen(&self) -> Option<SocketAddr> {
+        self.listen
+    }
+
+    /// The gateway routes, with on-demand login refresh.
+    pub fn router(&self) -> Router {
+        self.state.clone().router()
+    }
+
+    /// Renew idle logins until the caller drops the returned future.
+    pub async fn renew_logins(&self) {
+        self.state.oauth.renew().await;
+    }
+
+    /// Wait for tracked rotations after the server and renewal loop have stopped.
+    pub async fn finish(&self) {
+        self.state.oauth.finish().await;
+    }
+
+    /// Serve requests, renew idle logins, and finish rotations on shutdown.
+    pub async fn serve(
+        self,
+        listener: TcpListener,
+        shutdown: impl Future<Output = ()> + Send + 'static,
+    ) -> Result<(), Error> {
+        let server = axum::serve(listener, self.router()).with_graceful_shutdown(shutdown);
+        let result = tokio::select! {
+            result = server.into_future() => result.or(Err(Error::Listener)),
+            () = self.renew_logins() => Err(Error::Listener),
+        };
+        self.finish().await;
+        result
+    }
+}

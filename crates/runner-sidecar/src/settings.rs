@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::HeaderValue;
 use runner_protocol::credentials::LoginKind;
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
@@ -15,21 +14,12 @@ use serde::Deserialize;
 
 use crate::endpoint::parse_endpoint;
 use crate::error::Error;
-use crate::logins::{Credential, Logins, ModelLogin};
-use crate::oauth::provider::{Format, RefreshRequest};
+use crate::file_logins::FileLoginStore;
+use crate::login_record::{LoginRecord, check_login};
+use crate::logins::{GitHubLogin, LoginId, ModelCredential, ModelLogin};
 use crate::oauth::store::CredentialFile;
-use crate::oauth::{Login, valid_secret};
 use crate::revocation::DEFAULT_RETENTION;
 use crate::token::Keyring;
-
-const ANTHROPIC: &str = "https://api.anthropic.com";
-const OPENAI: &str = "https://api.openai.com/v1";
-const CHATGPT: &str = "https://chatgpt.com";
-const CLAUDE_REFRESH: &str = "https://platform.claude.com/v1/oauth/token";
-const CLAUDE_CLIENT: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const CHATGPT_REFRESH: &str = "https://auth.openai.com/oauth/token";
-const CHATGPT_CLIENT: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-const GITHUB_REFRESH: &str = "https://github.com/login/oauth/access_token";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,7 +66,7 @@ struct GitHub {
 
 pub(crate) async fn load(
     path: &Path,
-) -> Result<(SocketAddr, Keyring, Logins, RevocationSettings), Error> {
+) -> Result<(SocketAddr, Keyring, FileLoginStore, RevocationSettings), Error> {
     let path = tokio::fs::canonicalize(path)
         .await
         .or(Err(Error::SettingsFile))?;
@@ -106,16 +96,21 @@ pub(crate) async fn load(
             .map_or(DEFAULT_RETENTION, Duration::from_secs),
     };
     let keys = Keyring::load(settings.keys)?;
+    let mut files = BTreeMap::new();
     let mut models = BTreeMap::new();
     for settings in settings.logins {
-        let (id, login) = settings.open(directory).await?;
+        let (id, login, file) = settings.open(directory).await?;
+        if let Some(file) = file {
+            files.insert(LoginId::Model(id.clone()), Arc::new(file));
+        }
         if id.is_empty() || models.insert(id, login).is_some() {
             return Err(Error::Settings);
         }
     }
     let mut github = BTreeMap::new();
     for settings in settings.github_logins {
-        let (id, login) = settings.open(directory).await?;
+        let (id, login, file) = settings.open(directory).await?;
+        files.insert(LoginId::GitHub(id.clone()), Arc::new(file));
         if id.is_empty() || github.insert(id, login).is_some() {
             return Err(Error::Settings);
         }
@@ -123,84 +118,69 @@ pub(crate) async fn load(
     Ok((
         settings.listen,
         keys,
-        Logins { models, github },
+        FileLoginStore::new(models, github, files),
         revocations,
     ))
 }
 
 impl Model {
-    async fn open(self, directory: &Path) -> Result<(String, ModelLogin), Error> {
-        let default_upstream = match (self.agent, self.kind) {
-            (Agent::Claude, _) => ANTHROPIC,
-            (Agent::Codex, LoginKind::ApiKey) => OPENAI,
-            (Agent::Codex, LoginKind::Token) => CHATGPT,
-        };
-        let upstream = parse_endpoint(self.upstream.as_deref().unwrap_or(default_upstream))?;
-        let account_id = match (self.agent, self.kind, self.account_id.as_deref()) {
-            (Agent::Codex, LoginKind::Token, Some(account))
-                if !account.is_empty() && account.bytes().all(|byte| byte.is_ascii_graphic()) =>
-            {
-                Some(HeaderValue::from_str(account).or(Err(Error::Settings))?)
-            }
-            (Agent::Codex, LoginKind::Token, _) | (_, _, Some(_)) => return Err(Error::Settings),
-            (_, _, None) => None,
-        };
-        let credential = match (self.kind, self.api_key, self.token_file) {
+    async fn open(
+        self,
+        directory: &Path,
+    ) -> Result<(String, ModelLogin, Option<CredentialFile>), Error> {
+        let upstream = self.upstream.as_deref().map(parse_endpoint).transpose()?;
+        let (credential, file) = match (self.kind, self.api_key, self.token_file) {
             (LoginKind::ApiKey, Some(key), None)
-                if valid_secret(&key) && self.refresh_url.is_none() && self.client_id.is_none() =>
+                if self.account_id.is_none()
+                    && self.refresh_url.is_none()
+                    && self.client_id.is_none() =>
             {
-                Credential::Key(key)
+                (ModelCredential::ApiKey(key), None)
             }
             (LoginKind::Token, None, Some(path)) => {
-                let (format, default_url, default_client) = match self.agent {
-                    Agent::Claude => (Format::Claude, CLAUDE_REFRESH, CLAUDE_CLIENT),
-                    Agent::Codex => (Format::ChatGpt, CHATGPT_REFRESH, CHATGPT_CLIENT),
-                };
-                let spec = RefreshRequest {
-                    format,
-                    endpoint: parse_endpoint(self.refresh_url.as_deref().unwrap_or(default_url))?,
-                    client_id: self.client_id.unwrap_or_else(|| default_client.to_owned()),
-                    client_secret: None,
-                };
-                Credential::OAuth(open_tokens(directory.join(path), spec).await?)
+                let refresh_url = self
+                    .refresh_url
+                    .as_deref()
+                    .map(parse_endpoint)
+                    .transpose()?;
+                let (file, tokens) = CredentialFile::open(directory.join(path)).await?;
+                (
+                    ModelCredential::OAuth {
+                        tokens,
+                        account_id: self.account_id,
+                        refresh_url,
+                        client_id: self.client_id,
+                    },
+                    Some(file),
+                )
             }
             _ => return Err(Error::Settings),
         };
-        Ok((
-            self.id,
-            ModelLogin {
-                agent: self.agent,
-                upstream,
-                custom_upstream: self.upstream.is_some(),
-                account_id,
-                credential,
-            },
-        ))
+        let login = ModelLogin {
+            agent: self.agent,
+            upstream,
+            credential,
+        };
+        check_login(LoginRecord::Model(&login))?;
+        Ok((self.id, login, file))
     }
 }
 
 impl GitHub {
-    async fn open(self, directory: &Path) -> Result<(String, Login), Error> {
-        if !valid_secret(&self.client_secret) {
-            return Err(Error::Settings);
-        }
-        let spec = RefreshRequest {
-            endpoint: parse_endpoint(self.refresh_url.as_deref().unwrap_or(GITHUB_REFRESH))?,
+    async fn open(self, directory: &Path) -> Result<(String, GitHubLogin, CredentialFile), Error> {
+        let refresh_url = self
+            .refresh_url
+            .as_deref()
+            .map(parse_endpoint)
+            .transpose()?;
+        let (file, tokens) = CredentialFile::open(directory.join(self.token_file)).await?;
+        let login = GitHubLogin {
+            tokens,
             client_id: self.client_id,
-            client_secret: Some(self.client_secret),
-            format: Format::GitHub,
+            client_secret: self.client_secret,
+            refresh_url,
         };
-        Ok((
-            self.id,
-            open_tokens(directory.join(self.token_file), spec).await?,
-        ))
+        check_login(LoginRecord::GitHub(&login))?;
+        Ok((self.id, login, file))
     }
-}
-
-async fn open_tokens(path: PathBuf, request: RefreshRequest) -> Result<Login, Error> {
-    if request.client_id.is_empty() {
-        return Err(Error::Settings);
-    }
-    let (file, tokens) = CredentialFile::open(path).await?;
-    Login::new(request, Arc::new(file), tokens).or(Err(Error::Store))
 }

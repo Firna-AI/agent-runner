@@ -18,6 +18,7 @@ mod revocation;
 mod secrets;
 mod services;
 mod stats;
+mod stop;
 mod validation;
 
 #[cfg(target_os = "linux")]

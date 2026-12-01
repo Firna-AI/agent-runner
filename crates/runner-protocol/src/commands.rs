@@ -71,16 +71,6 @@ pub enum Command {
 }
 
 impl Command {
-    /// Whether this command spends an ordinary slot with current peers.
-    pub fn uses_command_budget(&self) -> bool {
-        self.budget_class() == Some(CommandClass::Ordinary)
-    }
-
-    /// Whether this command spends a slot in the separate note allowance.
-    pub fn uses_notice_budget(&self) -> bool {
-        self.budget_class() == Some(CommandClass::Notice)
-    }
-
     /// The allowance this command normally spends when both budgets are active.
     pub fn budget_class(&self) -> Option<CommandClass> {
         match self {

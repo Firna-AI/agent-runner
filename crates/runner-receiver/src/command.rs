@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Weak;
 
 use runner_protocol::codec::{self, Message};
+use runner_protocol::command_budget::CommandClass;
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::files::reports::RefreshReport;
 use runner_protocol::handshake::{Capability, KnownCapability};
@@ -68,7 +69,7 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
         command.budget_class()
     };
     let separate_notice =
-        command.uses_notice_budget() && connection.welcome.notice_budget.is_some();
+        class == Some(CommandClass::Notice) && connection.welcome.notice_budget.is_some();
     let target = match &command {
         Command::Builtin(command) => {
             if let Some(capability) = required_capability(command)

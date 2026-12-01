@@ -58,7 +58,8 @@ cargo test --locked -p runner-protocol
 - `EventEnvelope` and `Confirm` carry outbox positions. [Envelope](src/envelope.rs)
 - `Command`, `Event`, and `Reply` group the traffic by role.
   [Commands](src/commands.rs) · [Events](src/events.rs) · [Replies](src/replies.rs)
-- Agent choices, turn credentials, and turn events share thread and turn IDs.
+- Turn credentials share their gateway URL parser with the runner and
+  the gateway clients. Agent choices and turn events share thread and turn IDs.
   [Turns](src/turns.rs) · [Credentials](src/credentials.rs) · [Turn events](src/turn_events.rs)
 - Reports and queries carry files, resources, ports, and skills.
   [Files](src/files/mod.rs) · [Stats](src/stats.rs) · [Optional reports](src/optional_reports.rs)

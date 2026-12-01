@@ -1,6 +1,10 @@
 //! Credential fields supplied for a turn.
 
+use std::cell::Cell;
+
+use http::Uri;
 use serde::{Deserialize, Serialize};
+use url::{SyntaxViolation, Url};
 
 use crate::ids::{AccountId, UserId};
 use crate::sensitive::SensitiveString;
@@ -60,4 +64,28 @@ pub struct TurnCredential {
     /// The Git credential gateway route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_credential_url: Option<String>,
+}
+
+/// Parse an HTTP or HTTPS request target without user information or a query.
+/// Fragments are omitted from the returned URL.
+pub fn parse_gateway_url(input: &str) -> Option<Url> {
+    let has_user_info = Cell::new(false);
+    let mut url = Url::options()
+        .syntax_violation_callback(Some(&|violation| {
+            if violation == SyntaxViolation::EmbeddedCredentials {
+                has_user_info.set(true);
+            }
+        }))
+        .parse(input)
+        .ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || has_user_info.get()
+        || url.query().is_some()
+    {
+        return None;
+    }
+    url.set_fragment(None);
+    url.as_str().parse::<Uri>().ok()?;
+    Some(url)
 }

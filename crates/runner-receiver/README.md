@@ -75,7 +75,7 @@ cargo test --locked -p runner-receiver
 - [`RunnerStore` and `RunnerState`](src/store.rs) define the storage boundary and receipt transitions.
 - [`CommandSender`](src/command.rs) sends commands and registers new turn identities.
 - [Secret and tool replies](src/secrets.rs) send answers tied to a committed request or call.
-- [`MemoryStore`](src/memory.rs) implements the storage boundary for tests and examples.
+- [`MemoryStore`](src/memory.rs) implements the storage boundary for tests and examples. It reloads its in-memory JSON state on each state operation.
 
 ### Related Docs
 

@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use runner_core::AgentError;
+use runner_core::protocol::credentials::parse_gateway_url;
 use runner_core::protocol::sensitive::SensitiveString;
 use serde_json::json;
 
-use super::config::{Login, gateway_uri};
+use super::config::Login;
 use super::events::Events;
 use super::rpc::{Fault, Rpc};
 use super::wire::requests::{
@@ -76,7 +77,8 @@ impl Setup {
             if let Some(address) = config
                 .requirements
                 .and_then(|requirements| requirements.chatgpt_base_url)
-                && gateway_uri(&address).as_ref() != Some(expected)
+                && parse_gateway_url(&address)
+                    .is_none_or(|url| url.as_str().trim_end_matches('/') != expected)
             {
                 return Err(AgentError::Failed);
             }

@@ -1,9 +1,6 @@
 //! The process boundary and its runner-independent lifetime signal.
 
-#[cfg(target_os = "linux")]
 mod cgroup;
-#[cfg(target_os = "macos")]
-mod process_group;
 
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
@@ -16,10 +13,7 @@ use tokio::process::{Child, Command};
 
 use super::wire::ToolError;
 
-#[cfg(target_os = "linux")]
 pub(super) use self::cgroup::Scope;
-#[cfg(target_os = "macos")]
-pub(super) use self::process_group::Scope;
 
 struct Watchdog {
     lease: Option<UnixStream>,

@@ -24,6 +24,13 @@ struct Calls(mpsc::UnboundedSender<(String, SensitiveString)>);
 
 #[async_trait]
 impl Revoker for Calls {
+    fn revocation_url(&self, gateway: &str) -> Result<String, Unavailable> {
+        gateway
+            .strip_suffix("/v1/model/codex")
+            .map(|origin| format!("{origin}/v1/turn/revoke"))
+            .ok_or(Unavailable)
+    }
+
     async fn revoke(&self, gateway: &str, token: &SensitiveString) -> Result<(), Unavailable> {
         self.0.send((gateway.to_owned(), token.clone())).unwrap();
         Err(Unavailable)
@@ -101,6 +108,67 @@ async fn each_terminal_outcome_attempts_revocation_before_publishing_the_end() {
         );
     }
     assert_eq!(received.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_turn_without_a_revoke_path_does_not_start() {
+    assert_gateway_refusal("http://gateway.example/model", None, false).await;
+}
+
+#[tokio::test]
+async fn a_turn_with_an_invalid_git_credential_url_does_not_start() {
+    for endpoint in [
+        "http://localhost/v1/git/credential?",
+        "http://{gateway}/v1/git/credential",
+    ] {
+        assert_gateway_refusal(GATEWAY, Some(endpoint), true).await;
+    }
+}
+
+#[tokio::test]
+async fn permissive_revokers_cannot_admit_an_invalid_model_gateway() {
+    assert_gateway_refusal("ftp://gateway.example/v1/model/codex", None, false).await;
+}
+
+async fn assert_gateway_refusal(gateway: &str, git: Option<&str>, revokes: bool) {
+    let (driver, mut starts) = ScriptedDriver::new();
+    let (calls, mut received) = mpsc::unbounded_channel();
+    let host = Host::spawn(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            driver,
+            turn_revoker: Some(Arc::new(Calls(calls))),
+            ..Services::default()
+        },
+    );
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    let mut request = turn("thread", "invalid-gateway");
+    request.credential.gateway_url = gateway.to_owned();
+    request.credential.git_credential_url = git.map(str::to_owned);
+    send(&backend, BuiltinCommand::Turn(Box::new(request.clone()))).await;
+
+    let result = bounded(async {
+        tokio::select! {
+            start = starts.recv() => Err(start.unwrap().request.turn.turn_id.clone()),
+            end = event(&mut backend) => Ok(end),
+        }
+    })
+    .await;
+    assert!(
+        matches!(&result, Ok(BuiltinEvent::TurnFailed(end))
+        if end.error.code.as_str() == "invalid_command"
+            && end.turn.turn_id == request.turn_id
+            && end.user_message_ids == [request.message.id]),
+        "{result:?}"
+    );
+    let expected = if revokes {
+        Ok((GATEWAY.to_owned(), request.credential.token))
+    } else {
+        Err(mpsc::error::TryRecvError::Empty)
+    };
+    assert_eq!(received.try_recv(), expected);
     host.shutdown().await;
 }
 

@@ -82,6 +82,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   `agent_mismatch`.
 - A `turn` for an agent or a login kind that the `hello` did not offer
   fails with `agent_unavailable`.
+- A `turn` with an invalid `gatewayUrl` or `gitCredentialUrl` fails with
+  `invalid_command` before any agent receives the token. See
+  [The turn credential](credential-sidecar.md#the-turn-credential).
 - The runner sends the end of a turn only after each agent process of the
   turn has exited.
 

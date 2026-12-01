@@ -8,6 +8,7 @@ use std::io::{BufReader, ErrorKind};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use runner_protocol::wire::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -20,11 +21,13 @@ use crate::token::Verified;
 pub use self::client::{Client, Unavailable};
 
 pub(crate) const PATH: &str = "/v1/turn/revoke";
+pub(crate) const DEFAULT_RETENTION: Duration = Duration::from_secs(86_400);
 
 #[derive(Clone)]
 pub(crate) struct DenyList {
     live: Arc<Mutex<LiveRecords>>,
     writer: Arc<tokio::sync::Mutex<Writer>>,
+    retention: Duration,
 }
 
 #[derive(Clone)]
@@ -69,11 +72,12 @@ impl RevokedTokens {
             && !self.entries.contains_key(&token.fingerprint)
     }
 
-    fn prune(&mut self, now: Timestamp) -> bool {
+    fn prune(&mut self, now: Timestamp, retention: Duration) -> bool {
         let count = self.entries.len();
         let expired_through = &mut self.expired_through;
         self.entries.retain(|_, expiry| {
-            if *expiry <= now {
+            let expired_for = u64::try_from(now.as_millis() - expiry.as_millis());
+            if expired_for.is_ok_and(|ms| Duration::from_millis(ms) >= retention) {
                 *expired_through = (*expired_through).max(Some(*expiry));
                 return false;
             }
@@ -82,8 +86,8 @@ impl RevokedTokens {
         self.entries.len() != count
     }
 
-    fn revoke(&mut self, token: Verified) -> bool {
-        let pruned = self.prune(token.checked_at);
+    fn revoke(&mut self, token: Verified, retention: Duration) -> bool {
+        let pruned = self.prune(token.checked_at, retention);
         let expiry = token.claims.exp;
         let added = self.expired_through.is_none_or(|cutoff| cutoff < expiry)
             && self.entries.insert(token.fingerprint, expiry).is_none();
@@ -92,18 +96,28 @@ impl RevokedTokens {
 }
 
 impl DenyList {
-    fn new(tokens: RevokedTokens, file: Box<dyn WriteRevocations>, revision: u64) -> Self {
+    fn new(
+        tokens: RevokedTokens,
+        file: Box<dyn WriteRevocations>,
+        revision: u64,
+        retention: Duration,
+    ) -> Self {
         Self {
             live: Arc::new(Mutex::new(LiveRecords { tokens, revision })),
             writer: Arc::new(tokio::sync::Mutex::new(Writer {
                 file,
                 saved_revision: 0,
             })),
+            retention,
         }
     }
 
-    pub(crate) async fn open(path: PathBuf, now: Timestamp) -> Result<Self, Error> {
-        tokio::task::spawn_blocking(move || RevocationFile::open(path, now))
+    pub(crate) async fn open(
+        path: PathBuf,
+        now: Timestamp,
+        retention: Duration,
+    ) -> Result<Self, Error> {
+        tokio::task::spawn_blocking(move || RevocationFile::open(path, now, retention))
             .await
             .or(Err(Error::Revocations))?
     }
@@ -121,7 +135,7 @@ impl DenyList {
     pub(crate) async fn revoke(&self, token: Verified) -> Result<(), Error> {
         let revision = {
             let mut live = self.live.lock().or(Err(Error::Revocations))?;
-            if live.tokens.revoke(token) {
+            if live.tokens.revoke(token, self.retention) {
                 live.revision += 1;
             }
             live.revision
@@ -149,7 +163,7 @@ impl DenyList {
 }
 
 impl RevocationFile {
-    fn open(path: PathBuf, now: Timestamp) -> Result<DenyList, Error> {
+    fn open(path: PathBuf, now: Timestamp, retention: Duration) -> Result<DenyList, Error> {
         let mut lock_path = path.as_os_str().to_owned();
         lock_path.push(".lock");
         let lock = OpenOptions::new()
@@ -161,11 +175,12 @@ impl RevocationFile {
             .or(Err(Error::Revocations))?;
         lock.try_lock().or(Err(Error::Revocations))?;
         let mut records = read_records(&path)?;
-        let revision = u64::from(records.prune(now));
+        let revision = u64::from(records.prune(now, retention));
         Ok(DenyList::new(
             records,
             Box::new(Self { path, _lock: lock }),
             revision,
+            retention,
         ))
     }
 }

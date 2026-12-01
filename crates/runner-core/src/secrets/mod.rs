@@ -1,14 +1,17 @@
 //! The runner's private tool server and approval-gated command execution.
 
+#[cfg(target_os = "linux")]
 mod capture;
 mod config;
 mod framing;
 mod git_credential;
 mod mcp;
 mod pending;
+#[cfg(target_os = "linux")]
 mod process;
 mod registry;
 mod rpc;
+#[cfg(target_os = "linux")]
 mod scope;
 mod service;
 mod socket;

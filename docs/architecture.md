@@ -182,7 +182,8 @@ The runner supports Linux first, and macOS for the core (Decision 8).
 
 | Part | Linux | macOS |
 | --- | --- | --- |
-| Threads, turns, agents, secrets, backend tools | Yes | Yes |
+| Threads, turns, agents, backend tools | Yes | Yes |
+| Approved secret commands | [With cgroup delegation](secrets.md#the-run) | Refused before execution |
 | File reports, reads, diffs | Yes | Yes |
 | File watches | inotify | FSEvents |
 | Stats | cgroup v2, `/proc`, and `statvfs` | `sysctl` and `statvfs` |

@@ -92,8 +92,9 @@ refresh_url = '{}/refresh'
     }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     let turn = SensitiveString::new(token("sk-", "codex", "codex-key", Some("git-login")));
+    let localhost_access = format!("{}/v1/git/credential", sidecar.localhost_url());
     assert_eq!(
-        relay.request(&access, &turn).await.unwrap(),
-        Some(SensitiveString::new("git-fresh"))
+        relay.request(&localhost_access, &turn).await.ok(),
+        Some(Some(SensitiveString::new("git-fresh")))
     );
 }

@@ -33,3 +33,15 @@ jobs:
 
       - name: Workspace gate
         run: cargo xtask check
+
+      - name: Approved command refusal without delegation
+        run: |
+          cargo test --locked -p runner-core --test runner scenarios::secrets::refusal:: -- --ignored
+
+      - name: Approved commands with cgroup delegation
+        run: |
+          user_id=$(id -u)
+          sudo -n systemctl start "user@$user_id.service"
+          export XDG_RUNTIME_DIR="/run/user/$user_id"
+          systemd-run --user --scope -p Delegate=yes -- \
+            cargo test --locked -p runner-core --test runner scenarios::secrets::containment:: -- --ignored

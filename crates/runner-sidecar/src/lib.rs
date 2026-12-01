@@ -44,12 +44,16 @@ pub struct Gateway {
 impl Gateway {
     /// Load the sidecar settings and logins.
     pub async fn load(path: &Path) -> Result<Self, Error> {
-        let (listen, keys, logins, revocations_path) = settings::load(path).await?;
+        let (listen, keys, logins, revocation_settings) = settings::load(path).await?;
         let client = http::client()?;
         let clock: Arc<dyn Clock> = Arc::new(WallClock);
         let refresher = Arc::new(HttpRefresh(client.clone(), clock.clone()));
-        let revocations =
-            DenyList::open(revocations_path, clock.now().ok_or(Error::Revocations)?).await?;
+        let revocations = DenyList::open(
+            revocation_settings.path,
+            clock.now().ok_or(Error::Revocations)?,
+            revocation_settings.retention,
+        )
+        .await?;
         let state = Arc::new(State {
             keys,
             logins,

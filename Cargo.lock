@@ -1459,7 +1459,6 @@ name = "runner-agents"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "http",
  "runner-core",
  "rustix",
  "serde",
@@ -1537,10 +1536,12 @@ dependencies = [
 name = "runner-protocol"
 version = "0.1.0"
 dependencies = [
+ "http",
  "insta",
  "serde",
  "serde_json",
  "thiserror",
+ "url",
 ]
 
 [[package]]

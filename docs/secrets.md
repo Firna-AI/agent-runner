@@ -7,9 +7,10 @@ the filter. The terms are those of the
 [architecture doc](architecture.md#terms).
 
 A secret reaches the machine only for one run that the backend approves
-(Decision 5). The runner then runs one command with the values in its
-environment, and masks the values in its output. Reason: the agent and a
-prompt injection then never read a value in normal use.
+(Decision 5). When the host supports the run, the runner executes one
+command with the values in its environment and masks them in the output.
+The agent can read the command result without receiving the values in
+normal use.
 
 ## The runner server
 
@@ -79,8 +80,8 @@ These rules apply to the answer:
   `invalid_grant`.
 - An answer after the expiry, after the end of the turn, or for an unknown
   request changes nothing.
-- The tool result of a call with no run gives the status `denied`, with
-  the message of the backend, or `expired`.
+- A denial returns `denied` with the backend message if supplied.
+  Expiry or turn end returns `expired`.
 
 ## The run
 
@@ -92,12 +93,12 @@ These rules apply to the answer:
   file of the runner holds a value.
 - The runner gives each approved run its own process scope. Shell exit,
   tool disconnect, turn end, and runner process death end the scope.
-- Linux uses cgroup v2, which retains descendants that reparent or
-  create a new session. A Linux runner needs writable delegation of its
-  cgroup at `/sys/fs/cgroup` with `cgroup.kill` (Linux 5.14 or newer).
-  Without it the runner returns a tool error before the command starts.
-- macOS uses a dedicated process group. A descendant that leaves that
-  group can survive the scope, including one that creates a new session.
+- Approved runs require Linux with writable cgroup v2 delegation at
+  `/sys/fs/cgroup` and `cgroup.kill` (Linux 5.14 or newer). The cgroup
+  retains descendants that reparent or create a new session.
+- On macOS and on Linux without the required delegation, an approved run
+  returns a tool error before the command starts or any value reaches a
+  process.
 - The tool result holds `exitCode`, `stdout`, and `stderr`. Each stream
   passes the output filter first. Each keeps its last 64 KiB, or 65,536
   bytes, with the count of omitted bytes.

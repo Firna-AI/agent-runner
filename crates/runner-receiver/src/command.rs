@@ -189,20 +189,27 @@ async fn cancel_known_turn(
         check_turn_only: true,
         ..target.clone()
     };
-    let mut request = connection.stop_requests.begin().await?;
-    {
-        let _ends = locks.ends.read().await;
-        if prepare(connection, &lookup).await?.is_none() {
-            return Ok(false);
+    let mut released = connection.stop_requests.releases();
+    let request = loop {
+        released.borrow_and_update();
+        {
+            let _ends = locks.ends.read().await;
+            if prepare(connection, &lookup).await?.is_none() {
+                return Ok(false);
+            }
+            let _resend = connection.track_resend().await;
+            if let Some(mut request) = connection.stop_requests.try_begin()? {
+                let cancel = StopCancel {
+                    request: request.number,
+                    stop: stop.clone(),
+                };
+                connection.send(&Message::StopCancel(cancel)).await?;
+                request.sent();
+                break request;
+            }
         }
-        let _resend = connection.track_resend().await;
-        let cancel = StopCancel {
-            request: request.number,
-            stop: stop.clone(),
-        };
-        connection.send(&Message::StopCancel(cancel)).await?;
-        request.sent();
-    }
+        released.changed().await.or(Err(Error::Closed))?;
+    };
     request.known().await
 }
 

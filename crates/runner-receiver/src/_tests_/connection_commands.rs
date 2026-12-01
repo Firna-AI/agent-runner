@@ -1,5 +1,8 @@
 //! Command preparation and transport ordering under controlled waits.
 
+#[path = "connection_stop_slots.rs"]
+mod stop_slots;
+
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
@@ -160,8 +163,8 @@ async fn stop_registers_and_sends_while_an_earlier_command_is_blocked() {
     let connection = connected(mock, store_release.clone(), write_release.clone());
     let sender = CommandSender(Arc::downgrade(&connection));
     let mut stalled = pin!(sender.send(message("first", "held")));
-    let mut during_store = pin!(sender.send(stop("stop-during-store")));
-    let mut during_write = pin!(sender.send(stop("stop-during-write")));
+    let mut during_store = pin!(sender.send(stop("first", "stop-during-store")));
+    let mut during_write = pin!(sender.send(stop("first", "stop-during-write")));
     let mut context = Context::from_waker(Waker::noop());
 
     assert!(stalled.as_mut().poll(&mut context).is_pending());
@@ -183,6 +186,8 @@ async fn stop_registers_and_sends_while_an_earlier_command_is_blocked() {
     );
     write_release.notify_one();
     stalled.await.unwrap();
+
+    stop_slots::pending_lookups_leave_space_for_a_registered_stop();
 }
 
 fn connected(
@@ -222,10 +227,10 @@ fn message(thread: &str, id: &str) -> Command {
     }))
 }
 
-fn stop(id: &str) -> Command {
+fn stop(thread: &str, id: &str) -> Command {
     Command::Builtin(BuiltinCommand::Stop(TurnControl {
         command_id: CommandId::new(id).unwrap(),
-        thread_id: ThreadId::new("first").unwrap(),
+        thread_id: ThreadId::new(thread).unwrap(),
         turn_id: TurnId::new("turn").unwrap(),
     }))
 }

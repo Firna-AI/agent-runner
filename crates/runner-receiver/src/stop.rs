@@ -1,28 +1,24 @@
 //! Match connection-local Stop results to the send that requested them.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use runner_protocol::stop::{MAX_STOP_REQUESTS, StopCancelResult};
 use runner_protocol::wire::PositiveCount;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::{oneshot, watch};
 
 use crate::error::Error;
 
+#[derive(Default)]
 pub(crate) struct StopRequests {
     requests: Mutex<Requests>,
-    slots: Arc<Semaphore>,
+    released: watch::Sender<()>,
 }
 
 #[derive(Default)]
 struct Requests {
     last: u64,
-    pending: BTreeMap<PositiveCount, Pending>,
-}
-
-struct Pending {
-    send: oneshot::Sender<bool>,
-    _slot: OwnedSemaphorePermit,
+    pending: BTreeMap<PositiveCount, oneshot::Sender<bool>>,
 }
 
 pub(crate) struct StopRequest<'a> {
@@ -32,49 +28,46 @@ pub(crate) struct StopRequest<'a> {
     sent: bool,
 }
 
-impl Default for StopRequests {
-    fn default() -> Self {
-        Self {
-            requests: Mutex::default(),
-            slots: Arc::new(Semaphore::new(MAX_STOP_REQUESTS)),
-        }
-    }
-}
-
 impl StopRequests {
-    pub(crate) async fn begin(&self) -> Result<StopRequest<'_>, Error> {
-        let slot = self
-            .slots
-            .clone()
-            .acquire_owned()
-            .await
-            .or(Err(Error::Closed))?;
+    pub(crate) fn releases(&self) -> watch::Receiver<()> {
+        self.released.subscribe()
+    }
+
+    pub(crate) fn try_begin(&self) -> Result<Option<StopRequest<'_>>, Error> {
         let mut requests = self.requests.lock().or(Err(Error::Closed))?;
+        if requests.pending.len() >= MAX_STOP_REQUESTS {
+            return Ok(None);
+        }
         let number = PositiveCount::new(requests.last + 1).map_err(Error::CommandEncoding)?;
         let (send, result) = oneshot::channel();
         requests.last = number.get();
-        requests
-            .pending
-            .insert(number, Pending { send, _slot: slot });
-        Ok(StopRequest {
+        requests.pending.insert(number, send);
+        Ok(Some(StopRequest {
             requests: self,
             number,
             result,
             sent: false,
-        })
+        }))
     }
 
     pub(crate) fn resolve(&self, result: StopCancelResult) -> Result<(), Error> {
+        if let Some(pending) = self.remove(result.request)? {
+            let _ = pending.send(result.known);
+        }
+        Ok(())
+    }
+
+    fn remove(&self, number: PositiveCount) -> Result<Option<oneshot::Sender<bool>>, Error> {
         let pending = self
             .requests
             .lock()
             .or(Err(Error::Closed))?
             .pending
-            .remove(&result.request);
-        if let Some(pending) = pending {
-            let _ = pending.send.send(result.known);
+            .remove(&number);
+        if pending.is_some() {
+            self.released.send_replace(());
         }
-        Ok(())
+        Ok(pending)
     }
 }
 
@@ -91,10 +84,8 @@ impl StopRequest<'_> {
 
 impl Drop for StopRequest<'_> {
     fn drop(&mut self) {
-        if !self.sent
-            && let Ok(mut requests) = self.requests.requests.lock()
-        {
-            requests.pending.remove(&self.number);
+        if !self.sent {
+            let _ = self.requests.remove(self.number);
         }
     }
 }

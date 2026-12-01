@@ -175,6 +175,13 @@ async fn run(
                 connection.renew_commands(commands)?;
                 continue;
             }
+            Incoming::StopCancelResult(result) => {
+                if !connection.stop_cancel() {
+                    return Err(Error::UnexpectedMessage);
+                }
+                connection.stop_requests.resolve(result)?;
+                continue;
+            }
         };
         let Ok(slot) = connection.while_open(output.reserve()).await? else {
             return Ok(());

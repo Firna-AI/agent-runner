@@ -34,9 +34,8 @@
 - **Wider fix:** B. It keeps Stop responsive, gives the shutdown order of a turn one owner, and keeps the result of each accepted save.
 - **Previous examples:** Commit `7f67c8d` covered saving read receipts once and retrying unread notes, in the test `note_receipts_cover_consumed_notes_once_and_unread_notes_can_recur` of `crates/runner-core/tests/scenarios/output/steering.rs`. Commit `61f4e77` moved the agent close ahead of the wait for the work guard.
 - **Related:**
-  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md`: shared blocked-save setup. That item covers admission of Stops for unknown turns during the stall.
+  - [Stop admission](../../docs/protocol.md#stop-admission) specifies which Stops can go through while a save blocks the command queue.
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: shared wider fix. Both items build one finalization path for the end of a turn after Stop, so one branch can do both.
-  - `plans/follow-ups/held-app-notes-can-fill-the-command-budget.md`: same code. Its option D releases the slot that `Inputs::accept_offer` keeps, and option A here changes `Inputs::acknowledge`, which calls `Inputs::accept_offer`.
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: shared wider fix. Its option B uses the same per-thread finalizer for refused turns, so that their gateway call no longer holds the dispatch of other threads.
   - The checkpoint rule defines when the stopped ends of `TurnWorker::run` carry `filesUnavailable`. [Changed files of a turn](../../docs/files-and-stats.md#changed-files-of-a-turn)
   - [Turn revocation](../../docs/credential-sidecar.md#turn-revocation) runs before the terminal event. The finalizer of option B must preserve that order.

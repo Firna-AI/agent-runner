@@ -5,14 +5,16 @@ use std::future::Future;
 use std::sync::{Arc, Weak};
 
 use runner_protocol::codec::Message;
+use runner_protocol::command_budget::{CommandBudget, CommandClass};
 use runner_protocol::handshake::{Hello, Welcome};
 use runner_protocol::ids::ThreadId;
-use runner_protocol::wire::PositiveCount;
+use runner_protocol::wire::Count;
 use runner_transport::{Frame, Transport, error};
 use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::budget::{Budget, Permit};
 use crate::error::Error;
+use crate::stop::StopRequests;
 use crate::store::RunnerStore;
 
 pub(crate) struct Connection {
@@ -20,7 +22,8 @@ pub(crate) struct Connection {
     closed: watch::Sender<bool>,
     command_order: Mutex<BTreeMap<ThreadId, Weak<ThreadCommands>>>,
     pending_resends: Mutex<Vec<watch::Receiver<()>>>,
-    budget: Option<Budget>,
+    budget: Budget,
+    pub(crate) stop_requests: StopRequests,
     pub(crate) store: Arc<dyn RunnerStore>,
     pub(crate) hello: Arc<Hello>,
     pub(crate) welcome: Arc<Welcome>,
@@ -29,6 +32,8 @@ pub(crate) struct Connection {
 #[derive(Default)]
 pub(crate) struct ThreadCommands {
     pub(crate) order: Mutex<()>,
+    pub(crate) notice_order: Mutex<()>,
+    pub(crate) turn_sent: watch::Sender<()>,
     pub(crate) ends: RwLock<()>,
     pub(crate) notes: RwLock<()>,
 }
@@ -45,7 +50,8 @@ impl Connection {
             closed: watch::Sender::new(false),
             command_order: Mutex::default(),
             pending_resends: Mutex::default(),
-            budget: welcome.command_budget.map(Budget::new),
+            budget: Budget::new(welcome.command_budget, welcome.notice_budget),
+            stop_requests: StopRequests::default(),
             store,
             hello,
             welcome,
@@ -54,6 +60,10 @@ impl Connection {
 
     pub(crate) fn close(&self) {
         self.closed.send_replace(true);
+    }
+
+    pub(crate) fn stop_cancel(&self) -> bool {
+        self.welcome.stop_cancel.is_some()
     }
 
     pub(crate) async fn thread_commands(&self, thread: &ThreadId) -> Arc<ThreadCommands> {
@@ -102,27 +112,47 @@ impl Connection {
     }
 
     pub(crate) async fn send(&self, message: &Message) -> Result<(), Error> {
-        let permit = if matches!(message, Message::Command(command) if command.uses_command_budget())
-        {
-            self.reserve_command().await?
-        } else {
-            None
+        let permit = match message {
+            Message::Command(command) => self.reserve(command.budget_class()).await?,
+            _ => None,
         };
         self.send_reserved(message, permit).await
     }
 
     pub(crate) async fn reserve_command(&self) -> Result<Option<Permit<'_>>, Error> {
-        match &self.budget {
-            Some(budget) => self.while_open(budget.reserve()).await?.map(Some),
-            None => Ok(None),
+        self.reserve(Some(CommandClass::Ordinary)).await
+    }
+
+    pub(crate) async fn reserve(
+        &self,
+        class: Option<CommandClass>,
+    ) -> Result<Option<Permit<'_>>, Error> {
+        let class = match class {
+            Some(CommandClass::Notice) if self.welcome.notice_budget.is_none() => {
+                CommandClass::Ordinary
+            }
+            Some(class) => class,
+            None => return Ok(None),
+        };
+        let active = match class {
+            CommandClass::Ordinary => self.welcome.command_budget.is_some(),
+            CommandClass::Notice => self.welcome.notice_budget.is_some(),
+        };
+        if active {
+            self.while_open(self.budget.reserve(class)).await?.map(Some)
+        } else {
+            Ok(None)
         }
     }
 
-    pub(crate) fn renew_commands(&self, commands: PositiveCount) -> Result<(), Error> {
-        self.budget
-            .as_ref()
-            .ok_or(Error::UnexpectedMessage)?
-            .renew(commands)
+    pub(crate) fn renew_commands(&self, grant: CommandBudget) -> Result<(), Error> {
+        if (self.welcome.command_budget.is_none() && self.welcome.notice_budget.is_none())
+            || (self.welcome.command_budget.is_none() && grant.commands != Count::ZERO)
+            || (self.welcome.notice_budget.is_none() && grant.notices.is_some())
+        {
+            return Err(Error::UnexpectedMessage);
+        }
+        self.budget.renew(grant)
     }
 
     pub(crate) async fn send_reserved(

@@ -39,6 +39,7 @@ use runner_protocol::handshake::{
 };
 use runner_protocol::ids::{CommandId, DiagnosticCode, ProcessStartId, StreamId};
 use runner_protocol::turn_events::{Diagnostic, TurnContext};
+use runner_protocol::wire::True;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
@@ -52,6 +53,7 @@ use crate::state::{Change, Journal};
 
 use self::engine::Engine;
 use self::priority::Commands;
+pub(crate) use self::priority::{Receipt, StopSignal};
 use self::revocation::TurnCredentials;
 use self::update::{UpdateRun, shutdown_for_updates};
 
@@ -230,6 +232,8 @@ impl Shared {
                 .collect(),
             capabilities,
             command_budget: None,
+            notice_budget: None,
+            stop_cancel: Some(True::default()),
             extensions: self
                 .services
                 .extensions

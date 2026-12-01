@@ -20,6 +20,7 @@ pub mod replies;
 pub mod secrets;
 pub mod sensitive;
 pub mod stats;
+pub mod stop;
 pub mod tool_details;
 pub mod turn_events;
 pub mod turns;

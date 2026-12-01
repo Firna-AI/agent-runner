@@ -33,6 +33,7 @@ fn reloaded_state_finds_read_notes_for_their_thread_on_a_new_stream() {
             &ThreadCommand {
                 thread_id: turn.thread_id.clone(),
                 register_turn: Some(turn.turn_id.clone()),
+                check_turn_only: false,
                 notice_ids: Vec::new(),
             },
         ),
@@ -76,6 +77,7 @@ fn reloaded_state_finds_read_notes_for_their_thread_on_a_new_stream() {
                 &ThreadCommand {
                     thread_id,
                     register_turn: None,
+                    check_turn_only: false,
                     notice_ids: vec![read.clone(), unread.clone()],
                 },
             ),
@@ -97,6 +99,8 @@ fn a_reloaded_tool_detail_assembly_enforces_the_total_utf8_byte_limit() {
         extensions: Vec::new(),
         tools: Vec::new(),
         command_budget: None,
+        notice_budget: None,
+        stop_cancel: None,
     };
     let turn = TurnContext {
         thread_id: ThreadId::new("thread").unwrap(),
@@ -118,6 +122,7 @@ fn a_reloaded_tool_detail_assembly_enforces_the_total_utf8_byte_limit() {
             &ThreadCommand {
                 thread_id: turn.thread_id.clone(),
                 register_turn: Some(turn.turn_id.clone()),
+                check_turn_only: false,
                 notice_ids: Vec::new(),
             }
         ),

@@ -68,7 +68,9 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `roots` | array | The ID of each root. The repository comes first. |
 | `capabilities` | array | The capabilities that the runner offers. |
 | `extensions` | array | The extension names that the runner offers. |
-| `commandBudget` | integer | Optional. The number of ordinary commands the runner has room for when this connection opens. |
+| `commandBudget` | integer | Optional. The initial number of ordinary command slots on this connection. |
+| `noticeBudget` | integer | Optional. The number of note commands the runner has room for when this connection opens. |
+| `stopCancel` | `true` | Optional. The runner supports priority cancellation and budgeted Stops that can create records. |
 
 | `welcome` field | Type | Meaning |
 | --- | --- | --- |
@@ -80,6 +82,8 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `extensions` | array | The offered extensions that the backend accepts. |
 | `tools` | array | The [backend tools](secrets.md#backend-tools). |
 | `commandBudget` | integer | Optional. Echoes the offered budget to activate it on this connection. |
+| `noticeBudget` | integer | Optional. Echoes the offered note budget to activate it on this connection. |
+| `stopCancel` | `true` | Optional. Echoes the offered Stop admission rules to activate them on this connection. |
 
 ```json
 {"type":"hello","protocolVersion":1,"runnerId":"runner-7f3a",
@@ -87,13 +91,13 @@ answers with `welcome`. The runner takes commands only after `welcome`.
  "release":{"version":"1.4.0","target":"x86_64-unknown-linux-musl","features":["boat"]},
  "agents":[{"agent":"claude","version":"2.1.318","loginKinds":["token","api-key"]}],
  "roots":["repo","notes"],"capabilities":["attachments","skills","update"],
- "extensions":[],"commandBudget":32}
+ "extensions":[],"commandBudget":32,"noticeBudget":32,"stopCancel":true}
 ```
 
 ```json
 {"type":"welcome","protocolVersion":1,"acceptedProtocolVersions":[1],
  "streamId":"0b9c2e4a","confirmedThrough":41,
- "capabilities":["attachments","skills"],"extensions":[],"tools":[],"commandBudget":32}
+ "capabilities":["attachments","skills"],"extensions":[],"tools":[],"commandBudget":32,"noticeBudget":32,"stopCancel":true}
 ```
 
 - The receiver gives the runner ID, the release, and the runner token of
@@ -251,8 +255,8 @@ is confirmed. The backend owns retries after it stores the end, as
   the gateway URL and the turn token of the agent. No command carries a
   real login.
 - Commands of one thread take effect in the order of arrival. Commands of
-  different threads do not wait for each other. `stop` waits for no
-  earlier command.
+  different threads do not wait for each other. A Stop that signals a
+  pending or running turn waits for no earlier command.
 - A command that the runner cannot read, or whose type it does not know,
   changes nothing. The runner sends `runner.warning` with the code
   `invalid_command`. A `turn` with usable `threadId` and `turnId` gets
@@ -261,30 +265,70 @@ is confirmed. The backend owns retries after it stores the end, as
 
 ### Command budget
 
-- The runner offers its current command budget in `hello`. The backend
-  echoes that value in `welcome`. The initial budget can be zero.
-- The backend spends one slot for each ordinary command, including a
-  repeated command or a report repair. It waits for a grant when its
-  remaining budget is zero. `stop` and `confirm` use no slot and can
-  always be sent.
+- The runner has 32 ordinary slots and 32 note slots across connections.
+  It offers available slots as `commandBudget` and `noticeBudget` in
+  `hello`. The backend echoes each accepted value in `welcome`. Either
+  offer can be zero.
+- Each `notice` spends one note slot, including a repeated `notice`.
+  `turn` spends an ordinary slot even when it carries notes. Each other
+  ordinary command also spends one ordinary slot, including a repeated
+  command or a report repair. The backend waits when the allowance for its
+  command is zero. Waiting for a note slot does not delay ordinary sends.
+- With `stopCancel` accepted, `stop` spends an ordinary slot when the
+  ordinary allowance is active. It may create a record. `confirm` and
+  `stop.cancel` use no slot.
 - `tool.result`, `secret.grant`, and `secret.deny` also use no slot.
   The runner handles each reply directly. Its own open requests bound
   the replies it can accept.
 - The backend discards a repair still waiting to send when a complete
   report ends it. See [Repairs](refusals.md#repairs).
 - The runner renews slots as commands leave their last runner queue.
-  A command that waits for a report worker or for agent input still uses
-  its slot. The runner can grant several available slots in one message.
-  It sends each grant as a connection-local `command.budget` with a
-  positive integer `commands`. The backend adds that number to its
-  remaining budget.
+  A command waiting for a report worker or agent input still uses its
+  slot. A held `notice` keeps its slot until the notes are consumed or the
+  turn ends. A connection-local `command.budget` gives counts in `commands`
+  and, when echoed, `notices`. Each count adds slots to its own allowance.
+  Counts are nonnegative and at least one is positive.
 - Grants have no event number and need no confirmation. The next
   connection starts with its own offer. Commands that still wait in
   the runner reduce that offer.
-- A runner sends grants only after a `welcome` echoes its offer. The
-  runner still limits its queues when an older backend omits the echo.
-  The runner closes the connection if the backend exceeds its active
-  budget or fills those queues and sends another ordinary command.
+- Grants renew only the allowances echoed in `welcome`. The initial
+  ordinary offer accounts for notes already held by the runner. This
+  provides room for peers that echo only `commandBudget` and spend it on
+  both kinds of command. When `welcome` activates the separate note
+  allowance, the runner grants the remaining ordinary slots.
+- The runner keeps held notes in their own queue across connections.
+  It enforces both queue limits even when neither offer was echoed.
+  The runner closes the connection when the backend exceeds an allowance
+  or sends another command to a full queue for its class.
+
+### Stop admission
+
+- With `stopCancel` accepted, the backend can send `stop.cancel` for a
+  turn whose end it has yet to store. The message carries `commandId`,
+  `threadId`, `turnId`, and a positive `request` number unique on that
+  connection. The backend can have up to 32 requests awaiting results.
+- The runner signals the turn directly if it received its `turn` command
+  and the turn is still pending or running. Repeat requests for these
+  turns also signal directly. A `stop.cancel` never queues work or creates
+  a turn record.
+- The runner sends `stop.cancel.result` with the same `request`. It sets
+  `known` to `true` if it signalled the turn or already handled that
+  `commandId`. Otherwise it sets `known` to `false` and the command ID
+  remains available for a retry. The result has no event number and goes
+  only on that connection.
+- Registration on the backend before a connection dropped does not prove
+  that the runner received the turn. The backend uses the same cancellation
+  request on a new connection for a registered turn with no stored end.
+- A backend with no registration for the target, or with a `known: false`
+  result, waits for an ordinary slot before sending `stop`. If the backend
+  sends the target's `turn` while the Stop is waiting, it checks again
+  whether it can signal the turn directly. It checks for a stored end
+  before sending `stop`. A `stop` that finds a pending or running turn
+  still signals it directly. A `stop` that finds an ended record sends
+  no second end.
+- Without `stopCancel`, `stop` still signals a pending or running turn
+  directly. A `stop` that must queue work uses the runner's hard ordinary
+  queue limit even though the backend spends no advertised slot for it.
 
 ## Events
 

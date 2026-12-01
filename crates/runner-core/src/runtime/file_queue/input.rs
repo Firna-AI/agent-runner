@@ -6,9 +6,11 @@ use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::handshake::KnownCapability;
 use runner_protocol::ids::ThreadId;
 use runner_protocol::turn_events::TurnContext;
+use tokio::sync::watch;
 
 use crate::error::Error;
 use crate::link::{CommandPermit, IncomingCommand, Negotiated};
+use crate::runtime::StopSignal;
 
 use super::super::Shared;
 use super::super::engine::Engine;
@@ -22,6 +24,8 @@ pub(super) struct Input {
     pub(super) negotiated: Arc<Negotiated>,
     pub(super) reservation: Option<ReservedMessage>,
     pub(super) permit: CommandPermit,
+    pub(super) pending_stop: Option<StopSignal>,
+    pub(super) active_stop: Option<watch::Receiver<bool>>,
 }
 
 impl Input {
@@ -32,6 +36,7 @@ impl Input {
         attachments: ResolvedAttachments,
     ) -> Result<(), Error> {
         let _guards = self.guards;
+        let _pending_stop = self.pending_stop;
         engine
             .command(
                 self.command,
@@ -65,6 +70,7 @@ impl Input {
             BuiltinCommand::Turn(command) => Some(&command.thread_id),
             BuiltinCommand::Message(command) => Some(&command.thread_id),
             BuiltinCommand::Interrupt(command) => Some(&command.thread_id),
+            BuiltinCommand::Stop(command) => Some(&command.thread_id),
             BuiltinCommand::Notice(command) => Some(&command.thread_id),
             BuiltinCommand::Settings(command) => Some(&command.thread_id),
             _ => None,

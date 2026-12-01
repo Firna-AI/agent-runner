@@ -9,6 +9,7 @@ use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::files::reports::FilesUnavailable;
 use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::ids::{AttachmentId, CommandId, MessageId, ThreadId};
+use runner_core::protocol::turn_events::TurnEndReason;
 use runner_core::protocol::turns::{MessageCommand, TurnCommand, UserMessage};
 use runner_core::protocol::wire::Count;
 use runner_core::{
@@ -51,6 +52,18 @@ async fn interrupt_reaches_the_agent_during_an_attachment_lookup() {
 
     files.release.notify_one();
     assert_message(agent.call().await);
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_ended_turn_releases_an_attachment_lookup_for_its_message() {
+    let (host, mut backend, agent, files, start) = begin().await;
+    agent.event(AgentEvent::Finished(TurnEndReason::BackgroundWorkLimit));
+    assert!(
+        matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end)
+        if end.turn.turn_id == start.turn_id && end.end_reason == Some(TurnEndReason::BackgroundWorkLimit))
+    );
+    bounded(files.finished.notified()).await;
     host.shutdown().await;
 }
 
@@ -107,6 +120,15 @@ fn assert_message(call: Call) {
 struct HeldAttachment {
     entered: Notify,
     release: Notify,
+    finished: Notify,
+}
+
+struct NotifyWhenDone<'a>(&'a Notify);
+
+impl Drop for NotifyWhenDone<'_> {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
 }
 
 #[async_trait]
@@ -133,6 +155,7 @@ impl FileOperations for HeldAttachment {
         _: &ThreadId,
         _: &[AttachmentId],
     ) -> Result<Vec<ResolvedAttachment>, ServiceError> {
+        let _done = NotifyWhenDone(&self.finished);
         self.entered.notify_one();
         self.release.notified().await;
         Ok(vec![ResolvedAttachment {

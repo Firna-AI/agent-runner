@@ -107,6 +107,7 @@ async fn lower_welcome_rotates_and_delivers_the_unconfirmed_suffix_in_order() {
                 &ThreadCommand {
                     thread_id: id.thread_id.clone(),
                     register_turn: Some(id.turn_id.clone()),
+                    check_turn_only: false,
                     notice_ids: Vec::new(),
                 }
             )

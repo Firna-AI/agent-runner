@@ -24,8 +24,8 @@
 - **Wider fix:** B. Every turn with notes goes through the same validation of the command the receiver will send.
 - **Previous examples:** Commit `c0f6460` moved command budget reservation before registration so a cancelled send could not leave an unsent turn registered.
 - **Related:**
-  - `plans/follow-ups/held-app-notes-can-fill-the-command-budget.md` also uses the budget reservation in `send`. Its option C would extend the same receipt lookup to notes sent with messages.
+  - [Command budget](../../docs/protocol.md#command-budget) defines the budgets reserved in `send` for `turn` and `notice`.
   - `plans/follow-ups/reconnects-resend-closed-repairs.md` also uses the store check in `send`. Its repair check needs the latest stored state after budget reservation.
-  - `plans/follow-ups/unknown-stops-can-fill-the-queue.md` shares the preparation and budget paths. Its option B changes what the store records for Stop.
+  - [Stop admission](../../docs/protocol.md#stop-admission) uses the same store to check the target before reserving an ordinary slot.
 - **Recommendation:** B. This applies the size limit to what the receiver sends while preserving validation before registration.
 - **Action:** Fix after merge, apply B, because the confirmed failure requires a turn near the limit and the fix changes the receiver's ordered preparation path.

@@ -4,20 +4,24 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use runner_protocol::codec::Message;
+use runner_protocol::command_budget::CommandClass;
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
 use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::sensitive::SensitiveString;
+use runner_protocol::stop::StopCancelResult;
 use runner_protocol::turn_events::TurnContext;
+use runner_protocol::turns::TurnControl;
 use runner_transport::Frame;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::error::Error;
+use crate::runtime::{Receipt, StopSignal};
 use crate::state::{GuardKey, Journal};
 
 use super::command_budget::CommandPermit;
-use super::{Inbound, Negotiated};
+use super::{Inbound, Link, Negotiated};
 
 pub(crate) enum IncomingCommand {
     Valid(Box<Command>),
@@ -36,6 +40,7 @@ pub(crate) struct QueuedCommand {
     pub(crate) input: IncomingCommand,
     pub(crate) guards: Vec<Arc<()>>,
     pub(crate) permit: CommandPermit,
+    pub(crate) pending_stop: Option<StopSignal>,
 }
 
 #[derive(Deserialize)]
@@ -63,11 +68,20 @@ struct GatewayHint {
 }
 
 impl IncomingCommand {
-    pub(super) fn uses_command_budget(&self) -> bool {
+    fn budget_class(&self) -> Option<CommandClass> {
         match self {
-            Self::Valid(command) => command.uses_command_budget(),
-            Self::MalformedTurn(_) | Self::Invalid => true,
+            Self::Valid(command) => command.budget_class(),
+            Self::MalformedTurn(_) | Self::Invalid => Some(CommandClass::Ordinary),
         }
+    }
+
+    fn stop(&self) -> Option<&TurnControl> {
+        if let Self::Valid(command) = self
+            && let Command::Builtin(BuiltinCommand::Stop(stop)) = &**command
+        {
+            return Some(stop);
+        }
+        None
     }
 
     pub(crate) fn from_frame(
@@ -81,11 +95,12 @@ impl IncomingCommand {
         }
     }
 
-    pub(super) fn enqueue(
+    fn enqueue(
         self,
         journal: &Journal,
         negotiated: &Arc<Negotiated>,
         permit: CommandPermit,
+        pending_stop: Option<StopSignal>,
     ) -> Result<Inbound, Error> {
         let mut keys = Vec::new();
         match &self {
@@ -122,9 +137,61 @@ impl IncomingCommand {
                 input: self,
                 guards,
                 permit,
+                pending_stop,
             },
             negotiated.clone(),
         ))
+    }
+}
+
+impl Link {
+    pub(super) fn receive_command(
+        &self,
+        negotiated: &Arc<Negotiated>,
+        frame: &Frame,
+        message: Result<Message, runner_transport::error::Error>,
+    ) -> Result<(), Error> {
+        if let Ok(Message::StopCancel(cancel)) = &message
+            && negotiated.stop_cancel
+        {
+            let known = self.shared.commands.stop(&cancel.stop)?;
+            let result = StopCancelResult {
+                request: cancel.request,
+                known,
+            };
+            return negotiated
+                .stop_results
+                .try_send(result)
+                .or(Err(Error::StopResults));
+        }
+
+        let command = IncomingCommand::from_frame(frame, message);
+        let stop = command.stop();
+        let charged_stop = negotiated.renews_commands && negotiated.stop_cancel;
+        if !charged_stop
+            && let Some(stop) = stop
+            && self.shared.commands.stop(stop)?
+        {
+            return Ok(());
+        }
+        let class = command.budget_class();
+        let credit = if stop.is_none() || charged_stop {
+            class.and_then(|class| negotiated.credit(class))
+        } else {
+            None
+        };
+        let permit = self.command_budget.admit(class, credit)?;
+        if charged_stop
+            && let Some(stop) = stop
+            && self.shared.commands.stop(stop)?
+        {
+            return Ok(());
+        }
+        if let Receipt::Queue(pending) = self.shared.receive_command(&command)? {
+            let inbound = command.enqueue(&self.shared.journal, negotiated, permit, pending)?;
+            let _ = self.engine.send(inbound);
+        }
+        Ok(())
     }
 }
 

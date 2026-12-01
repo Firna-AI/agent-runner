@@ -17,7 +17,7 @@ use runner_receiver::protocol::sensitive::SensitiveString;
 use runner_receiver::protocol::wire::{PositiveCount, Timestamp};
 use runner_receiver::transport::{Transport, stdio};
 use runner_receiver::{
-    Acceptance, EventDelivery, MemoryStore, Received, Receiver, StoredEvent, WelcomeOptions,
+    Acceptance, EventDelivery, Received, Receiver, RunnerStore, StoredEvent, WelcomeOptions,
 };
 use tokio::io::{AsyncWriteExt, DuplexStream, WriteHalf, duplex, sink, split};
 use tokio::time::timeout;
@@ -58,7 +58,7 @@ pub(crate) fn pipe() -> (Box<dyn Transport>, Peer) {
     )
 }
 
-pub(crate) async fn connected(store: Arc<MemoryStore>, hello: &Hello) -> (Receiver, Peer) {
+pub(crate) async fn connected(store: Arc<dyn RunnerStore>, hello: &Hello) -> (Receiver, Peer) {
     let (transport, mut peer) = pipe();
     peer.send(&Message::Hello(hello.clone())).await;
     let receiver = bounded(Receiver::accept(transport, None, store, &Accept))
@@ -85,6 +85,8 @@ pub(crate) fn hello() -> Hello {
         agents: Vec::new(),
         roots: vec![RootId::new("repo").unwrap()],
         command_budget: None,
+        notice_budget: None,
+        stop_cancel: None,
         capabilities: Vec::new(),
         extensions: Vec::new(),
     }

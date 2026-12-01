@@ -1,116 +1,26 @@
 //! Command senders and automatic repairs share the connection budget.
 
-use std::collections::BTreeMap;
+mod stop;
+mod zero;
+
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Waker};
 
-use runner_receiver::protocol::backend_tools::ToolResult;
 use runner_receiver::protocol::codec::{self, Message};
 use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_receiver::protocol::events::BuiltinEvent;
-use runner_receiver::protocol::ids::{
-    CallId, CommandId, NoticeId, RequestId, SecretName, ThreadId, TurnId,
-};
-use runner_receiver::protocol::secrets::{SecretDeny, SecretGrant};
-use runner_receiver::protocol::sensitive::SensitiveString;
+use runner_receiver::protocol::ids::{CommandId, NoticeId, ThreadId, TurnId};
 use runner_receiver::protocol::turn_events::{NoticeRead, TurnContext};
 use runner_receiver::protocol::turns::{Notice, TurnControl};
 use runner_receiver::protocol::wire::Count;
-use runner_receiver::{Error, MemoryStore, Receiver, StoredEvent};
+use runner_receiver::{Error, MemoryStore, StoredEvent};
 
-use crate::support::{Accept, bounded, connected, delivery, envelope, hello, pipe};
+use crate::support::{bounded, connected, delivery, envelope, hello};
 
 use super::confirm_order::end;
 use super::turns::{register, send_start, turn};
-
-#[tokio::test]
-async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
-    let hello = hello();
-    let (transport, mut peer) = pipe();
-    let mut offer = serde_json::to_value(Message::Hello(hello.clone())).unwrap();
-    offer["commandBudget"] = 0.into();
-    peer.send_bytes(&serde_json::to_vec(&offer).unwrap()).await;
-    let mut receiver = Receiver::accept(transport, None, Arc::new(MemoryStore::default()), &Accept)
-        .await
-        .unwrap();
-    assert!(matches!(peer.read().await, Some(Message::Welcome(welcome))
-        if welcome.command_budget.map(|count| count.get()) == Some(0)));
-
-    let sender = receiver.commands();
-    let stats = Command::Builtin(BuiltinCommand::StatsRead(CommandIdentity {
-        command_id: CommandId::new("stats").unwrap(),
-    }));
-    let mut send = pin!(sender.send(stats.clone()));
-    assert!(
-        send.as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-            .is_pending()
-    );
-
-    let stop = Command::Builtin(BuiltinCommand::Stop(TurnControl {
-        command_id: CommandId::new("stop").unwrap(),
-        thread_id: ThreadId::new("thread").unwrap(),
-        turn_id: TurnId::new("turn").unwrap(),
-    }));
-    bounded(sender.send(stop.clone())).await.unwrap();
-    assert_eq!(peer.read().await, Some(Message::Command(stop)));
-
-    peer.send_event_json(
-        &hello,
-        1,
-        r#"{"type":"files.changed","rootId":"repo","revision":2,"changes":[]}"#,
-    )
-    .await;
-    delivery(&mut receiver).await;
-    peer.confirm(&hello, 1).await;
-    peer.send(&envelope(&hello, 2, BuiltinEvent::RunnerReady))
-        .await;
-    delivery(&mut receiver).await;
-    peer.confirm(&hello, 2).await;
-
-    for reply in [
-        BuiltinCommand::ToolResult(ToolResult {
-            command_id: CommandId::new("tool-result").unwrap(),
-            call_id: CallId::new("call").unwrap(),
-            text: "Result".to_owned(),
-            is_error: None,
-        }),
-        BuiltinCommand::SecretGrant(SecretGrant {
-            command_id: CommandId::new("secret-grant").unwrap(),
-            request_id: RequestId::new("approved").unwrap(),
-            values: BTreeMap::from([(
-                SecretName::new("TOKEN").unwrap(),
-                SensitiveString::new("sample"),
-            )]),
-        }),
-        BuiltinCommand::SecretDeny(SecretDeny {
-            command_id: CommandId::new("secret-deny").unwrap(),
-            request_id: RequestId::new("denied").unwrap(),
-            message: None,
-        }),
-    ] {
-        let reply = Command::Builtin(reply);
-        let mut sending = pin!(sender.send(reply.clone()));
-        assert_eq!(
-            sending
-                .as_mut()
-                .poll(&mut Context::from_waker(Waker::noop())),
-            Poll::Ready(Ok(())),
-            "{reply:?} must send with zero budget"
-        );
-        assert_eq!(peer.read().await, Some(Message::Command(reply)));
-    }
-
-    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
-        .await;
-    peer.repair().await;
-    peer.send_bytes(br#"{"type":"command.budget","commands":1}"#)
-        .await;
-    bounded(send).await.unwrap();
-    assert_eq!(peer.read().await, Some(Message::Command(stats)));
-}
 
 #[tokio::test]
 async fn a_complete_report_cancels_a_repair_waiting_for_budget() {

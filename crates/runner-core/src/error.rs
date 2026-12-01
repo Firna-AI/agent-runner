@@ -70,6 +70,9 @@ pub enum Error {
     /// The backend sent a command without an available slot.
     #[error("[runner-core] command budget exhausted")]
     CommandBudget,
+    /// The peer exceeded the connection's limit on outstanding cancellation requests.
+    #[error("[runner-core] too many pending Stop results")]
+    StopResults,
     /// The peer acknowledged an event outside the active stream or counter.
     #[error("[runner-core] invalid event confirmation")]
     Confirm,

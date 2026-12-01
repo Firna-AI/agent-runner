@@ -14,7 +14,7 @@ use crate::secrets::RunnerMcp;
 use crate::state::{Change, OpenTurn, ThreadRecord, TurnRecord};
 
 use super::Shared;
-use super::end::Failure;
+use super::end::{End, Failure};
 use super::file_input::missing_attachments;
 use super::file_queue::ResolvedAttachments;
 use super::revocation::{Bearer, bearer};
@@ -29,6 +29,7 @@ struct Saved {
 
 enum Admission {
     Skip,
+    Stopped,
     Deny(Failure),
     Start(Saved),
 }
@@ -110,6 +111,12 @@ impl Shared {
         {
             Ok(Admission::Start(saved)) => saved,
             Ok(Admission::Skip) => return Ok(None),
+            Ok(Admission::Stopped) => {
+                self.revoke_refused_turn(&turn, Some(bearer(&command.credential)))
+                    .await;
+                self.finish(turn, End::Stopped, None, None).await?;
+                return Ok(None);
+            }
             Ok(Admission::Deny(failure)) => {
                 self.reject(
                     turn,
@@ -206,10 +213,14 @@ impl Shared {
         attachment_missing: bool,
         notices: Vec<Notice>,
     ) -> Result<Admission, Error> {
+        let commands = self.commands.clone();
         self.journal
             .edit(move |state| {
                 if state.knows_turn(&turn) {
                     return Ok(Change::Skip(Admission::Skip));
+                }
+                if commands.pending_stopped(&turn)? {
+                    return Ok(Change::Skip(Admission::Stopped));
                 }
                 let thread = state
                     .threads

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::backend_tools::ToolResult;
+use crate::command_budget::CommandClass;
 use crate::extensions::ExtensionCommand;
 use crate::files::AttachmentPut;
 use crate::files::reads::{FileDiff, FileRead};
@@ -70,16 +71,26 @@ pub enum Command {
 }
 
 impl Command {
-    /// Whether sending this command spends a slot in the runner's budget.
+    /// Whether this command spends an ordinary slot with current peers.
     pub fn uses_command_budget(&self) -> bool {
-        !matches!(
-            self,
+        self.budget_class() == Some(CommandClass::Ordinary)
+    }
+
+    /// Whether this command spends a slot in the separate note allowance.
+    pub fn uses_notice_budget(&self) -> bool {
+        self.budget_class() == Some(CommandClass::Notice)
+    }
+
+    /// The allowance this command normally spends when both budgets are active.
+    pub fn budget_class(&self) -> Option<CommandClass> {
+        match self {
+            Self::Builtin(BuiltinCommand::Notice(_)) => Some(CommandClass::Notice),
             Self::Builtin(
-                BuiltinCommand::Stop(_)
-                    | BuiltinCommand::ToolResult(_)
-                    | BuiltinCommand::SecretGrant(_)
-                    | BuiltinCommand::SecretDeny(_)
-            )
-        )
+                BuiltinCommand::ToolResult(_)
+                | BuiltinCommand::SecretGrant(_)
+                | BuiltinCommand::SecretDeny(_),
+            ) => None,
+            _ => Some(CommandClass::Ordinary),
+        }
     }
 }

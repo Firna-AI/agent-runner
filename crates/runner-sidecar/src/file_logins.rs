@@ -50,7 +50,7 @@ impl LoginStore for FileLoginStore {
         let file = self
             .files
             .get(id)
-            .ok_or(LoginStoreError::Unavailable)?
+            .ok_or(LoginStoreError::Superseded)?
             .clone();
         let rotation = file.lock_tokens().await;
         Ok(Box::new(FileTokenLock {

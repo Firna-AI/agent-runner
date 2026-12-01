@@ -25,17 +25,22 @@ the [architecture doc](architecture.md#terms).
   model login and a GitHub login.
 - The gateway reads each login from the login store at each request. So
   a login can appear, change, or go while the gateway runs.
-- Each use of an OAuth login takes its upstream settings and its tokens
+- A model request takes its credential and its upstream settings from
+  one final read of the login. The gateway makes that read after the
+  request body arrives, directly before the upstream call. This holds
+  for API keys and for OAuth logins.
+- A Git request takes the tokens and the settings of its GitHub login
   from one current read of the login.
 - A model `loginId` that the login store does not hold fails the
   [checks of each request](credential-sidecar.md#checks-of-each-request),
-  with `turn_token_invalid`. A model login that goes, or changes its
-  agent or kind, before its use gets the same answer.
+  with `turn_token_invalid`. A model login that is gone, or changed its
+  agent or kind, at the final read gets the same answer.
 - A `githubLoginId` that the login store does not hold gets HTTP 403
   with `login_unavailable`.
 - A failed read of the login store gets HTTP 403 with
   `login_unavailable`. A login that fails the checks of the sidecar
-  settings gets the same answer.
+  settings gets the same answer. This holds for each read, also for the
+  final read.
 
 ## Refresh
 
@@ -78,8 +83,16 @@ gives the rotation right.
   request again. Reason: a 401 makes the agent program try to renew its
   own placeholder.
 - The gateway keeps no rejected access token. It keeps only a digest of
-  the token and its expiry, so that it does not use that token again. It
-  forgets the digest after the expiry.
+  the token and its expiry as a rejection marker, so that it does not
+  use that token again.
+- A rejection marker stays until its access token expires, also after a
+  successful save or save retry. The gateway then forgets the marker.
+- A refresh that returns an access token with a rejection marker still
+  saves the new refresh token. The request gets HTTP 403 with
+  `login_unavailable`.
+- When a read returns an access token with a rejection marker, for
+  example after a restore, the gateway refreshes the login before any
+  upstream call.
 - After a refresh, a body-less `GET` can replay once. A model upload goes
   to the upstream once.
 
@@ -144,6 +157,8 @@ file stores give them for one sidecar.
   with the same ID have separate rights.
 - When a gateway stops a wait for a rotation right, the store releases
   any right that the wait took.
+- A wait for the rotation right of a login that is gone reports the
+  login as superseded. The gateway then treats the login as missing.
 - The login store compares and writes a save in one step. It writes only
   while it holds the tokens that the save replaces. Otherwise, and when
   the login is gone, it writes nothing and reports the save as
@@ -153,6 +168,13 @@ file stores give them for one sidecar.
 - Each read of the login store returns all fields of the login from one
   saved version, with the latest saved tokens. This includes the reads
   under the rotation right.
+- A backend that edits the settings of a login does not write back
+  tokens that it read earlier. It changes only the settings, or it
+  writes under the rotation right. Reason: a rotation can save new
+  tokens between that read and the write.
+- The login store never restores tokens that a save replaced, for
+  example from a backup. Reason: the provider can already have spent
+  that refresh token, and the login then needs a new sign-in.
 - The login store keeps its reads available while a gateway holds the
   rotation right of a login. Reason: the gateway reads the login while it
   holds the right, also before each retry of a failed save.
@@ -169,6 +191,10 @@ file stores give them for one sidecar.
 - The sidecar reads its settings, its credential files, and its
   revocation file once, at start.
 - The sidecar does not start when a login of its settings fails a check.
+  It checks the settings of each login before it opens the credential
+  file of the login. So bad settings report the settings error first. A
+  bad token value in a readable credential file reports the login store
+  error.
 - The file login store names each OAuth login and each GitHub login for
   renewal.
 - The sidecar prunes revocation records when it loads or updates its

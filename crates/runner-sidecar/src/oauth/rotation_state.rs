@@ -133,12 +133,12 @@ impl RotationState {
         self.rejected.contains_key(&digest(tokens))
     }
 
-    pub(super) fn prune(&mut self, now: Timestamp) {
-        self.rejected.retain(|_, expiry| *expiry > now);
+    pub(super) fn permits(&self, tokens: &Tokens, now: Timestamp) -> bool {
+        tokens.expires_at > now && !self.rejected(tokens)
     }
 
-    pub(super) fn clear_rejections(&mut self) {
-        self.rejected.clear();
+    pub(super) fn prune(&mut self, now: Timestamp) {
+        self.rejected.retain(|_, expiry| *expiry > now);
     }
 }
 

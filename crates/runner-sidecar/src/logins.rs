@@ -90,6 +90,7 @@ pub trait LoginStore: Send + Sync {
     async fn github_login(&self, id: &str) -> Result<Option<GitHubLogin>, LoginStoreError>;
 
     /// Wait for the exclusive right to rotate this login across all gateways.
+    /// Return `LoginStoreError::Superseded` if the login is gone.
     /// Reads and rotation of other login IDs remain available while it is held.
     /// Dropping an acquisition future must release any right it acquired.
     async fn lock_tokens(&self, id: &LoginId) -> Result<Box<dyn TokenLock>, LoginStoreError>;

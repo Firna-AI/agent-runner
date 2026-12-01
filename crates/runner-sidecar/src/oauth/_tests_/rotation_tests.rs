@@ -171,7 +171,7 @@ fn save_answer(
     })
 }
 
-fn login(access: &str, refresh: &str, expiry: i64) -> ModelLogin {
+pub(super) fn login(access: &str, refresh: &str, expiry: i64) -> ModelLogin {
     ModelLogin {
         agent: Agent::Claude,
         upstream: None,
@@ -184,7 +184,7 @@ fn login(access: &str, refresh: &str, expiry: i64) -> ModelLogin {
     }
 }
 
-fn tokens(access: &str, refresh: &str, expiry: i64) -> Tokens {
+pub(super) fn tokens(access: &str, refresh: &str, expiry: i64) -> Tokens {
     Tokens {
         access_token: SensitiveString::new(access),
         refresh_token: SensitiveString::new(refresh),

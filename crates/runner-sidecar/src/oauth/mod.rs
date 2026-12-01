@@ -16,5 +16,11 @@ pub(crate) use self::rotation::{OAuth, SelectError};
 pub struct LoginUnavailable;
 
 #[cfg(test)]
+#[path = "_tests_/acquisition_tests.rs"]
+mod acquisition_tests;
+#[cfg(test)]
+#[path = "_tests_/retry_tests.rs"]
+mod retry_tests;
+#[cfg(test)]
 #[path = "_tests_/rotation_tests.rs"]
 mod rotation_tests;

@@ -9,26 +9,21 @@ use crate::account;
 use crate::endpoint::append;
 use crate::headers;
 use crate::logins::ModelLogin;
-use crate::oauth::SelectError;
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
 use crate::route::Route;
-use crate::server::State;
+use crate::server::{SelectedModelLogin, State};
 
 pub(crate) async fn forward(
     state: &State,
     login_id: &str,
-    login: ModelLogin,
+    login: SelectedModelLogin,
     route: Route,
     query: Option<&str>,
     headers: &HeaderMap,
     body: Bytes,
 ) -> Result<Response, Refusal> {
-    let login = if login.oauth_tokens().is_some() {
-        oauth_login(state, login_id, &login, route, false).await?
-    } else {
-        login
-    };
+    let login = login.into_login();
     let upstream = &login.endpoint().or(Err(Refusal::Login))?;
     let mut proxy = Proxy {
         state,
@@ -108,7 +103,10 @@ impl Proxy<'_> {
             return Err(Refusal::Upstream);
         }
         self.renewed = true;
-        self.login = oauth_login(self.state, self.login_id, &self.login, route, true).await?;
+        self.login = self
+            .state
+            .select_oauth(self.login_id, &self.login, route, true)
+            .await?;
         if !may_replay {
             return Err(Refusal::Upstream);
         }
@@ -145,21 +143,5 @@ impl Proxy<'_> {
         parts.headers = headers::downstream(&parts.headers, route.chatgpt(), &mask);
         let body = if success { body } else { mask.body(body) };
         Ok(Response::from_parts(parts, body))
-    }
-}
-
-async fn oauth_login(
-    state: &State,
-    id: &str,
-    observed: &ModelLogin,
-    route: Route,
-    rejected: bool,
-) -> Result<ModelLogin, Refusal> {
-    match state.oauth.model(id, observed, rejected).await {
-        Ok(login) => Ok(login),
-        Err(SelectError::Unavailable) => Err(Refusal::Login),
-        Err(SelectError::UnknownLogin | SelectError::ChangedKind) => Err(Refusal::InvalidTurn {
-            chatgpt: route.chatgpt(),
-        }),
     }
 }

@@ -15,6 +15,40 @@ use super::oauth_tests::{rotation, seed};
 use super::support::{Server, gateway_settings, load_gateway, private_file};
 
 #[tokio::test]
+async fn invalid_oauth_metadata_is_reported_before_the_missing_credential_file() {
+    for (case, settings) in [
+        (
+            "model client ID",
+            "
+[[logins]]
+id = 'invalid'
+agent = 'claude'
+kind = 'token'
+client_id = ''
+token_file = 'missing.json'
+",
+        ),
+        (
+            "GitHub client secret",
+            "
+[[github_logins]]
+id = 'invalid'
+client_id = 'test-client'
+client_secret = ''
+token_file = 'missing.json'
+",
+        ),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let path = gateway_settings(&dir, settings);
+        assert!(
+            matches!(Gateway::load(&path).await, Err(Error::Settings)),
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_empty_oauth_token_in_a_credential_file_reports_a_store_error() {
     let dir = TempDir::new().unwrap();
     private_file(

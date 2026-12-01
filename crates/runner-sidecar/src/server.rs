@@ -15,7 +15,7 @@ use crate::http::ModelHttp;
 use crate::jobs::Jobs;
 use crate::login_record::read_model;
 use crate::logins::ModelLogin;
-use crate::oauth::OAuth;
+use crate::oauth::{OAuth, SelectError};
 use crate::proxy;
 use crate::refusal::Refusal;
 use crate::revocation::{self, RevocationStore, VerifiedToken};
@@ -29,6 +29,15 @@ pub(crate) struct State {
     pub(crate) oauth: Arc<OAuth>,
     pub(crate) revocations: Arc<dyn RevocationStore>,
     pub(crate) jobs: Jobs,
+}
+
+/// A current login that passed the forwarding checks after the upload.
+pub(crate) struct SelectedModelLogin(ModelLogin);
+
+impl SelectedModelLogin {
+    pub(crate) fn into_login(self) -> ModelLogin {
+        self.0
+    }
 }
 
 impl State {
@@ -73,16 +82,10 @@ impl State {
         {
             return Err(invalid());
         }
-        let login = read_model(&*self.oauth.store, &verified.claims().login_id)
-            .await?
-            .ok_or_else(invalid)?;
-        let kind = login.kind();
-        if !verified.matches_login(login.agent, kind)
-            || !route.permits(kind)
-            || (header_kind == LoginKind::ApiKey && kind != LoginKind::ApiKey)
-        {
-            return Err(invalid());
-        }
+        let login = self
+            .model_record(&verified.claims().login_id, route)
+            .await?;
+        check_model_login(route, verified, header_kind, &login)?;
         if !matches!(self.revocations.permits(verified).await, Ok(true))
             || self
                 .oauth
@@ -93,6 +96,53 @@ impl State {
             return Err(invalid());
         }
         Ok(login)
+    }
+
+    async fn select_model(
+        &self,
+        route: Route,
+        verified: &VerifiedToken,
+        header_kind: LoginKind,
+        observed: &ModelLogin,
+    ) -> Result<SelectedModelLogin, Refusal> {
+        let id = &verified.claims().login_id;
+        let login = match observed.kind() {
+            LoginKind::ApiKey => self.model_record(id, route).await?,
+            LoginKind::Token => self.select_oauth(id, observed, route, false).await?,
+        };
+        if login.kind() != observed.kind() {
+            return Err(Refusal::InvalidTurn {
+                chatgpt: route.chatgpt(),
+            });
+        }
+        check_model_login(route, verified, header_kind, &login)?;
+        Ok(SelectedModelLogin(login))
+    }
+
+    async fn model_record(&self, id: &str, route: Route) -> Result<ModelLogin, Refusal> {
+        read_model(&*self.oauth.store, id)
+            .await?
+            .ok_or(Refusal::InvalidTurn {
+                chatgpt: route.chatgpt(),
+            })
+    }
+
+    pub(crate) async fn select_oauth(
+        &self,
+        id: &str,
+        observed: &ModelLogin,
+        route: Route,
+        rejected: bool,
+    ) -> Result<ModelLogin, Refusal> {
+        match self.oauth.model(id, observed, rejected).await {
+            Ok(login) => Ok(login),
+            Err(SelectError::Unavailable) => Err(Refusal::Login),
+            Err(SelectError::UnknownLogin | SelectError::ChangedKind) => {
+                Err(Refusal::InvalidTurn {
+                    chatgpt: route.chatgpt(),
+                })
+            }
+        }
     }
 
     async fn github(&self, verified: &VerifiedToken) -> Result<Response, Refusal> {
@@ -109,6 +159,25 @@ impl State {
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         Ok(response)
     }
+}
+
+fn check_model_login(
+    route: Route,
+    verified: &VerifiedToken,
+    header_kind: LoginKind,
+    login: &ModelLogin,
+) -> Result<(), Refusal> {
+    let kind = login.kind();
+    if route.agent().is_some_and(|agent| agent != login.agent)
+        || !verified.matches_login(login.agent, kind)
+        || !route.permits(kind)
+        || (header_kind == LoginKind::ApiKey && kind != LoginKind::ApiKey)
+    {
+        return Err(Refusal::InvalidTurn {
+            chatgpt: route.chatgpt(),
+        });
+    }
+    Ok(())
 }
 
 async fn dispatch(RouterState(state): RouterState<Arc<State>>, request: Request) -> Response {
@@ -150,6 +219,9 @@ async fn handle(state: &State, request: Request) -> Result<Response, Refusal> {
     }
     let (parts, body) = request.into_parts();
     let body = upload::receive(&parts.headers, body, route.codex_upload()).await?;
+    let login = state
+        .select_model(route, &verified, header_kind, &login)
+        .await?;
     proxy::forward(
         state,
         &verified.claims().login_id,

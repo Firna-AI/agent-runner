@@ -23,14 +23,19 @@ edge they control. The model gateway bases are `/v1/model/claude` and
 It uses `POST /v1/turn/revoke` when a turn ends. The sidecar retains revoked
 token digests past expiry. See [The file stores](../../docs/sidecar-stores.md#the-file-stores)
 for `revocation_retention_seconds`. Configure `revocations_file` when
-the settings directory is read only.
+the settings directory is read only. The binary writes its warnings and
+its exit error to standard error. It writes no message below the warning
+level, and no login detail. Under systemd, the journal keeps standard
+error.
 
 `Gateway::load` builds the gateway of the binary from its TOML settings,
 with file stores that stay private to this crate. `Gateway::new` builds
 a gateway from a `GatewaySettings`: the public keys by `kid`, a login
 store, and a revocation store. It refuses an empty key list, an empty
 `kid`, and a weak key. A gateway from `Gateway::new` has no listen
-address, so `Gateway::listen` returns `None`.
+address, so `Gateway::listen` returns `None`. The gateway reports its
+warnings through `tracing`, so an embedding server collects them with its
+own subscriber.
 
 Backends can use `runner_sidecar::token::sign` to issue a signed `tt1`
 token. Use the prefix that matches the client and login kind.
@@ -58,8 +63,9 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
 
 - `model_login` and `github_login` return one coherent record with its
   latest saved `Tokens`, or `None` for an unknown ID. The gateway calls
-  them at each request, again before each OAuth use, and while it holds
-  a lock. Keep them available while a gateway holds a lock.
+  them at each request, again for the final read after the request body
+  arrives, and while it holds a lock. Keep them available while a
+  gateway holds a lock.
 - A `ModelLogin` holds an `agent`, an optional `upstream`, and a
   `ModelCredential`. The credential is an `ApiKey`, or `OAuth` with
   `tokens`, the `account_id` of a ChatGPT login, and an optional
@@ -77,6 +83,8 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
   GitHub ID with the same text never share one. Dropping the lock
   releases the right. The gateway drops a `lock_tokens` call when its
   60-second wait ends, so release any right that a dropped call took.
+  Return `LoginStoreError::Superseded` when the login is gone. The
+  gateway then treats the login as missing.
 - `TokenLock::save(expected, tokens)` compares the saved tokens with
   `expected` and writes `tokens` in one atomic step. It returns `Ok` only
   after the new tokens are durable and each read returns them. When the
@@ -86,10 +94,15 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
 - After `Unavailable`, the gateway keeps the lock and calls `save` again
   in the background, with a delay that grows to 30 seconds. It drops the
   lock after `Ok`, after `Superseded`, or when the login is gone.
-- `TokenLock::tokens` returns the latest saved tokens.
+- When the backend edits the settings of a login, change only the
+  settings fields, or write under a `TokenLock`. Do not write back tokens
+  that you read earlier.
+- Do not restore tokens that a save replaced, for example from a backup.
 - `Gateway::renew_logins` asks `renewable_logins` every 30 seconds. It
   renews each named login that is about to expire, also when no request
-  uses it. The default of `renewable_logins` names no login.
+  uses it. The default of `renewable_logins` names no login. The gateway
+  still needs `renew_logins`, as [Embed the gateway](#embed-the-gateway)
+  says.
 - `permits` and `revoke` get a `VerifiedToken`. Its `claims()` give the
   signed claims, with the `turn_id` and the `exp`. Its `digest()` gives
   the unpadded base64url SHA-256 digest of the token. Its `checked_at()`
@@ -194,12 +207,16 @@ async fn serve(
 A Claude turn then gets `http://127.0.0.1:8080/gateway/v1/model/claude`
 as its `gatewayUrl`, and `http://127.0.0.1:8080/gateway/v1/git/credential`
 as its `gitCredentialUrl`. The runner builds the revoke URL from
-`gatewayUrl`. `renew_logins` renews idle logins until the caller drops
-it. Stop serving and drop `renew_logins` before you call `finish`.
-`finish` waits for the started refreshes, save retries, and revocation
-saves. It gives each failed save one last attempt. Keep both stores
-usable until `finish` returns. `Gateway::serve` does the same steps for
-one listener.
+`gatewayUrl`.
+
+Run `renew_logins` beside the server, as the example does. It renews
+idle logins until the caller drops it. Run it also when
+`renewable_logins` names no login, because each tick also forgets the
+rotation state of removed logins and expired rejection markers. Stop
+serving and drop `renew_logins` before you call `finish`. `finish` waits
+for the started refreshes, save retries, and revocation saves. It gives
+each failed save one last attempt. Keep both stores usable until
+`finish` returns. `Gateway::serve` does the same steps for one listener.
 
 ## Development
 

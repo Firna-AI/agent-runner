@@ -107,6 +107,11 @@ impl OAuth {
     ) -> Result<OAuthLogin, SelectError> {
         let entry = self.rotations.entry(id)?;
         if entry.retrying() {
+            if let Some(observed) = observed {
+                OAuthLogin::read(&*self.store, &entry.id)
+                    .await?
+                    .matching_model(observed)?;
+            }
             return Err(SelectError::Unavailable);
         }
         let deadline = Instant::now() + ROTATION_WAIT;
@@ -117,10 +122,8 @@ impl OAuth {
         let now = self.clock.now().ok_or(LoginUnavailable)?;
         rotation.state.prune(now);
         let login = login?;
-        if let (Some(observed), OAuthLogin::Model(current)) = (observed, &login) {
-            if observed.agent != current.agent || observed.kind() != current.kind() {
-                return Err(SelectError::ChangedKind);
-            }
+        if let Some(observed) = observed {
+            let current = login.matching_model(observed)?;
             if rejected {
                 if !observed.same_oauth_settings(current) {
                     return Err(SelectError::Unavailable);
@@ -136,7 +139,7 @@ impl OAuth {
         let Some(tokens) = login.tokens() else {
             return Ok(login);
         };
-        if !rotation.state.rejected(tokens) && renew_after(tokens.expires_at, now) {
+        if rotation.state.permits(tokens, now) && renew_after(tokens.expires_at, now) {
             return Ok(login);
         }
 
@@ -159,21 +162,20 @@ impl OAuth {
             .await
             .or(Err(LoginUnavailable))?;
         let lock = match lock {
-            Err(LoginStoreError::Superseded) => {
-                OAuthLogin::read(&*self.store, id).await?;
-                return Err(SelectError::Unavailable);
-            }
+            Err(LoginStoreError::Superseded) => return Err(SelectError::UnknownLogin),
             other => store_result(other)?,
         };
         let mut login = OAuthLogin::read(&*self.store, id).await?;
+        if let OAuthLogin::Model(observed) = &observed {
+            login.matching_model(observed)?;
+        }
         if !login.same_settings(&observed) {
             return Err(SelectError::Unavailable);
         }
         let saved = login.tokens().ok_or(LoginUnavailable)?;
         let now = self.clock.now().ok_or(LoginUnavailable)?;
         rotation.state.prune(now);
-        if !rotation.state.rejected(saved)
-            && saved.expires_at > now
+        if rotation.state.permits(saved, now)
             && (Some(saved) != observed.tokens() || renew_after(saved.expires_at, now))
         {
             return Ok(login);
@@ -191,10 +193,13 @@ impl OAuth {
         };
         match pending.save().await {
             Ok(()) => {
-                rotation.state.clear_rejections();
                 login.replace_tokens(pending.tokens)?;
                 let now = self.clock.now().ok_or(LoginUnavailable)?;
-                if login.tokens().is_none_or(|tokens| tokens.expires_at <= now) {
+                rotation.state.prune(now);
+                if login
+                    .tokens()
+                    .is_none_or(|tokens| !rotation.state.permits(tokens, now))
+                {
                     return Err(SelectError::Unavailable);
                 }
                 Ok(login)

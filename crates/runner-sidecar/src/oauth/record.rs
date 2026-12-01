@@ -35,6 +35,16 @@ impl OAuthLogin {
         }
     }
 
+    pub(super) fn matching_model(&self, observed: &ModelLogin) -> Result<&ModelLogin, SelectError> {
+        let Self::Model(login) = self else {
+            return Err(SelectError::Unavailable);
+        };
+        if login.agent != observed.agent || login.kind() != observed.kind() {
+            return Err(SelectError::ChangedKind);
+        }
+        Ok(login)
+    }
+
     pub(super) fn same_settings(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Model(left), Self::Model(right)) => left.same_oauth_settings(right),

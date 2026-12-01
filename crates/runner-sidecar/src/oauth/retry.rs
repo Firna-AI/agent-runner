@@ -39,7 +39,6 @@ impl OAuth {
             match result {
                 Ok(()) => {
                     rotation.set_pending(None);
-                    rotation.state.clear_rejections();
                     return;
                 }
                 Err(LoginStoreError::Superseded) => {

@@ -15,7 +15,9 @@ use serde::Deserialize;
 use crate::endpoint::parse_endpoint;
 use crate::error::Error;
 use crate::file_logins::FileLoginStore;
-use crate::login_record::{InvalidLogin, LoginRecord, check_login};
+use crate::login_record::{
+    check_api_key, check_github_oauth_settings, check_model_oauth_settings, check_tokens,
+};
 use crate::logins::{GitHubLogin, LoginId, ModelCredential, ModelLogin};
 use crate::oauth::store::CredentialFile;
 use crate::revocation::DEFAULT_RETENTION;
@@ -135,6 +137,7 @@ impl Model {
                     && self.refresh_url.is_none()
                     && self.client_id.is_none() =>
             {
+                check_api_key(&key)?;
                 (ModelCredential::ApiKey(key), None)
             }
             (LoginKind::Token, None, Some(path)) => {
@@ -143,7 +146,14 @@ impl Model {
                     .as_deref()
                     .map(parse_endpoint)
                     .transpose()?;
+                check_model_oauth_settings(
+                    self.agent,
+                    self.account_id.as_deref(),
+                    self.client_id.as_deref(),
+                    refresh_url.as_ref(),
+                )?;
                 let (file, tokens) = CredentialFile::open(directory.join(path)).await?;
+                check_tokens(&tokens)?;
                 (
                     ModelCredential::OAuth {
                         tokens,
@@ -161,7 +171,6 @@ impl Model {
             upstream,
             credential,
         };
-        check_file_login(LoginRecord::Model(&login))?;
         Ok((self.id, login, file))
     }
 }
@@ -173,22 +182,15 @@ impl GitHub {
             .as_deref()
             .map(parse_endpoint)
             .transpose()?;
+        check_github_oauth_settings(&self.client_id, &self.client_secret, refresh_url.as_ref())?;
         let (file, tokens) = CredentialFile::open(directory.join(self.token_file)).await?;
+        check_tokens(&tokens)?;
         let login = GitHubLogin {
             tokens,
             client_id: self.client_id,
             client_secret: self.client_secret,
             refresh_url,
         };
-        check_file_login(LoginRecord::GitHub(&login))?;
         Ok((self.id, login, file))
-    }
-}
-
-fn check_file_login(record: LoginRecord<'_>) -> Result<(), Error> {
-    match check_login(record) {
-        Ok(()) => Ok(()),
-        Err(InvalidLogin::Metadata) => Err(Error::Settings),
-        Err(InvalidLogin::Tokens) => Err(Error::Store),
     }
 }

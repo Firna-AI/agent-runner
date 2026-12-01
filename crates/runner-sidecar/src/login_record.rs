@@ -30,6 +30,15 @@ pub(crate) enum InvalidLogin {
     Tokens,
 }
 
+impl From<InvalidLogin> for Error {
+    fn from(error: InvalidLogin) -> Self {
+        match error {
+            InvalidLogin::Metadata => Self::Settings,
+            InvalidLogin::Tokens => Self::Store,
+        }
+    }
+}
+
 pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), InvalidLogin> {
     match record {
         LoginRecord::Model(login) => {
@@ -37,38 +46,66 @@ pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), InvalidLogin> {
                 check_endpoint(upstream).or(Err(InvalidLogin::Metadata))?;
             }
             match &login.credential {
-                ModelCredential::ApiKey(key) if valid_secret(key) => Ok(()),
-                ModelCredential::ApiKey(_) => Err(InvalidLogin::Metadata),
+                ModelCredential::ApiKey(key) => check_api_key(key),
                 ModelCredential::OAuth {
                     tokens,
                     account_id,
                     refresh_url,
                     client_id,
                 } => {
-                    match (login.agent, account_id) {
-                        (Agent::Codex, Some(account)) if visible(account) => {}
-                        (Agent::Claude, None) => {}
-                        _ => return Err(InvalidLogin::Metadata),
-                    }
-                    check_oauth(tokens, client_id.as_deref(), refresh_url.as_ref())
+                    check_model_oauth_settings(
+                        login.agent,
+                        account_id.as_deref(),
+                        client_id.as_deref(),
+                        refresh_url.as_ref(),
+                    )?;
+                    check_tokens(tokens)
                 }
             }
         }
         LoginRecord::GitHub(login) => {
-            if !valid_secret(&login.client_secret) {
-                return Err(InvalidLogin::Metadata);
-            }
-            check_oauth(
-                &login.tokens,
-                Some(&login.client_id),
+            check_github_oauth_settings(
+                &login.client_id,
+                &login.client_secret,
                 login.refresh_url.as_ref(),
-            )
+            )?;
+            check_tokens(&login.tokens)
         }
     }
 }
 
-fn check_oauth(
-    tokens: &Tokens,
+pub(crate) fn check_api_key(key: &SensitiveString) -> Result<(), InvalidLogin> {
+    valid_secret(key)
+        .then_some(())
+        .ok_or(InvalidLogin::Metadata)
+}
+
+pub(crate) fn check_model_oauth_settings(
+    agent: Agent,
+    account_id: Option<&str>,
+    client_id: Option<&str>,
+    refresh_url: Option<&Url>,
+) -> Result<(), InvalidLogin> {
+    match (agent, account_id) {
+        (Agent::Codex, Some(account)) if visible(account) => {}
+        (Agent::Claude, None) => {}
+        _ => return Err(InvalidLogin::Metadata),
+    }
+    check_oauth_settings(client_id, refresh_url)
+}
+
+pub(crate) fn check_github_oauth_settings(
+    client_id: &str,
+    client_secret: &SensitiveString,
+    refresh_url: Option<&Url>,
+) -> Result<(), InvalidLogin> {
+    if !valid_secret(client_secret) {
+        return Err(InvalidLogin::Metadata);
+    }
+    check_oauth_settings(Some(client_id), refresh_url)
+}
+
+fn check_oauth_settings(
     client_id: Option<&str>,
     refresh_url: Option<&Url>,
 ) -> Result<(), InvalidLogin> {
@@ -78,10 +115,11 @@ fn check_oauth(
     if let Some(url) = refresh_url {
         check_endpoint(url).or(Err(InvalidLogin::Metadata))?;
     }
-    if !tokens.valid() {
-        return Err(InvalidLogin::Tokens);
-    }
     Ok(())
+}
+
+pub(crate) fn check_tokens(tokens: &Tokens) -> Result<(), InvalidLogin> {
+    tokens.valid().then_some(()).ok_or(InvalidLogin::Tokens)
 }
 
 pub(crate) fn valid_secret(secret: &SensitiveString) -> bool {

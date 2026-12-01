@@ -48,8 +48,10 @@ All calls in this section are my calls of 2026-12-01.
   - `LoginStore`, an `async_trait` with `model_login(&str)`,
     `github_login(&str)`, `lock_tokens(&LoginId)`, and
     `renewable_logins()`. The last has a default that returns no logins.
-  - `TokenLock`, an `async_trait` with `tokens()` and `save(&mut self,
-    &Tokens)`. Dropping the lock releases the rotation right.
+  - `TokenLock`, an `async_trait` with `save(&mut self, expected:
+    &Tokens, tokens: &Tokens)`. Dropping the lock releases the rotation
+    right. (Changed in review round 1, findings 1 and 4: `tokens()` is
+    removed, and `save` names the tokens that it replaces.)
   - `LoginId`: `Model(String)` or `GitHub(String)`. Model and GitHub IDs
     are separate name spaces, as in the TOML settings.
   - `ModelLogin { agent, upstream, credential }` and `ModelCredential`:
@@ -58,8 +60,10 @@ All calls in this section are my calls of 2026-12-01.
   - `GitHubLogin { tokens, client_id, client_secret, refresh_url }`.
   - `Tokens { access_token, refresh_token, expires_at }`, now with public
     fields. It moves from the private `oauth` module.
-  - `LoginStoreError`, a unit error with no detail. Reason: an error
-    cannot then carry a login. The store logs its own detail.
+  - `LoginStoreError`, an enum with `Unavailable` and `Superseded`, and
+    no detail. Reason: an error cannot then carry a login. The store logs
+    its own detail. (Changed in review round 1, finding 1. It first was a
+    unit error.)
 - `runner_sidecar::revocation` gains:
   - `RevocationStore`, an `async_trait` with `permits(&VerifiedToken)
     -> Result<bool, RevocationStoreError>` and `revoke(&VerifiedToken)
@@ -89,9 +93,10 @@ All calls in this section are my calls of 2026-12-01.
     today. Entries of logins with no rotation state are removed, so the
     map does not grow with logins that went away.
   - Across gateways, `LoginStore::lock_tokens` waits for and takes the one
-    rotation right of the login. It returns the tokens saved now.
+    rotation right of the login. (Changed in review round 1: it no longer
+    returns tokens.)
 - Rotation order: take the local mutex, take the store lock, read the
-  saved tokens. When another holder already saved fresh tokens that
+  whole login again. When another holder already saved fresh tokens that
   differ from the rejected ones, use them and make no provider call.
   Otherwise refresh with the saved refresh token, then `TokenLock::save`,
   then use the new access token.
@@ -106,9 +111,9 @@ All calls in this section are my calls of 2026-12-01.
   fresh copy from the store.
 - Guarantees that move to the store implementer, for the docs:
   `lock_tokens` is exclusive across every gateway that shares the store.
-  `save` returns `Ok` only after the save is durable. `tokens()` returns
-  the latest saved tokens. Reads return the saved tokens. No login value
-  goes to a log or an error.
+  `save` returns `Ok` only after the save is durable, and only while the
+  saved tokens equal `expected`. Reads return one coherent record with the
+  latest saved tokens. No login value goes to a log or an error.
 - Idle renewal asks `renewable_logins()` every 30 seconds and renews each
   OAuth login that it names, as today. The file store names all its OAuth
   logins.
@@ -145,7 +150,8 @@ My calls of 2026-12-01, after checks of the delegated work:
   stays distinct from the provider default. ChatGPT routing and the
   masking of upstream origins depend on that difference.
 - `TokenLock::tokens()` is async and returns a `Result`, so that a
-  database store can read under its lock.
+  database store can read under its lock. (Review round 1 removed the
+  method. See the round 1 calls below.)
 - A `githubLoginId` that the store does not hold keeps HTTP 403
   `login_unavailable`, as on `main`.
 - The docs add one store guarantee: login reads stay available while a
@@ -177,6 +183,20 @@ My calls of 2026-12-01. The findings file of the branch holds each finding.
 - `TokenLock::tokens()` is removed, because the gateway reads the whole
   login under the lock instead. The API is new in this branch, so no
   consumer uses it yet.
+
+### Calls made in review round 2
+
+My calls of 2026-12-01.
+
+- Both credential kinds take their credential and upstream settings from
+  one final read of the login after the request body arrives (finding 9).
+- A rejection marker stays until its token expires, also after a save
+  (finding 11).
+- The sidecar binary writes warnings to standard error (finding 12).
+- `lock_tokens` returns `Superseded` for a login that is gone.
+- Settings are checked before the credential file opens (finding 15).
+- Finding 8 was removed by its check. Finding 10 and the wider fix of
+  finding 13 became follow-up items.
 
 ## Milestone 1: License file
 
@@ -225,11 +245,12 @@ Depends on: every other milestone
 - [x] Run the targeted tests and the complete gate named in `AGENTS.md`.
       Log: `.context/sidecar-backend-stores/gate/combined.log`.
 - [x] Commit with Conventional Commits and push the branch.
-- [ ] Review the complete local diff against `origin/main` with the
+- [x] Review the complete local diff against `origin/main` with the
       `implementation-review` skill after the push. Report the findings,
       then apply the fix rule: fix the `fix now` findings, record
       follow-up items under `plans/follow-ups/` for the rest, re-review
       once, and report.
+      Findings file: `.context/reviews/calummoore/agents-panel-agent-runner-sidecar-stores-ut3e/findings.md`.
 - [ ] Delete this plan when the `plans` skill says, under "Deleting the
       plan".
 - [ ] Open the pull request. Its description gives the decisions and the

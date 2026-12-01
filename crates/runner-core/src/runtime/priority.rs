@@ -12,7 +12,7 @@ use runner_protocol::turns::{Agent, McpServer, TurnCommand, TurnControl};
 use tokio::sync::watch;
 
 use crate::error::Error;
-use crate::link::{IncomingCommand, command_id};
+use crate::link::{CommandPermit, IncomingCommand, command_id};
 
 use super::Shared;
 use super::revocation::bearer;
@@ -47,7 +47,11 @@ pub(super) struct PendingTurn {
 }
 
 impl Shared {
-    pub(crate) fn should_queue(&self, input: &IncomingCommand) -> Result<bool, Error> {
+    pub(crate) fn should_queue(
+        &self,
+        input: &IncomingCommand,
+        admit: impl FnOnce() -> Result<CommandPermit, Error>,
+    ) -> Result<Option<CommandPermit>, Error> {
         let id = match input {
             IncomingCommand::Valid(command) => {
                 if let Command::Builtin(BuiltinCommand::Turn(turn)) = &**command {
@@ -63,24 +67,29 @@ impl Shared {
             }
             IncomingCommand::Invalid => None,
         };
-        if let Some(id) = id {
+        let permit = if let Some(id) = id {
             let mut tracked = self.commands.0.lock().or(Err(Error::Task))?;
-            if !tracked.seen.insert(id.clone()) {
-                return Ok(false);
+            if tracked.seen.contains(id) {
+                return Ok(None);
             }
+            let permit = admit()?;
+            tracked.seen.insert(id.clone());
             if let Some(stop) = input.stop() {
                 tracked
                     .queued_stops
                     .insert(id.clone(), (stop.thread_id.clone(), stop.turn_id.clone()));
             }
-        }
+            permit
+        } else {
+            admit()?
+        };
         if let IncomingCommand::Valid(command) = input
             && let Command::Builtin(command) = &**command
             && self.answer_tool(command)?
         {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(true)
+        Ok(Some(permit))
     }
 
     fn register_turn_secrets(&self, command: &TurnCommand) -> Result<(), Error> {

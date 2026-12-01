@@ -176,26 +176,24 @@ impl Link {
         let command = IncomingCommand::from_frame(frame, message);
         let stop = command.stop();
         let charged_stop = negotiated.renews_commands && negotiated.stop_cancel;
-        if !charged_stop
-            && let Some(stop) = stop
-            && self.shared.commands.stop(stop)?
-        {
-            return Ok(());
-        }
         let class = command.budget_class();
         let credit = if stop.is_none() || charged_stop {
             class.and_then(|class| negotiated.credit(class))
         } else {
             None
         };
-        let permit = self.command_budget.admit(class, credit)?;
-        if charged_stop
-            && let Some(stop) = stop
+        let permit = credit
+            .map(|_| self.command_budget.admit(class, credit))
+            .transpose()?;
+        if let Some(stop) = stop
             && self.shared.commands.stop(stop)?
         {
             return Ok(());
         }
-        if self.shared.should_queue(&command)? {
+        if let Some(permit) = self.shared.should_queue(&command, || match permit {
+            Some(permit) => Ok(permit),
+            None => self.command_budget.admit(class, None),
+        })? {
             let inbound = command.enqueue(&self.shared, negotiated, permit)?;
             let _ = self.engine.send(inbound);
         }

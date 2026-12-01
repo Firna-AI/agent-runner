@@ -300,6 +300,8 @@ is confirmed. The backend owns retries after it stores the end, as
   It enforces both queue limits even when neither offer was echoed.
   The runner closes the connection when the backend exceeds an allowance
   or sends another command to a full queue for its class.
+  Repeats still spend advertised credit, and the runner discards repeats
+  that spend no credit before applying the hard queue limit.
 
 ### Stop admission
 

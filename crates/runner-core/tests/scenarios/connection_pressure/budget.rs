@@ -19,8 +19,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 
 use crate::support::{
-    Host, bounded, builtin, control, read, send_raw, send_wire, stats, turn, welcome,
+    Host, begin_stdio_with, bounded, builtin, control, read, send_raw, send_wire, stats, turn,
+    welcome,
 };
+
+use super::super::file_pressure::{HeldFiles, upload};
 
 struct PausedReport {
     samples: AtomicUsize,
@@ -139,6 +142,48 @@ async fn a_stop_for_an_unknown_turn_cannot_add_work_to_a_full_queue() {
     .await;
     writer.shutdown().await.unwrap();
     assert!(matches!(host.result().await, Err(Error::CommandBudget)));
+}
+
+#[tokio::test]
+async fn a_legacy_stop_retry_does_not_take_a_slot_in_a_full_queue() {
+    let target = turn("thread", "unknown");
+    assert_repeat_on_full_queue(BuiltinCommand::Stop(control("stop-0", &target))).await;
+}
+
+#[tokio::test]
+async fn a_repeated_upload_does_not_take_a_slot_in_a_full_queue() {
+    assert_repeat_on_full_queue(upload("thread")).await;
+}
+
+async fn assert_repeat_on_full_queue(repeated: BuiltinCommand) {
+    let files = Arc::new(HeldFiles::default());
+    let host = Host::configured(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            files: files.clone(),
+            ..Services::default()
+        },
+        |settings| settings.files.context_folder = true,
+    );
+    let (_reader, mut writer) = begin_stdio_with(&host, |hello| {
+        let Message::Welcome(mut accepted) = welcome(hello, 0) else {
+            unreachable!();
+        };
+        accepted.stop_cancel = None;
+        Message::Welcome(accepted)
+    })
+    .await;
+    send_raw(&mut writer, upload("thread")).await;
+    bounded(files.entered.notified()).await;
+    let target = turn("thread", "unknown");
+    for index in 0..31 {
+        let stop = control(&format!("stop-{index}"), &target);
+        send_raw(&mut writer, BuiltinCommand::Stop(stop)).await;
+    }
+    send_raw(&mut writer, repeated).await;
+    writer.shutdown().await.unwrap();
+    let result = host.result().await;
+    assert!(matches!(result, Ok(())), "{result:?}");
 }
 
 fn paused_report_host() -> (Host, Arc<PausedReport>) {

@@ -74,8 +74,8 @@ the transport. It never depends on `runner-core`.
 
 | Platform | Support |
 | --- | --- |
-| Linux | Each feature. |
-| macOS | Threads, turns, agents, secrets, file reports with FSEvents watches, and stats from `sysctl` and `statvfs`. No listening-port report and no self-update. |
+| Linux | Each feature. Approved secret runs require [cgroup delegation](docs/secrets.md#the-run). |
+| macOS | Threads, turns, agents, backend tools, file reports with FSEvents watches, and stats from `sysctl` and `statvfs`. No listening-port report and no self-update. |
 
 Windows is not supported.
 

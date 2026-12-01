@@ -1,8 +1,10 @@
 //! Loopback servers and private files for gateway tests.
 
+pub mod stores;
+
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axum::Router;
 use base64::Engine as _;
@@ -69,13 +71,19 @@ pub async fn gateway(dir: &TempDir, settings: &str) -> Server {
 }
 
 pub async fn load_gateway(dir: &TempDir, settings: &str) -> Gateway {
+    Gateway::load(&gateway_settings(dir, settings))
+        .await
+        .unwrap()
+}
+
+pub fn gateway_settings(dir: &TempDir, settings: &str) -> PathBuf {
     let path = dir.path().join("sidecar.toml");
     let public_key = URL_SAFE_NO_PAD.encode(signing_key().verifying_key().as_bytes());
     private_file(
         &path,
         format!("listen = '127.0.0.1:0'\n{settings}\n[ keys ]\nfixture = '{public_key}'\n"),
     );
-    Gateway::load(&path).await.unwrap()
+    path
 }
 
 pub fn api_key_logins(upstream: &str) -> String {

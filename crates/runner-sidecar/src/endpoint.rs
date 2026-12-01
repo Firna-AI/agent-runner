@@ -4,18 +4,30 @@ use url::{Host, Url};
 
 use crate::error::Error;
 
+pub(crate) fn resolve_endpoint(url: Option<&Url>, default: &str) -> Result<Url, Error> {
+    match url {
+        Some(url) => Ok(url.clone()),
+        None => parse_endpoint(default),
+    }
+}
+
 pub(crate) fn parse_endpoint(input: &str) -> Result<Url, Error> {
     let url = Url::parse(input).or(Err(Error::Settings))?;
+    check_endpoint(&url)?;
+    Ok(url)
+}
+
+pub(crate) fn check_endpoint(url: &Url) -> Result<(), Error> {
     if url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
         || url.query().is_some()
-        || !(url.scheme() == "https" || (url.scheme() == "http" && is_loopback(&url)))
+        || !(url.scheme() == "https" || (url.scheme() == "http" && is_loopback(url)))
     {
         return Err(Error::Settings);
     }
-    Ok(url)
+    Ok(())
 }
 
 pub(crate) fn append(base: &Url, path: &str, query: Option<&str>) -> Url {

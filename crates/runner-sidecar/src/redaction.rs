@@ -7,7 +7,7 @@ use axum::body::{Body, BodyDataStream, Bytes};
 use axum::http::HeaderValue;
 use futures_util::{StreamExt as _, stream};
 
-use crate::logins::{Access, ModelLogin};
+use crate::logins::ModelLogin;
 use crate::refusal::Refusal;
 
 const REPLACEMENT: &[u8] = b"[redacted]";
@@ -19,13 +19,13 @@ pub(crate) struct Mask {
 }
 
 impl Mask {
-    pub(crate) fn new(login: &ModelLogin, access: &Access<'_>) -> Result<Self, Refusal> {
-        let mut patterns = vec![access.value().to_owned()];
-        if let Some(refresh) = access.refresh_value() {
-            patterns.push(refresh.to_owned());
+    pub(crate) fn new(login: &ModelLogin) -> Result<Self, Refusal> {
+        let mut patterns = vec![login.access_value().to_owned()];
+        if let Some(tokens) = login.oauth_tokens() {
+            patterns.push(tokens.refresh_token.expose().to_owned());
         }
-        if login.custom_upstream {
-            patterns.push(login.upstream.origin().ascii_serialization());
+        if let Some(upstream) = &login.upstream {
+            patterns.push(upstream.origin().ascii_serialization());
         }
         let header_patterns = patterns
             .iter()

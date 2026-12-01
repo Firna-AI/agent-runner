@@ -2,9 +2,11 @@
 
 This doc holds the requirements and the decisions in force for the
 credential sidecar and the gateway that it serves. It covers the sidecar,
-the turn credential, the turn token, the gateway routes, the logins, the
-runner side, GitHub credentials, and the accepted risks. The terms are
-those of the [architecture doc](architecture.md#terms).
+the turn credential, the turn token, the gateway routes, the runner side,
+GitHub credentials, and the accepted risks.
+[Sidecar stores](sidecar-stores.md) covers the logins, their refresh,
+turn revocation, and the stores that keep them. The terms are those of
+the [architecture doc](architecture.md#terms).
 
 The runner takes a gateway URL and a turn token for each turn. The
 sidecar holds the real logins, refreshes their OAuth tokens, and swaps the
@@ -21,8 +23,9 @@ agent and its tools can then never read a login.
   the address of the gateway.
 - The updater of the runner never replaces the sidecar. Reason: another
   owner runs it.
-- A backend can serve the same gateway. It then meets each requirement of
-  this doc. It can also check that the turn of each request still runs.
+- A backend can serve the same gateway with its own login store and
+  revocation store. It then meets each requirement of this doc and of
+  [Sidecar stores](sidecar-stores.md).
 
 ## The turn credential
 
@@ -83,7 +86,7 @@ connection to the backend for each request.
 | `kid` | string | The ID of the public key that checks the signature. |
 | `agent` | string | `claude` or `codex`. |
 | `loginId` | string | The login that the sidecar adds to each request. |
-| `turnId` | string | The turn, for the logs of the sidecar. |
+| `turnId` | string | The turn, for the logs of the sidecar. The [revocation store](sidecar-stores.md#the-revocation-store) also gets it. |
 | `exp` | date | The expiry. |
 | `githubLoginId` | string | Optional. The GitHub login of the turn. |
 
@@ -102,7 +105,8 @@ connection to the backend for each request.
 
 - At each request, the sidecar checks the form of the token, the
   signature with the key of `kid`, and the expiry. Model and Git requests
-  also check the turn revocation list.
+  also ask the [revocation store](sidecar-stores.md#the-revocation-store)
+  whether the token can start a request.
 - The agent of the route must be the `agent` of the claims. The `loginId`
   must name a login of that agent. The prefix must be the prefix of the
   kind of that login.
@@ -140,8 +144,9 @@ The sidecar forwards only these routes relative to those bases:
   addresses for local testing. The sidecar follows no redirects.
 - The sidecar serves the model routes above, the
   [Git credential route](#github-credentials), and the
-  [turn revoke route](#turn-revocation). It refuses other routes, methods,
-  and WebSocket upgrades without an upstream call. Codex uses HTTP streaming.
+  [turn revoke route](sidecar-stores.md#turn-revocation). It refuses other
+  routes, methods, and WebSocket upgrades without an upstream call. Codex
+  uses HTTP streaming.
 - On the Claude routes, the sidecar refuses a request without the markers
   of the `claude` program, with HTTP 403 and `model_client_not_allowed`.
   The markers are the item `claude-code-20250219` of `anthropic-beta`,
@@ -178,68 +183,6 @@ The sidecar forwards only these routes relative to those bases:
 - The sidecar keeps no copy of a request or an answer. It writes no body
   and no header value to a log.
 
-## Turn revocation
-
-- At turn end the runner sends `POST /v1/turn/revoke` with the turn token
-  in `Authorization: Bearer` and an empty body. It replaces the model base
-  suffix of `gatewayUrl` with the revoke path on the same origin.
-- The runner attempts the call before publishing the terminal event when
-  it has a usable gateway URL and the token. A failed call still lets the
-  turn end.
-- The sidecar checks the signature and expiry and records the token's
-  SHA-256 digest and expiry. It replies with HTTP 204 after saving the
-  record. A repeated call for the same unexpired token can also return
-  204. Revocation only removes access and makes no provider call.
-- The sidecar prunes entries when it loads or updates the deny list.
-  Each entry stays for at least `revocation_retention_seconds` seconds
-  after its expiry. This private setting takes a nonnegative integer and
-  defaults to `86400`, one day.
-- The private settings can name a writable `revocations_file`. The
-  default appends `.revocations.json` to the settings path. At each save,
-  the file records digests, expiries, and the greatest pruned expiry.
-- The sidecar uses its greatest pruned expiry as a cutoff and refuses
-  tokens that expire at or before it. A correction within the margin used
-  to prune an entry keeps its expiry at or before the corrected time.
-  When the clock falls below the cutoff, unrelated tokens can also fail
-  until the clock reaches it. An existing cutoff still applies after an
-  upgrade or an increase in the setting.
-
-## Logins
-
-- Each login has an ID, an agent, a kind, and an upstream.
-- An OAuth login is a Claude subscription token or a ChatGPT sign-in.
-- The sidecar refreshes each OAuth login before it expires. It saves each
-  rotated refresh token before it uses the new access token. Each login
-  has one refresh at a time.
-- The sidecar never passes an upstream 401 of an OAuth login on. It
-  refreshes the login once, and answers HTTP 502 with
-  `model_upstream_unavailable`, so that the agent program sends the
-  request again. Reason: a 401 makes the agent program try to renew its
-  own placeholder.
-- A failed refresh gets HTTP 403 with `login_unavailable`.
-- After a refresh, a body-less `GET` can replay once. A model upload goes
-  to the upstream once.
-
-### First sign-in
-
-- The operator completes sign-in in a trusted environment and provisions
-  the sidecar directly. API keys go in the sidecar's private settings.
-- For Claude, sign in to Claude Code with the subscription and transfer
-  its access token, refresh token, and expiry from the trusted login store.
-  A standalone token from `claude setup-token` supplies no refresh token.
-- For ChatGPT, complete `codex login` on the trusted machine. Transfer the
-  access and refresh tokens and set the login's `account_id` to the
-  ChatGPT account ID. Use the access token expiry from its `exp` claim
-  and convert seconds to milliseconds.
-- For GitHub, complete user authorization for a GitHub App with expiring
-  user tokens enabled. Install the access and refresh tokens and expiry.
-  Give the sidecar the client ID and secret of the app that issued them.
-- Store each OAuth login in its own private file. Run the sidecar as the
-  sole owner of rotation for that grant. Stop the sidecar before replacing
-  the file after a new sign-in.
-- The [sidecar README](../crates/runner-sidecar/README.md) gives the
-  settings and credential file formats.
-
 ## The runner side
 
 - The runner gives Claude the gateway URL and the turn token in a private
@@ -269,8 +212,8 @@ The sidecar forwards only these routes relative to those bases:
 
 ## GitHub credentials
 
-- The sidecar owns the GitHub logins. It refreshes each one before it
-  expires.
+- The login store of the sidecar holds the GitHub logins. The sidecar
+  refreshes them as [Refresh](sidecar-stores.md#refresh) says.
 - With `gitCredentialUrl`, Git in each agent process of the turn gets the
   credential helper `agent-runner git-credential` for `https://github.com`.
 - The helper asks the runner over the private socket of

@@ -1,0 +1,231 @@
+# Sidecar stores
+
+This doc holds the requirements and the decisions in force for the logins,
+turn revocation, and the stores of the gateway. It extends the
+[credential sidecar doc](credential-sidecar.md). The terms are those of
+the [architecture doc](architecture.md#terms).
+
+## The stores
+
+- The gateway reads its logins from a login store. It keeps the turn
+  revocations in a revocation store.
+- The sidecar keeps its logins and its revocations in private files.
+  [The file stores](#the-file-stores) gives their rules.
+- A backend can serve the same gateway with its own login store and its
+  own revocation store. Reason: a backend can then keep many logins in
+  its own database and run several gateways that share them.
+- A backend that supplies a store takes on the
+  [guarantees of a store](#guarantees-of-a-store).
+
+## Logins
+
+- Each login has an ID, an agent, a kind, and an upstream.
+- An OAuth login is a Claude subscription token or a ChatGPT sign-in.
+- Model logins and GitHub logins have separate IDs. One ID can name a
+  model login and a GitHub login.
+- The gateway reads each login from the login store at each request. So
+  a login can appear, change, or go while the gateway runs.
+- A model request takes its credential and its upstream settings from
+  one final read of the login. The gateway makes that read after the
+  request body arrives, directly before the upstream call. This holds
+  for API keys and for OAuth logins.
+- A Git request takes the tokens and the settings of its GitHub login
+  from one current read of the login.
+- A model `loginId` that the login store does not hold fails the
+  [checks of each request](credential-sidecar.md#checks-of-each-request),
+  with `turn_token_invalid`. A model login that is gone, or changed its
+  agent or kind, at the final read gets the same answer.
+- A `githubLoginId` that the login store does not hold gets HTTP 403
+  with `login_unavailable`.
+- A failed read of the login store gets HTTP 403 with
+  `login_unavailable`. A login that fails the checks of the sidecar
+  settings gets the same answer. This holds for each read, also for the
+  final read.
+
+## Refresh
+
+The rotation right of a login is the right to refresh it. The login store
+gives the rotation right.
+
+- Before a request uses an OAuth login or a GitHub login, the gateway
+  refreshes an expired or expiring access token.
+- The gateway renews each login that the login store names for renewal
+  before the login expires, also when no request uses the login.
+- Each login has one refresh at a time, across every gateway that shares
+  the login store. A gateway refreshes a login only while it holds the
+  rotation right.
+- A gateway waits at most 60 seconds for the rotation right of a login.
+  It then answers HTTP 403 with `login_unavailable`. The same limit
+  applies to renewal.
+- With the rotation right, the gateway reads the login again. When
+  another gateway already saved new tokens, the gateway uses them and
+  makes no refresh. When this read shows changed login settings, the
+  request gets HTTP 403 with `login_unavailable`.
+- The gateway saves each rotated refresh token in the login store before
+  it uses the new access token.
+- Each save names the tokens that it replaces. When the store holds other
+  tokens, or no longer holds the login, it reports the save as
+  superseded. A superseded save gets HTTP 403 with `login_unavailable`.
+- A failed refresh or a failed save gets HTTP 403 with
+  `login_unavailable`.
+- After a failed save, the gateway keeps the new tokens and the rotation
+  right. It refuses the requests of that login with `login_unavailable`.
+  It tries the save again in the background, with a delay that grows to
+  at most 30 seconds. It does not wait for another request.
+- The gateway releases the right when the save succeeds or the store
+  reports it as superseded. It also releases the right when the store no
+  longer holds the login. While it holds the right, no gateway refreshes
+  again from the old refresh token.
+- A refresh runs to its end, also when its request ends first.
+- The gateway never passes an upstream 401 of an OAuth login on. It
+  refreshes the login once, and answers HTTP 502 with
+  `model_upstream_unavailable`, so that the agent program sends the
+  request again. Reason: a 401 makes the agent program try to renew its
+  own placeholder.
+- The gateway keeps no rejected access token. It keeps only a digest of
+  the token and its expiry as a rejection marker, so that it does not
+  use that token again.
+- A rejection marker stays until its access token expires, also after a
+  successful save or save retry. The gateway then forgets the marker.
+- A refresh that returns an access token with a rejection marker still
+  saves the new refresh token. The request gets HTTP 403 with
+  `login_unavailable`.
+- When a read returns an access token with a rejection marker, for
+  example after a restore, the gateway refreshes the login before any
+  upstream call.
+- After a refresh, a body-less `GET` can replay once. A model upload goes
+  to the upstream once.
+
+## Turn revocation
+
+- At turn end the runner sends `POST /v1/turn/revoke` with the turn token
+  in `Authorization: Bearer` and an empty body. It replaces the model base
+  suffix of `gatewayUrl` with the revoke path on the same origin.
+- The runner attempts the call before publishing the terminal event when
+  it has a usable gateway URL and the token. A failed call still lets the
+  turn end.
+- The gateway checks the signature and expiry. It then records the
+  revocation in the revocation store. It replies with HTTP 204 only after
+  the store reports the record durable. A store failure gets HTTP 503
+  with `revocation_unavailable`.
+- A revocation that the gateway started runs to its end, also when the
+  caller disconnects.
+- A repeated call for the same unexpired token can also return 204.
+  Revocation only removes access and makes no provider call.
+
+## The revocation store
+
+- Model and Git requests ask the revocation store whether the turn token
+  can start a request.
+- The store gets the signed claims and the SHA-256 digest of the token,
+  but not the token. The claims hold the `turnId`. So a backend store can
+  also refuse the token of a turn that its records show as ended.
+- A refusal or a failure of the store fails the
+  [checks of each request](credential-sidecar.md#checks-of-each-request),
+  with `turn_token_invalid`. Reason: a store failure must not let a
+  revoked token pass. A token that fails a check gets this code.
+- A store can prune the record of a revoked token after the token
+  expires. A store that prunes keeps the greatest pruned expiry as a
+  cutoff. It refuses each token that expires at or before the cutoff.
+- A correction of the clock within the margin used to prune a record
+  keeps its expiry at or before the corrected time. When the clock falls
+  below the cutoff, unrelated tokens can also fail until the clock
+  reaches it.
+
+## Shutdown
+
+- Before the gateway stops, it waits for the refreshes, the retries of
+  failed saves, and the revocation saves that have started.
+- A failed save that waits for its retry gets one last attempt. When
+  that attempt fails, the gateway drops the unsaved tokens and releases
+  the right. It logs a warning with no login detail. When the provider
+  already replaced the refresh token, the login then needs a new
+  sign-in. A crash has the same result.
+- A backend that serves the gateway stops its requests and its renewal
+  before it stops the gateway. It keeps both stores usable until the
+  gateway has stopped.
+
+## Guarantees of a store
+
+Each login store and each revocation store gives these guarantees. The
+file stores give them for one sidecar.
+
+- The login store gives the rotation right of a login to one gateway at
+  a time. This holds across every gateway that shares the store.
+- Each login has its own rotation right. The right of one login never
+  waits for the right of another login. A model login and a GitHub login
+  with the same ID have separate rights.
+- When a gateway stops a wait for a rotation right, the store releases
+  any right that the wait took.
+- A wait for the rotation right of a login that is gone reports the
+  login as superseded. The gateway then treats the login as missing.
+- The login store compares and writes a save in one step. It writes only
+  while it holds the tokens that the save replaces. Otherwise, and when
+  the login is gone, it writes nothing and reports the save as
+  superseded.
+- The login store reports a save as done only after the save is durable.
+- After a failed save, the rotation right stays valid for another save.
+- Each read of the login store returns all fields of the login from one
+  saved version, with the latest saved tokens. This includes the reads
+  under the rotation right.
+- A backend that edits the settings of a login does not write back
+  tokens that it read earlier. It changes only the settings, or it
+  writes under the rotation right. Reason: a rotation can save new
+  tokens between that read and the write.
+- The login store never restores tokens that a save replaced, for
+  example from a backup. Reason: the provider can already have spent
+  that refresh token, and the login then needs a new sign-in.
+- The login store keeps its reads available while a gateway holds the
+  rotation right of a login. Reason: the gateway reads the login while it
+  holds the right, also before each retry of a failed save.
+- The revocation store reports a revocation as done only after the
+  record is durable and each gateway of the store sees it.
+- The revocation store refuses a revoked token until the token expires.
+- A revocation store that prunes records keeps the cutoff of
+  [The revocation store](#the-revocation-store).
+- Neither store writes a login, a token, or a secret to a log or an
+  error.
+
+## The file stores
+
+- The sidecar reads its settings, its credential files, and its
+  revocation file once, at start.
+- The sidecar does not start when a login of its settings fails a check.
+  It checks the settings of each login before it opens the credential
+  file of the login. So bad settings report the settings error first. A
+  bad token value in a readable credential file reports the login store
+  error.
+- The file login store names each OAuth login and each GitHub login for
+  renewal.
+- The sidecar prunes revocation records when it loads or updates its
+  revocation file. Each record stays for at least
+  `revocation_retention_seconds` seconds after its expiry. This private
+  setting takes a nonnegative integer and defaults to `86400`, one day.
+- The private settings can name a writable `revocations_file`. The
+  default appends `.revocations.json` to the settings path. At each save,
+  the file records digests, expiries, and the greatest pruned expiry.
+- An existing cutoff still applies after an upgrade or an increase in
+  `revocation_retention_seconds`.
+
+## First sign-in
+
+- The operator completes sign-in in a trusted environment and provisions
+  the sidecar directly. API keys go in the sidecar's private settings.
+- For Claude, sign in to Claude Code with the subscription and transfer
+  its access token, refresh token, and expiry from the trusted machine.
+  A standalone token from `claude setup-token` supplies no refresh token.
+- For ChatGPT, complete `codex login` on the trusted machine. Transfer the
+  access and refresh tokens and set the login's `account_id` to the
+  ChatGPT account ID. Use the access token expiry from its `exp` claim
+  and convert seconds to milliseconds.
+- For GitHub, complete user authorization for a GitHub App with expiring
+  user tokens enabled. Install the access and refresh tokens and expiry.
+  Give the sidecar the client ID and secret of the app that issued them.
+- Store each OAuth login in its own private file. Run the sidecar as the
+  sole owner of rotation for that grant. Stop the sidecar before replacing
+  the file after a new sign-in.
+- A backend that supplies its own login store puts the same values in
+  that store. The gateways that share the store are then the sole owners
+  of rotation for each grant.
+- The [sidecar README](../crates/runner-sidecar/README.md) gives the
+  settings and credential file formats.

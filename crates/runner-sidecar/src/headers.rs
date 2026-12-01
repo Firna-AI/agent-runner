@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use runner_protocol::credentials::LoginKind;
 use runner_protocol::turns::Agent;
 
-use crate::logins::{Access, ModelLogin};
+use crate::logins::ModelLogin;
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
 
@@ -89,16 +89,16 @@ pub(crate) fn upgrade(headers: &HeaderMap) -> bool {
 pub(crate) fn upstream(
     incoming: &HeaderMap,
     login: &ModelLogin,
-    access: &Access<'_>,
     routing_override: Option<HeaderValue>,
 ) -> Result<HeaderMap, Refusal> {
     let mut result = HeaderMap::new();
     let claude = login.agent == Agent::Claude;
     let anthropic_key = claude && login.kind() == LoginKind::ApiKey;
+    let account_id = login.account_id();
     for (name, value) in incoming {
         let name_text = name.as_str();
         let allowed = REQUEST.contains(&name_text)
-            || (login.account_id.is_some() && CHATGPT_REQUEST.contains(&name_text))
+            || (account_id.is_some() && CHATGPT_REQUEST.contains(&name_text))
             || (claude
                 && ["anthropic-", "x-claude-code-", "x-stainless-"]
                     .into_iter()
@@ -126,12 +126,12 @@ pub(crate) fn upstream(
     let (auth_header, value) = if anthropic_key {
         (
             HeaderName::from_static("x-api-key"),
-            HeaderValue::from_str(access.value()),
+            HeaderValue::from_str(login.access_value()),
         )
     } else {
         (
             header::AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {}", access.value())),
+            HeaderValue::from_str(&format!("Bearer {}", login.access_value())),
         )
     };
     let mut value = value.or(Err(Refusal::Login))?;
@@ -141,8 +141,10 @@ pub(crate) fn upstream(
         header::ACCEPT_ENCODING,
         HeaderValue::from_static("identity"),
     );
-    if let Some(account_id) = &login.account_id {
-        result.insert("chatgpt-account-id", account_id.clone());
+    if let Some(account_id) = account_id {
+        let mut account_id = HeaderValue::from_str(account_id).or(Err(Refusal::Login))?;
+        account_id.set_sensitive(true);
+        result.insert("chatgpt-account-id", account_id);
     }
     if let Some(routing_override) = routing_override {
         result.insert("x-openai-account-routing-override", routing_override);

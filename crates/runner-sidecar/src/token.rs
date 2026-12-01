@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::error::{Error, InvalidToken};
+use crate::revocation::VerifiedToken;
 
 const CLAUDE_SUBSCRIPTION: &str = "sk-ant-oat01-";
 const ANTHROPIC_KEY: &str = "sk-ant-api-";
@@ -59,7 +60,7 @@ pub fn sign(
 ) -> Result<SensitiveString, InvalidToken> {
     claims.check_ids()?;
     let json = serde_json::to_vec(claims).or(Err(InvalidToken))?;
-    let prefix = prefix_for(claims.agent, kind);
+    let prefix = TokenPrefix::for_login(claims.agent, kind).text();
     let signed = format!("{prefix}{VERSION}{}", URL_SAFE_NO_PAD.encode(json));
     let signature = signing_key.sign(signed.as_bytes());
     Ok(SensitiveString::new(format!(
@@ -68,29 +69,17 @@ pub fn sign(
     )))
 }
 
-pub(crate) struct Verified {
-    pub(crate) claims: Claims,
-    pub(crate) fingerprint: String,
-    pub(crate) checked_at: Timestamp,
-    prefix: &'static str,
-}
-
-impl Verified {
-    pub(crate) fn check_login(&self, agent: Agent, kind: LoginKind) -> Result<(), InvalidToken> {
-        if self.claims.agent != agent || self.prefix != prefix_for(agent, kind) {
-            return Err(InvalidToken);
-        }
-        Ok(())
-    }
-}
-
 pub(crate) struct Keyring(BTreeMap<String, VerifyingKey>);
 
 impl Keyring {
-    pub(crate) fn load(keys: BTreeMap<String, String>) -> Result<Self, Error> {
-        if keys.is_empty() {
+    pub(crate) fn new(keys: BTreeMap<String, VerifyingKey>) -> Result<Self, Error> {
+        if keys.is_empty() || keys.iter().any(|(id, key)| id.is_empty() || key.is_weak()) {
             return Err(Error::Settings);
         }
+        Ok(Self(keys))
+    }
+
+    pub(crate) fn load(keys: BTreeMap<String, String>) -> Result<Self, Error> {
         let mut verified = BTreeMap::new();
         for (id, raw) in keys {
             let bytes: [u8; 32] = URL_SAFE_NO_PAD
@@ -99,20 +88,21 @@ impl Keyring {
                 .try_into()
                 .or(Err(Error::Settings))?;
             let key = VerifyingKey::from_bytes(&bytes).or(Err(Error::Settings))?;
-            if id.is_empty() || key.is_weak() {
-                return Err(Error::Settings);
-            }
             verified.insert(id, key);
         }
-        Ok(Self(verified))
+        Self::new(verified)
     }
 
-    pub(crate) fn verify(&self, token: &str, now: Timestamp) -> Result<Verified, InvalidToken> {
-        let (prefix, claims) = [CLAUDE_SUBSCRIPTION, ANTHROPIC_KEY, OPENAI]
+    pub(crate) fn verify(
+        &self,
+        token: &str,
+        now: Timestamp,
+    ) -> Result<VerifiedToken, InvalidToken> {
+        let (prefix, claims) = TokenPrefix::ALL
             .into_iter()
             .find_map(|prefix| {
                 token
-                    .strip_prefix(prefix)?
+                    .strip_prefix(prefix.text())?
                     .strip_prefix(VERSION)
                     .map(|rest| (prefix, rest))
             })
@@ -134,12 +124,12 @@ impl Keyring {
         if now >= claims.exp {
             return Err(InvalidToken);
         }
-        Ok(Verified {
+        Ok(VerifiedToken::new(
             claims,
-            fingerprint: URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())),
-            checked_at: now,
+            URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())),
+            now,
             prefix,
-        })
+        ))
     }
 }
 
@@ -149,10 +139,29 @@ pub(crate) fn contains_token_marker(text: &str) -> bool {
         .any(|marker| text.contains(marker))
 }
 
-fn prefix_for(agent: Agent, kind: LoginKind) -> &'static str {
-    match (agent, kind) {
-        (Agent::Claude, LoginKind::Token) => CLAUDE_SUBSCRIPTION,
-        (Agent::Claude, LoginKind::ApiKey) => ANTHROPIC_KEY,
-        (Agent::Codex, _) => OPENAI,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenPrefix {
+    ClaudeSubscription,
+    AnthropicKey,
+    OpenAi,
+}
+
+impl TokenPrefix {
+    const ALL: [Self; 3] = [Self::ClaudeSubscription, Self::AnthropicKey, Self::OpenAi];
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::ClaudeSubscription => CLAUDE_SUBSCRIPTION,
+            Self::AnthropicKey => ANTHROPIC_KEY,
+            Self::OpenAi => OPENAI,
+        }
+    }
+
+    pub(crate) fn for_login(agent: Agent, kind: LoginKind) -> Self {
+        match (agent, kind) {
+            (Agent::Claude, LoginKind::Token) => Self::ClaudeSubscription,
+            (Agent::Claude, LoginKind::ApiKey) => Self::AnthropicKey,
+            (Agent::Codex, _) => Self::OpenAi,
+        }
     }
 }

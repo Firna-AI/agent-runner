@@ -33,7 +33,7 @@ pub(crate) struct Routing {
 pub(crate) async fn read(
     response: Response<Body>,
     base: &Url,
-    account: &HeaderValue,
+    account: &str,
     custom: bool,
 ) -> Result<(Routing, Response<Body>), Refusal> {
     let (mut parts, body) = response.into_parts();

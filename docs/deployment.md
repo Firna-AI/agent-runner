@@ -28,7 +28,7 @@ reach it on the same host.
   GitHub or provider login variable.
 
 See the [runner settings example](../crates/runner-cli/README.md#quick-start)
-and [sidecar provisioning](credential-sidecar.md#first-sign-in).
+and [sidecar provisioning](sidecar-stores.md#first-sign-in).
 
 ## `agent-runner-sidecar.service`
 

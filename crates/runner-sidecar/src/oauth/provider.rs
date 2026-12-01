@@ -7,14 +7,26 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Client, Url};
 use runner_protocol::sensitive::SensitiveString;
+use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::clock::Clock;
+use crate::endpoint::resolve_endpoint;
+use crate::error::Error;
+use crate::login_record::valid_secret;
+use crate::logins::{GitHubLogin, Tokens};
 
-use super::{LoginUnavailable, Tokens, valid_secret};
+use super::LoginUnavailable;
+
+const CLAUDE_REFRESH: &str = "https://platform.claude.com/v1/oauth/token";
+const CLAUDE_CLIENT: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+const CHATGPT_REFRESH: &str = "https://auth.openai.com/oauth/token";
+const CHATGPT_CLIENT: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const GITHUB_REFRESH: &str = "https://github.com/login/oauth/access_token";
 
 /// Provider settings for a refresh exchange.
+#[derive(Clone)]
 pub struct RefreshRequest {
     pub(crate) endpoint: Url,
     pub(crate) client_id: String,
@@ -22,6 +34,35 @@ pub struct RefreshRequest {
     pub(crate) format: Format,
 }
 
+impl RefreshRequest {
+    pub(crate) fn model(
+        agent: Agent,
+        refresh_url: Option<&Url>,
+        client_id: Option<&str>,
+    ) -> Result<Self, Error> {
+        let (format, default_url, default_client) = match agent {
+            Agent::Claude => (Format::Claude, CLAUDE_REFRESH, CLAUDE_CLIENT),
+            Agent::Codex => (Format::ChatGpt, CHATGPT_REFRESH, CHATGPT_CLIENT),
+        };
+        Ok(Self {
+            endpoint: resolve_endpoint(refresh_url, default_url)?,
+            client_id: client_id.unwrap_or(default_client).to_owned(),
+            client_secret: None,
+            format,
+        })
+    }
+
+    pub(crate) fn github(login: &GitHubLogin) -> Result<Self, Error> {
+        Ok(Self {
+            endpoint: resolve_endpoint(login.refresh_url.as_ref(), GITHUB_REFRESH)?,
+            client_id: login.client_id.clone(),
+            client_secret: Some(login.client_secret.clone()),
+            format: Format::GitHub,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum Format {
     Claude,
     ChatGpt,

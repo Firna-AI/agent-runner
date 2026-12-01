@@ -8,6 +8,7 @@ use runner_sidecar::Gateway;
 use runner_sidecar::error::Error;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
+use tracing::level_filters::LevelFilter;
 
 #[derive(Parser)]
 #[command(
@@ -33,10 +34,14 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<(), Error> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(LevelFilter::WARN)
+        .without_time()
+        .init();
     let gateway = Gateway::load(&cli.config).await?;
-    let listener = TcpListener::bind(gateway.listen())
-        .await
-        .or(Err(Error::Listener))?;
+    let address = gateway.listen().ok_or(Error::Listener)?;
+    let listener = TcpListener::bind(address).await.or(Err(Error::Listener))?;
     let mut interrupt = signal(SignalKind::interrupt()).or(Err(Error::Listener))?;
     let mut terminate = signal(SignalKind::terminate()).or(Err(Error::Listener))?;
     gateway

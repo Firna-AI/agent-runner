@@ -75,6 +75,20 @@ refresh_url = '{}/refresh'
         "Git model login",
     )
     .await;
+    let unknown_github_login = token("sk-", "codex", "codex-key", Some("missing-git-login"));
+    let response = client
+        .post(&access)
+        .bearer_auth(unknown_github_login)
+        .send()
+        .await
+        .unwrap();
+    assert_error(
+        response,
+        StatusCode::FORBIDDEN,
+        "login_unavailable",
+        "unknown GitHub login",
+    )
+    .await;
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let claude = token("sk-ant-api-", "claude", "claude-key", Some("git-login"));
     let codex = token("sk-", "codex", "codex-key", Some("git-login"));

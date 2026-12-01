@@ -71,10 +71,7 @@ fn decode_tagged(bytes: &[u8], type_name: &str) -> Result<Message, Error> {
         }
         "confirm" => Ok(Message::Confirm(decode_json(bytes)?)),
         "command.budget" => Ok(Message::CommandBudget(decode_json(bytes)?)),
-        "stop.cancel" => {
-            check_size(SizeKind::Command, bytes.len())?;
-            Ok(Message::StopCancel(decode_json(bytes)?))
-        }
+        "stop.cancel" => Ok(Message::StopCancel(decode_json(bytes)?)),
         "stop.cancel.result" => Ok(Message::StopCancelResult(decode_json(bytes)?)),
         "event" => decode_event(bytes),
         name if Reply::recognizes(name) => Ok(Message::Reply(decode_json(bytes)?)),
@@ -142,7 +139,7 @@ fn decode_tag(bytes: &[u8]) -> Result<Tag, Error> {
 pub fn encode(message: &Message) -> Result<Vec<u8>, Error> {
     let bytes = encode_json(message)?;
     match message {
-        Message::Command(_) | Message::StopCancel(_) => check_size(SizeKind::Command, bytes.len())?,
+        Message::Command(_) => check_size(SizeKind::Command, bytes.len())?,
         Message::Event(envelope) => {
             check_size(SizeKind::Event, bytes.len())?;
             check_event_payload(&envelope.event, None)?;

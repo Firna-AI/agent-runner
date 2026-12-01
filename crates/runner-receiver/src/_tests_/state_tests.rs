@@ -100,6 +100,7 @@ fn a_reloaded_tool_detail_assembly_enforces_the_total_utf8_byte_limit() {
         tools: Vec::new(),
         command_budget: None,
         notice_budget: None,
+        stop_cancel: None,
     };
     let turn = TurnContext {
         thread_id: ThreadId::new("thread").unwrap(),

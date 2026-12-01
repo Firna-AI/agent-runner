@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use runner_protocol::codec::Message;
 use runner_protocol::command_budget::{CommandBudget as Grant, CommandClass};
+use runner_protocol::stop::StopCancelResult;
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 use crate::error::Error;
 
-use super::negotiation::{Negotiated, PendingReply};
+use super::negotiation::{Negotiated, PendingReply, Replies};
 
 const QUEUE_CAPACITY: u32 = 32;
 const NOTICE_CAPACITY: u32 = 32;
@@ -41,7 +42,9 @@ impl CommandBudget {
     pub(super) fn offer(&self) -> Result<(Count, Count), Error> {
         let mut offer = (0, 0);
         self.0.send_modify(|space| {
-            offer = (space.commands.offer(), space.notices.offer());
+            offer = (space.command_space(false), space.notices.available);
+            space.commands.granted = offer.0;
+            space.notices.granted = offer.1;
         });
         Ok((Count::new(offer.0.into())?, Count::new(offer.1.into())?))
     }
@@ -49,19 +52,20 @@ impl CommandBudget {
     pub(super) fn admit(
         &self,
         class: Option<CommandClass>,
-        renews: bool,
+        credit: Option<CommandClass>,
     ) -> Result<CommandPermit, Error> {
         let Some(class) = class else {
             return Ok(CommandPermit::default());
         };
         if !self.0.send_if_modified(|space| {
-            let space = space.allowance(class);
-            if space.available == 0 || (renews && space.granted == 0) {
+            if space.allowance(class).available == 0
+                || credit.is_some_and(|credit| space.allowance(credit).granted == 0)
+            {
                 return false;
             }
-            space.available -= 1;
-            if renews {
-                space.granted -= 1;
+            space.allowance(class).available -= 1;
+            if let Some(credit) = credit {
+                space.allowance(credit).granted -= 1;
             }
             true
         }) {
@@ -77,8 +81,10 @@ impl CommandBudget {
         drop(
             changed
                 .wait_for(|space| {
-                    (negotiated.renews_commands && space.commands.has_grant())
-                        || (negotiated.renews_notices && space.notices.has_grant())
+                    (negotiated.renews_commands
+                        && space.command_space(negotiated.renews_notices) > space.commands.granted)
+                        || (negotiated.renews_notices
+                            && space.notices.available > space.notices.granted)
                 })
                 .await
                 .or(Err(Error::Task))?,
@@ -86,8 +92,13 @@ impl CommandBudget {
         let mut grant = (0, 0);
         self.0.send_modify(|space| {
             grant = (
-                space.commands.grant(negotiated.renews_commands),
-                space.notices.grant(negotiated.renews_notices),
+                space.commands.grant(
+                    space.command_space(negotiated.renews_notices),
+                    negotiated.renews_commands,
+                ),
+                space
+                    .notices
+                    .grant(space.notices.available, negotiated.renews_notices),
             );
         });
         Ok(Grant {
@@ -102,18 +113,29 @@ impl CommandBudget {
     pub(super) async fn outbound(
         &self,
         negotiated: &Negotiated,
-        replies: &mut mpsc::Receiver<PendingReply>,
+        replies: &mut Replies,
     ) -> Result<Outbound, Error> {
         tokio::select! {
             biased;
+            Some(result) = replies.stops.recv() => Ok(Outbound::Stop(result)),
             grant = self.grant(negotiated), if negotiated.renews_commands || negotiated.renews_notices => Ok(Outbound::Grant(grant?)),
-            Some(reply) = replies.recv() => Ok(Outbound::Reply(reply)),
+            Some(reply) = replies.commands.recv() => Ok(Outbound::Reply(reply)),
             else => pending().await,
         }
     }
 }
 
 impl Space {
+    fn command_space(&self, separate_notices: bool) -> u32 {
+        if separate_notices {
+            self.commands.available
+        } else {
+            self.commands
+                .available
+                .saturating_sub(NOTICE_CAPACITY - self.notices.available)
+        }
+    }
+
     fn allowance(&mut self, class: CommandClass) -> &mut Allowance {
         match class {
             CommandClass::Ordinary => &mut self.commands,
@@ -130,21 +152,12 @@ impl Allowance {
         }
     }
 
-    fn offer(&mut self) -> u32 {
-        self.granted = self.available;
-        self.granted
-    }
-
-    fn has_grant(&self) -> bool {
-        self.available > self.granted
-    }
-
-    fn grant(&mut self, renews: bool) -> u32 {
-        if !renews || !self.has_grant() {
+    fn grant(&mut self, available: u32, renews: bool) -> u32 {
+        if !renews || available <= self.granted {
             return 0;
         }
-        let count = self.available - self.granted;
-        self.granted = self.available;
+        let count = available - self.granted;
+        self.granted = available;
         count
     }
 }
@@ -152,6 +165,7 @@ impl Allowance {
 pub(super) enum Outbound {
     Grant(Grant),
     Reply(PendingReply),
+    Stop(StopCancelResult),
 }
 
 impl Outbound {
@@ -159,6 +173,7 @@ impl Outbound {
         match self {
             Self::Grant(grant) => Ok(transport.send(&Message::CommandBudget(grant)).await?),
             Self::Reply(reply) => reply.send(transport).await,
+            Self::Stop(result) => Ok(transport.send(&Message::StopCancelResult(result)).await?),
         }
     }
 }

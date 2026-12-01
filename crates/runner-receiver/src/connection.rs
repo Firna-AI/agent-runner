@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 
 use runner_protocol::codec::Message;
 use runner_protocol::command_budget::{CommandBudget, CommandClass};
-use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
+use runner_protocol::handshake::{Hello, Welcome};
 use runner_protocol::ids::ThreadId;
 use runner_protocol::wire::Count;
 use runner_transport::{Frame, Transport, error};
@@ -33,6 +33,7 @@ pub(crate) struct Connection {
 pub(crate) struct ThreadCommands {
     pub(crate) order: Mutex<()>,
     pub(crate) notice_order: Mutex<()>,
+    pub(crate) turn_sent: watch::Sender<()>,
     pub(crate) ends: RwLock<()>,
     pub(crate) notes: RwLock<()>,
 }
@@ -62,9 +63,7 @@ impl Connection {
     }
 
     pub(crate) fn stop_cancel(&self) -> bool {
-        self.welcome
-            .capabilities
-            .contains(&Capability::Known(KnownCapability::StopCancel))
+        self.welcome.stop_cancel.is_some()
     }
 
     pub(crate) async fn thread_commands(&self, thread: &ThreadId) -> Arc<ThreadCommands> {

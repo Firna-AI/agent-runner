@@ -39,6 +39,7 @@ use runner_protocol::handshake::{
 };
 use runner_protocol::ids::{CommandId, DiagnosticCode, ProcessStartId, StreamId};
 use runner_protocol::turn_events::{Diagnostic, TurnContext};
+use runner_protocol::wire::True;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
@@ -197,7 +198,7 @@ impl Shared {
     async fn hello(&self, mut release: Release) -> Result<Hello, Error> {
         release.features.sort();
         release.features.dedup();
-        let mut capabilities = vec![Capability::Known(KnownCapability::StopCancel)];
+        let mut capabilities = Vec::new();
         for capability in self.services.files.capabilities() {
             let enabled = match capability {
                 KnownCapability::Ports => cfg!(target_os = "linux") && self.settings.ports.enabled,
@@ -207,7 +208,7 @@ impl Shared {
                     self.settings.files.context_folder
                         || self.settings.files.attachments_dir.is_some()
                 }
-                KnownCapability::StopCancel | KnownCapability::Update => false,
+                KnownCapability::Update => false,
             };
             if enabled && !capabilities.contains(&Capability::Known(capability)) {
                 capabilities.push(Capability::Known(capability));
@@ -232,6 +233,7 @@ impl Shared {
             capabilities,
             command_budget: None,
             notice_budget: None,
+            stop_cancel: Some(True::default()),
             extensions: self
                 .services
                 .extensions

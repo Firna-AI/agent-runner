@@ -10,7 +10,7 @@ use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::ids::{AttachmentId, MessageId};
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::stop::{StopCancel, StopCancelResult};
-use runner_core::protocol::turn_events::{TurnContext, TurnEndState};
+use runner_core::protocol::turn_events::TurnEndState;
 use runner_core::protocol::turns::McpServer;
 use runner_core::protocol::wire::PositiveCount;
 use runner_core::{AgentEvent, Disk, DiskError, MemoryDisk, Services, async_trait};
@@ -19,8 +19,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 
 use crate::support::{
-    Host, ScriptedDriver, begin_stdio, bounded, builtin, event, read, ready, send, send_line,
-    send_raw, send_wire, turn,
+    Host, ScriptedDriver, begin_stdio, bounded, builtin, control, event, read, ready, send,
+    send_line, send_raw, send_wire, turn,
 };
 
 #[tokio::test]
@@ -136,13 +136,22 @@ async fn stop_received_during_admission_save_prevents_the_driver_start() {
     send_line(&mut writer, &codec::encode(&start).unwrap()).await;
     bounded(disk.started.acquire()).await.unwrap().forget();
 
-    for request in [PositiveCount::ONE, PositiveCount::new(2).unwrap()] {
+    let duplicate = StopCancel {
+        request: PositiveCount::ONE,
+        stop: control(command.command_id.as_str(), &turn("other", "unknown")),
+    };
+    send_wire(&mut writer, Message::StopCancel(duplicate)).await;
+    assert_eq!(
+        read(&*reader).await,
+        Some(Message::StopCancelResult(StopCancelResult {
+            request: PositiveCount::ONE,
+            known: true,
+        }))
+    );
+    for request in [2, 3].map(|number| PositiveCount::new(number).unwrap()) {
         let cancel = StopCancel {
             request,
-            turn: TurnContext {
-                thread_id: command.thread_id.clone(),
-                turn_id: command.turn_id.clone(),
-            },
+            stop: control(&format!("cancel-{}", request.get()), &command),
         };
         send_wire(&mut writer, Message::StopCancel(cancel)).await;
         assert_eq!(

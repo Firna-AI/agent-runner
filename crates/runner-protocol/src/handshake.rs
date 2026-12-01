@@ -7,7 +7,7 @@ use crate::credentials::LoginKind;
 use crate::extensions::ExtensionName;
 use crate::ids::{ProcessStartId, RootId, RunnerId, StreamId};
 use crate::turns::Agent;
-use crate::wire::{Count, PositiveCount};
+use crate::wire::{Count, PositiveCount, True};
 
 /// The protocol version of a runner or backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -41,8 +41,6 @@ pub enum KnownCapability {
     Ports,
     /// The runner can send skill reports and answer skill reads.
     Skills,
-    /// The runner accepts connection-local Stop cancellation requests.
-    StopCancel,
     /// The runner accepts on-demand update checks.
     Update,
 }
@@ -109,6 +107,9 @@ pub struct Hello {
     /// Note commands the backend may send after accepting this budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_budget: Option<Count>,
+    /// Support for priority cancellation and budgeted record-creating Stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_cancel: Option<True>,
 }
 
 /// The backend's acceptance of the connection.
@@ -135,6 +136,9 @@ pub struct Welcome<Tool = BackendTool> {
     /// Echo of the runner's initial note budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_budget: Option<Count>,
+    /// Support for priority cancellation and budgeted record-creating Stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_cancel: Option<True>,
 }
 
 impl Welcome<BackendToolOffer> {
@@ -163,6 +167,7 @@ impl Welcome<BackendToolOffer> {
                 tools,
                 command_budget: self.command_budget,
                 notice_budget: self.notice_budget,
+                stop_cancel: self.stop_cancel,
             },
             dropped,
         )

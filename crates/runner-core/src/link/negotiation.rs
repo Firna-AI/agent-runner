@@ -11,6 +11,7 @@ use runner_protocol::extensions::ExtensionName;
 use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
 use runner_protocol::ids::StreamId;
 use runner_protocol::replies::Reply;
+use runner_protocol::stop::StopCancelResult;
 use runner_transport::Transport;
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -25,7 +26,9 @@ pub(crate) struct Negotiated {
     pub(crate) dropped_tools: bool,
     pub(super) renews_commands: bool,
     pub(super) renews_notices: bool,
+    pub(super) stop_cancel: bool,
     pub(crate) replies: mpsc::Sender<PendingReply>,
+    pub(super) stop_results: mpsc::Sender<StopCancelResult>,
     pub(crate) reply_slots: Semaphore,
     open: AtomicBool,
 }
@@ -36,11 +39,13 @@ impl Negotiated {
         mut welcome: Welcome,
         dropped_tools: bool,
         replies: mpsc::Sender<PendingReply>,
+        stop_results: mpsc::Sender<StopCancelResult>,
     ) -> Result<Self, Error> {
         if welcome.stream_id != hello.stream_id
             || welcome.protocol_version != hello.protocol_version
             || (welcome.command_budget.is_some() && welcome.command_budget != hello.command_budget)
             || (welcome.notice_budget.is_some() && welcome.notice_budget != hello.notice_budget)
+            || (welcome.stop_cancel.is_some() && hello.stop_cancel.is_none())
             || !welcome
                 .accepted_protocol_versions
                 .contains(&hello.protocol_version)
@@ -75,29 +80,20 @@ impl Negotiated {
             dropped_tools,
             renews_commands: welcome.command_budget.is_some(),
             renews_notices: welcome.notice_budget.is_some(),
+            stop_cancel: welcome.stop_cancel.is_some(),
             replies,
+            stop_results,
             reply_slots: Semaphore::new(4),
             open: AtomicBool::new(true),
         })
     }
 
-    pub(super) fn command_class(&self, class: CommandClass) -> CommandClass {
-        if class == CommandClass::Notice && self.renews_commands && !self.renews_notices {
-            CommandClass::Ordinary
-        } else {
-            class
-        }
-    }
-
-    pub(super) fn renews(&self, class: CommandClass) -> bool {
+    pub(super) fn credit(&self, class: CommandClass) -> Option<CommandClass> {
         match class {
-            CommandClass::Ordinary => self.renews_commands,
-            CommandClass::Notice => self.renews_notices,
+            CommandClass::Notice if self.renews_notices => Some(CommandClass::Notice),
+            _ if self.renews_commands => Some(CommandClass::Ordinary),
+            _ => None,
         }
-    }
-
-    pub(super) fn stop_cancel(&self) -> bool {
-        self.capabilities.contains(&KnownCapability::StopCancel)
     }
 
     pub(crate) fn active(&self, name: &str) -> bool {
@@ -122,6 +118,11 @@ impl Negotiated {
     pub(crate) fn open(&self) -> bool {
         self.open.load(Ordering::Acquire)
     }
+}
+
+pub(super) struct Replies {
+    pub(super) commands: mpsc::Receiver<PendingReply>,
+    pub(super) stops: mpsc::Receiver<StopCancelResult>,
 }
 
 pub(super) struct Scope(pub(super) Arc<Negotiated>);

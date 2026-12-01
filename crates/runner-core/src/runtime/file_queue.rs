@@ -18,7 +18,7 @@ use crate::link::{CommandPermit, Negotiated, QueuedCommand};
 use super::Shared;
 use super::engine::Engine;
 use super::file_input::ReservedMessage;
-use super::turn::until_stopped;
+use super::turn::stopped;
 use super::update_jobs::ServiceJobs;
 
 use self::input::Input;
@@ -61,7 +61,7 @@ impl Engine {
                 negotiated,
                 reservation: None,
                 permit: command.permit,
-                pending_stop: command.pending_stop,
+                stop: command.pending_stop,
             },
             jobs,
         )
@@ -82,7 +82,16 @@ impl Engine {
                         .is_some_and(|ids| !ids.is_empty())
                         || self.file_queue.waiting.contains_key(&message.thread_id)) =>
             {
+                let active = self
+                    .active
+                    .get(&message.thread_id)
+                    .filter(|active| active.id == message.turn_id);
+                if active.is_none() && !self.file_queue.waiting.contains_key(&message.thread_id) {
+                    return input.dispatch(self, jobs, None).await;
+                }
+                let stop = active.map(|active| Arc::new(active.stop.clone()));
                 input.reservation = self.reserve_file_message(message, &input.permit).await?;
+                input.stop = stop;
             }
             Some(BuiltinCommand::Interrupt(command))
                 if self
@@ -197,20 +206,16 @@ impl FileQueue {
                 thread_id: thread.clone(),
                 turn_id: turn,
             };
-            let stop = input
-                .pending_stop
-                .as_ref()
-                .map(|stop| stop.subscribe())
-                .or_else(|| {
-                    input
-                        .reservation
-                        .as_ref()
-                        .map(|reserved| reserved.stop.clone())
-                });
-            let lookup = input.resolve(&shared, &context);
-            let attachments = match stop {
-                Some(stop) => until_stopped(&stop, lookup).await.flatten(),
-                None => lookup.await,
+            let mut stop = input.stop.as_ref().map(|stop| stop.subscribe());
+            let attachments = tokio::select! {
+                biased;
+                _ = async {
+                    match &mut stop {
+                        Some(stop) => stopped(stop).await,
+                        None => pending().await,
+                    }
+                } => None,
+                attachments = input.resolve(&shared, &context) => attachments,
             };
             Ok(Completed {
                 thread,

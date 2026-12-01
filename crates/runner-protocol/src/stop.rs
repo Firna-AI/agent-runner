@@ -2,8 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::turn_events::TurnContext;
+use crate::turns::TurnControl;
 use crate::wire::PositiveCount;
+
+/// Maximum number of cancellation requests awaiting results on one connection.
+pub const MAX_STOP_REQUESTS: usize = 32;
 
 /// Cancel a pending or running turn without creating a record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,9 +14,9 @@ use crate::wire::PositiveCount;
 pub struct StopCancel {
     /// The connection-local request number.
     pub request: PositiveCount,
-    /// The turn to cancel.
+    /// The turn and original Stop command identity.
     #[serde(flatten)]
-    pub turn: TurnContext,
+    pub stop: TurnControl,
 }
 
 /// Whether the runner could signal a pending or running turn.
@@ -22,6 +25,6 @@ pub struct StopCancel {
 pub struct StopCancelResult {
     /// The connection-local request number from `stop.cancel`.
     pub request: PositiveCount,
-    /// Whether the target had a cancellation signal.
+    /// Whether the Stop was previously handled or signalled the turn.
     pub known: bool,
 }

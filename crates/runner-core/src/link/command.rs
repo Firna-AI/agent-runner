@@ -12,7 +12,7 @@ use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::stop::StopCancelResult;
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::TurnControl;
-use runner_transport::{Frame, Transport};
+use runner_transport::Frame;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -145,40 +145,42 @@ impl IncomingCommand {
 }
 
 impl Link {
-    pub(super) async fn receive_command(
+    pub(super) fn receive_command(
         &self,
-        transport: &dyn Transport,
         negotiated: &Arc<Negotiated>,
         frame: &Frame,
         message: Result<Message, runner_transport::error::Error>,
     ) -> Result<(), Error> {
         if let Ok(Message::StopCancel(cancel)) = &message
-            && negotiated.stop_cancel()
+            && negotiated.stop_cancel
         {
-            let known = self.shared.commands.cancel(&cancel.turn)?;
+            let known = self.shared.commands.stop(&cancel.stop)?;
             let result = StopCancelResult {
                 request: cancel.request,
                 known,
             };
-            transport.send(&Message::StopCancelResult(result)).await?;
-            return Ok(());
+            return negotiated
+                .stop_results
+                .try_send(result)
+                .or(Err(Error::StopResults));
         }
 
         let command = IncomingCommand::from_frame(frame, message);
         let stop = command.stop();
-        let charged_stop = negotiated.renews_commands && negotiated.stop_cancel();
+        let charged_stop = negotiated.renews_commands && negotiated.stop_cancel;
         if !charged_stop
             && let Some(stop) = stop
             && self.shared.commands.stop(stop)?
         {
             return Ok(());
         }
-        let class = command
-            .budget_class()
-            .map(|class| negotiated.command_class(class));
-        let renews =
-            (stop.is_none() || charged_stop) && class.is_some_and(|class| negotiated.renews(class));
-        let permit = self.command_budget.admit(class, renews)?;
+        let class = command.budget_class();
+        let credit = if stop.is_none() || charged_stop {
+            class.and_then(|class| negotiated.credit(class))
+        } else {
+            None
+        };
+        let permit = self.command_budget.admit(class, credit)?;
         if charged_stop
             && let Some(stop) = stop
             && self.shared.commands.stop(stop)?

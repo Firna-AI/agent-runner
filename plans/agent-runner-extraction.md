@@ -1022,8 +1022,13 @@ Command budget design calls, 1 December 2026:
 - The runner answers a connection-local cancellation request for a
   registered Stop target. A connection can drop before receiving a turn.
   The answer lets the backend choose the ordinary path only when needed.
+  An explicit `stopCancel` echo keeps older peers on their original wire
+  behavior. Cancellation results use a bounded outbound queue so a blocked
+  write cannot hold command receipt.
 - The separate note allowance holds 32 `notice` commands across threads.
-  Notes sent with a `turn` and report repairs use ordinary slots.
+  Notes sent with a `turn` and report repairs use ordinary slots. Held
+  notes keep their class through reconnects, including when a backend
+  starts accepting both offers.
 - A notice waiting for its allowance has its own send order. It can wait
   without blocking a user message for the same turn.
 

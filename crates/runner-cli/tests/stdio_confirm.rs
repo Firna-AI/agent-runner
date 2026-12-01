@@ -187,6 +187,7 @@ fn welcome(hello: &Hello, through: Count) -> Message {
         tools: Vec::new(),
         command_budget: None,
         notice_budget: None,
+        stop_cancel: None,
     })
 }
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use runner_protocol::codec::{self, Message};
 use runner_protocol::handshake::{Hello, Welcome};
+use runner_protocol::stop::MAX_STOP_REQUESTS;
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
 use runner_transport::backoff::ReconnectBackoff;
@@ -16,7 +17,7 @@ use crate::services::{Connected, Connector};
 
 use super::command::{QueuedCommand, repair_frame};
 use super::command_budget::CommandBudget;
-use super::negotiation::{Negotiated, PendingReply, Scope};
+use super::negotiation::{Negotiated, Replies, Scope};
 use super::recoverable;
 
 pub(crate) enum Inbound {
@@ -115,11 +116,13 @@ impl Link {
         let through = welcome.confirmed_through;
         let accepted = welcome.accepted_protocol_versions.clone();
         let (replies, reply_rx) = mpsc::channel(4);
+        let (stop_results, stop_rx) = mpsc::channel(MAX_STOP_REQUESTS);
         let negotiated = Arc::new(Negotiated::new(
             &self.hello,
             welcome,
             dropped_tools,
             replies,
+            stop_results,
         )?);
         self.shared.update_received_welcome(!shutdown_on_eof);
         backoff.reset();
@@ -154,7 +157,7 @@ impl Link {
             let _ = self.engine.send(Inbound::Welcome(negotiated.clone()));
             tokio::select! {
                 biased;
-                result = self.write(&*transport, &scope.0, through, sent, &mut drain, reply_rx) => result,
+                result = self.write(&*transport, &scope.0, through, sent, &mut drain, Replies { commands: reply_rx, stops: stop_rx }) => result,
                 result = &mut applied => return result.and(Err(Error::Task)),
                 result = self.read(&*transport, &scope.0, progress, shutdown_on_eof) => result,
                 never = self.shared.schedule_stats(&self.engine, &scope.0) => match never {},
@@ -202,8 +205,7 @@ impl Link {
                     if self.engine.is_closed() {
                         return pending().await;
                     }
-                    self.receive_command(transport, negotiated, &frame, message)
-                        .await?;
+                    self.receive_command(negotiated, &frame, message)?;
                 }
             }
         }
@@ -244,7 +246,7 @@ impl Link {
         mut sent: Count,
         progress: watch::Sender<ConfirmProgress>,
         drain: &mut watch::Receiver<bool>,
-        mut replies: mpsc::Receiver<PendingReply>,
+        mut replies: Replies,
     ) -> Result<Exit, Error> {
         let mut changed = self.shared.journal.watch();
         loop {
@@ -267,7 +269,10 @@ impl Link {
                 continue;
             }
             if *drain.borrow() {
-                while let Ok(reply) = replies.try_recv() {
+                while let Ok(result) = replies.stops.try_recv() {
+                    transport.send(&Message::StopCancelResult(result)).await?;
+                }
+                while let Ok(reply) = replies.commands.try_recv() {
                     reply.send(transport).await?;
                 }
                 return Ok(Exit::Drained);

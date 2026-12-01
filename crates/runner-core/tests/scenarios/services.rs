@@ -11,7 +11,6 @@ use runner_core::protocol::extensions::{
 use runner_core::protocol::files::reports::{
     EntryKind, RefreshReport, ReportRefresh, SnapshotReport, TreeEntry, TreeReport,
 };
-use runner_core::protocol::handshake::{Capability, KnownCapability};
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::sensitive::{JsonObject, SensitiveString};
 use runner_core::protocol::wire::{Count, PositiveCount};
@@ -269,9 +268,6 @@ async fn default_services_complete_their_initial_reports() {
     let host = Host::spawn(Arc::new(MemoryDisk::default()), Services::default());
     let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
     ready(&mut backend).await;
-    assert_eq!(
-        backend.hello().capabilities,
-        [Capability::Known(KnownCapability::StopCancel)]
-    );
+    assert!(backend.hello().capabilities.is_empty());
     host.shutdown().await;
 }

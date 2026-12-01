@@ -102,6 +102,7 @@ fn hello(protocol_version: ProtocolVersion) -> Frame {
         roots: Vec::new(),
         command_budget: None,
         notice_budget: None,
+        stop_cancel: None,
         capabilities: Vec::new(),
         extensions: Vec::new(),
     }))

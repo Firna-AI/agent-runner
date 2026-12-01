@@ -10,13 +10,13 @@ use runner_receiver::protocol::backend_tools::ToolResult;
 use runner_receiver::protocol::codec::Message;
 use runner_receiver::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
 use runner_receiver::protocol::events::BuiltinEvent;
-use runner_receiver::protocol::handshake::{Capability, KnownCapability};
 use runner_receiver::protocol::ids::{
     CallId, CommandId, NoticeId, RequestId, SecretName, ThreadId, TurnId,
 };
 use runner_receiver::protocol::secrets::{SecretDeny, SecretGrant};
 use runner_receiver::protocol::sensitive::SensitiveString;
 use runner_receiver::protocol::turns::{Notice, NoticeCommand, TurnControl};
+use runner_receiver::protocol::wire::True;
 use runner_receiver::{MemoryStore, Receiver};
 
 use crate::support::{Accept, bounded, delivery, envelope, hello, pipe};
@@ -27,9 +27,7 @@ use super::stop::answer_cancel;
 #[tokio::test]
 async fn a_zero_budget_delays_commands_and_repairs_but_stop_still_sends() {
     let mut hello = hello();
-    hello
-        .capabilities
-        .push(Capability::Known(KnownCapability::StopCancel));
+    hello.stop_cancel = Some(True::default());
     let (transport, mut peer) = pipe();
     let mut offer = serde_json::to_value(Message::Hello(hello.clone())).unwrap();
     offer["commandBudget"] = 1.into();

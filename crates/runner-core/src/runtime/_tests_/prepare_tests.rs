@@ -81,8 +81,10 @@ async fn admission_omits_a_note_confirmed_while_the_turn_is_queued() {
             tools: Vec::new(),
             command_budget: None,
             notice_budget: None,
+            stop_cancel: None,
         },
         false,
+        mpsc::channel(1).0,
         mpsc::channel(1).0,
     )
     .unwrap();

@@ -12,6 +12,7 @@ use runner_core::protocol::files::reports::FilesUnavailable;
 use runner_core::protocol::handshake::KnownCapability;
 use runner_core::protocol::ids::{AttachmentId, CommandId, ThreadId};
 use runner_core::protocol::turn_events::TurnEndState;
+use runner_core::protocol::turns::MessageCommand;
 use runner_core::protocol::wire::{Count, PositiveCount};
 use runner_core::{
     FileReport, FileReporter, MemoryDisk, ReportRequest, ServiceError, Services, async_trait,
@@ -92,6 +93,46 @@ async fn stop_ends_a_turn_waiting_for_a_missing_attachment() {
     assert!(
         matches!(end, Ok(BuiltinEvent::TurnCompleted(end)) if end.state == TurnEndState::Stopped),
         "Stop did not end the pending turn"
+    );
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_orphan_message_does_not_hold_a_stop_behind_attachment_io() {
+    let files = Arc::new(HeldFiles::default());
+    let host = Host::configured(
+        Arc::new(MemoryDisk::default()),
+        Services {
+            files: files.clone(),
+            ..Services::default()
+        },
+        |settings| settings.files.context_folder = true,
+    );
+    let (reader, mut writer) = begin_stdio(&host).await;
+    let target = turn("thread", "unknown-turn");
+    send_raw(
+        &mut writer,
+        BuiltinCommand::Message(MessageCommand {
+            command_id: CommandId::new("orphan-message").unwrap(),
+            thread_id: target.thread_id.clone(),
+            turn_id: target.turn_id.clone(),
+            message: target.message.clone(),
+            attachments: Some(vec![AttachmentId::new("file").unwrap()]),
+        }),
+    )
+    .await;
+    send_raw(
+        &mut writer,
+        BuiltinCommand::Stop(control("stop-unknown", &target)),
+    )
+    .await;
+    assert!(
+        matches!(builtin(&*reader).await, BuiltinEvent::RunnerWarning(warning)
+        if warning.diagnostic.code.as_str() == "turn_not_running")
+    );
+    assert!(
+        matches!(builtin(&*reader).await, BuiltinEvent::TurnCompleted(end)
+        if end.turn.turn_id == target.turn_id && end.state == TurnEndState::Stopped)
     );
     host.shutdown().await;
 }

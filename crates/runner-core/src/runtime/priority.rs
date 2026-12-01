@@ -72,11 +72,6 @@ impl Shared {
 }
 
 impl Commands {
-    pub(crate) fn cancel(&self, turn: &TurnContext) -> Result<bool, Error> {
-        let tracked = self.0.lock().or(Err(Error::Task))?;
-        Ok(tracked.signal(&(turn.thread_id.clone(), turn.turn_id.clone())))
-    }
-
     pub(crate) fn stop(&self, command: &TurnControl) -> Result<bool, Error> {
         let mut tracked = self.0.lock().or(Err(Error::Task))?;
         if tracked.seen.contains(&command.command_id) {

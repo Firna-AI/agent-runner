@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use runner_protocol::backend_tools::BackendTool;
 use runner_protocol::extensions::ExtensionName;
-use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
+use runner_protocol::handshake::{Capability, Hello, Welcome};
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::wire::Count;
 
@@ -31,9 +31,7 @@ pub struct WelcomeOptions {
 }
 
 impl WelcomeOptions {
-    pub(crate) fn welcome(mut self, hello: &Hello, confirmed_through: Count) -> Welcome {
-        self.capabilities
-            .push(Capability::Known(KnownCapability::StopCancel));
+    pub(crate) fn welcome(self, hello: &Hello, confirmed_through: Count) -> Welcome {
         Welcome {
             protocol_version: hello.protocol_version,
             accepted_protocol_versions: vec![hello.protocol_version],
@@ -44,6 +42,7 @@ impl WelcomeOptions {
             tools: self.tools,
             command_budget: hello.command_budget,
             notice_budget: hello.notice_budget,
+            stop_cancel: hello.stop_cancel,
         }
     }
 }

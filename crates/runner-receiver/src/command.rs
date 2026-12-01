@@ -9,7 +9,7 @@ use runner_protocol::files::reports::RefreshReport;
 use runner_protocol::handshake::{Capability, KnownCapability};
 use runner_protocol::ids::{NoticeId, ThreadId, TurnId};
 use runner_protocol::stop::StopCancel;
-use runner_protocol::turn_events::TurnContext;
+use runner_protocol::turns::TurnControl;
 
 use crate::connection::{Connection, ThreadCommands};
 use crate::error::{Error, StoreError};
@@ -60,6 +60,7 @@ impl CommandSender {
 
 async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     let stop = matches!(&command, Command::Builtin(BuiltinCommand::Stop(_)));
+    let turn = matches!(&command, Command::Builtin(BuiltinCommand::Turn(_)));
     let stop_cancel = stop && connection.stop_cancel();
     let class = if stop && !stop_cancel {
         None
@@ -118,10 +119,21 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
     {
         return Err(Error::CommandEncoding(source));
     }
-    if stop_cancel && cancel_known_turn(connection, &locks, &target).await? {
-        return Ok(());
-    }
-    let permit = if separate_notice {
+    let permit = if stop_cancel
+        && let Message::Command(Command::Builtin(BuiltinCommand::Stop(stop))) = &message
+    {
+        let mut turn_sent = locks.turn_sent.subscribe();
+        loop {
+            if cancel_known_turn(connection, &locks, &target, stop).await? {
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                _ = turn_sent.changed() => {},
+                permit = connection.reserve(class) => break permit?,
+            }
+        }
+    } else if separate_notice {
         notice_permit
     } else {
         connection.reserve(class).await?
@@ -160,38 +172,37 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
         }
         _ => {}
     }
-    connection.send_reserved(&message, permit).await
+    connection.send_reserved(&message, permit).await?;
+    if turn {
+        locks.turn_sent.send_replace(());
+    }
+    Ok(())
 }
 
 async fn cancel_known_turn(
     connection: &Connection,
     locks: &ThreadCommands,
     target: &ThreadCommand,
+    stop: &TurnControl,
 ) -> Result<bool, Error> {
     let lookup = ThreadCommand {
         check_turn_only: true,
         ..target.clone()
     };
-    let request = {
+    let mut request = connection.stop_requests.begin().await?;
+    {
         let _ends = locks.ends.read().await;
         if prepare(connection, &lookup).await?.is_none() {
             return Ok(false);
         }
         let _resend = connection.track_resend().await;
-        let request = connection.stop_requests.begin()?;
         let cancel = StopCancel {
             request: request.number,
-            turn: TurnContext {
-                thread_id: target.thread_id.clone(),
-                turn_id: target
-                    .register_turn
-                    .clone()
-                    .ok_or(Error::Store(StoreError))?,
-            },
+            stop: stop.clone(),
         };
         connection.send(&Message::StopCancel(cancel)).await?;
-        request
-    };
+        request.sent();
+    }
     request.known().await
 }
 

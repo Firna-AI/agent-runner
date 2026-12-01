@@ -3,28 +3,33 @@
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
-use std::task::{Context, Waker};
+use std::task::{Context, Poll, Waker};
 
-use runner_receiver::MemoryStore;
 use runner_receiver::protocol::codec::Message;
 use runner_receiver::protocol::commands::{BuiltinCommand, Command};
-use runner_receiver::protocol::ids::CommandId;
+use runner_receiver::protocol::events::BuiltinEvent;
+use runner_receiver::protocol::ids::{CommandId, RunnerId, StreamId};
+use runner_receiver::protocol::stop::StopCancelResult;
 use runner_receiver::protocol::turn_events::TurnContext;
 use runner_receiver::protocol::turns::TurnControl;
-use runner_receiver::protocol::wire::Count;
+use runner_receiver::protocol::wire::{Count, True};
+use runner_receiver::{
+    CommandPreparation, IncomingEvent, MemoryStore, RunnerStore, StoreError, StoreOutcome,
+    StreamPosition, ThreadCommand, async_trait,
+};
 use serde_json::json;
+use tokio::sync::Notify;
 
-use crate::support::{Peer, bounded, connected, hello};
+use crate::support::{Peer, bounded, connected, delivery, envelope, hello};
 
 use super::super::turns::{register, turn};
+use super::start_turn;
 
 #[tokio::test]
 async fn a_reconnect_uses_ordinary_credit_only_when_stop_needs_to_create_a_record() {
     let store = Arc::new(MemoryStore::default());
     let mut hello = hello();
-    hello
-        .capabilities
-        .push(serde_json::from_value(json!("stopCancel")).unwrap());
+    hello.stop_cancel = Some(True::default());
     hello.command_budget = Some(Count::new(2).unwrap());
     let pending = turn("pending-thread", "pending-turn");
     let lost = turn("lost-thread", "lost-turn");
@@ -85,6 +90,101 @@ async fn a_reconnect_uses_ordinary_credit_only_when_stop_needs_to_create_a_recor
         bounded(send).await.unwrap();
         assert_eq!(peer.read().await, Some(Message::Command(command)));
     }
+}
+
+#[derive(Default)]
+struct PausedRegistration {
+    store: MemoryStore,
+    release: Notify,
+}
+
+#[async_trait]
+impl RunnerStore for PausedRegistration {
+    async fn load_stream(
+        &self,
+        runner: &RunnerId,
+        stream: &StreamId,
+    ) -> Result<StreamPosition, StoreError> {
+        self.store.load_stream(runner, stream).await
+    }
+
+    async fn prepare_command(
+        &self,
+        runner: &RunnerId,
+        stream: &StreamId,
+        command: &ThreadCommand,
+    ) -> Result<CommandPreparation, StoreError> {
+        let result = self.store.prepare_command(runner, stream, command).await?;
+        if !command.check_turn_only {
+            self.release.notified().await;
+        }
+        Ok(result)
+    }
+
+    async fn store_event(
+        &self,
+        runner: &RunnerId,
+        event: IncomingEvent,
+    ) -> Result<StoreOutcome, StoreError> {
+        self.store.store_event(runner, event).await
+    }
+}
+
+#[tokio::test]
+async fn a_stop_waiting_for_credit_rechecks_the_turn_after_it_is_sent() {
+    let mut hello = hello();
+    hello.stop_cancel = Some(True::default());
+    hello.command_budget = Some(Count::new(1).unwrap());
+    let store = Arc::new(PausedRegistration::default());
+    let (mut receiver, mut peer) = connected(store.clone(), &hello).await;
+    let sender = receiver.commands();
+    let target = turn("thread", "turn");
+    let mut start = pin!(sender.send(start_turn()));
+    assert_eq!(
+        start.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    );
+    let mut cancel = pin!(sender.send(stop(&target, "stop-after-register")));
+    assert_eq!(
+        cancel
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    );
+    answer_cancel(&mut peer, &target, false).await;
+    peer.send(&envelope(&hello, 1, BuiltinEvent::RunnerReady))
+        .await;
+    delivery(&mut receiver).await;
+    peer.confirm(&hello, 1).await;
+    assert_eq!(
+        cancel
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    );
+
+    store.release.notify_one();
+    bounded(start).await.unwrap();
+    assert_eq!(peer.read().await, Some(Message::Command(start_turn())));
+    assert_eq!(
+        cancel
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    );
+    let response = pin!(peer.read()).poll(&mut Context::from_waker(Waker::noop()));
+    let Poll::Ready(Some(Message::StopCancel(request))) = response else {
+        panic!("the Stop did not retry when the Turn was sent: {response:?}");
+    };
+    assert_eq!(request.stop.thread_id, target.thread_id);
+    assert_eq!(request.stop.turn_id, target.turn_id);
+    assert_eq!(request.stop.command_id.as_str(), "stop-after-register");
+    peer.send(&Message::StopCancelResult(StopCancelResult {
+        request: request.request,
+        known: true,
+    }))
+    .await;
+    bounded(cancel).await.unwrap();
 }
 
 pub(super) async fn answer_cancel(peer: &mut Peer, turn: &TurnContext, known: bool) {

@@ -23,7 +23,7 @@ pub(super) struct Input {
     pub(super) negotiated: Arc<Negotiated>,
     pub(super) reservation: Option<ReservedMessage>,
     pub(super) permit: CommandPermit,
-    pub(super) pending_stop: Option<StopSignal>,
+    pub(super) stop: Option<StopSignal>,
 }
 
 impl Input {
@@ -34,7 +34,7 @@ impl Input {
         attachments: ResolvedAttachments,
     ) -> Result<(), Error> {
         let _guards = self.guards;
-        let _pending_stop = self.pending_stop;
+        let _stop = self.stop;
         engine
             .command(
                 self.command,
@@ -68,6 +68,7 @@ impl Input {
             BuiltinCommand::Turn(command) => Some(&command.thread_id),
             BuiltinCommand::Message(command) => Some(&command.thread_id),
             BuiltinCommand::Interrupt(command) => Some(&command.thread_id),
+            BuiltinCommand::Stop(command) => Some(&command.thread_id),
             BuiltinCommand::Notice(command) => Some(&command.thread_id),
             BuiltinCommand::Settings(command) => Some(&command.thread_id),
             _ => None,

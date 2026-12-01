@@ -20,5 +20,6 @@ fn recoverable(error: &Error) -> bool {
             | Error::Confirm
             | Error::Disconnected
             | Error::CommandBudget
+            | Error::StopResults
     )
 }

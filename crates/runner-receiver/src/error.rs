@@ -25,7 +25,7 @@ pub enum Error {
     /// The connection sent a message outside the runner-to-backend direction.
     #[error("[runner-receiver] unexpected message after welcome")]
     UnexpectedMessage,
-    /// A runner grant would overflow the connection's command budget.
+    /// A runner grant was empty, failed to decode, or would overflow the command budget.
     #[error("[runner-receiver] invalid command budget grant")]
     InvalidCommandBudget,
     /// A malformed message could not be tied to a numbered event.

@@ -113,6 +113,12 @@ struct WireEvent<'a> {
 }
 
 #[derive(Deserialize)]
+struct WireType {
+    #[serde(rename = "type")]
+    name: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum WireEventType {
     Event,
@@ -144,6 +150,11 @@ impl Incoming {
             Ok(Message::StopCancelResult(result)) => return Ok(Self::StopCancelResult(result)),
             Ok(_) => return Err(Error::UnexpectedMessage),
             Err(runner_transport::error::Error::Protocol { source }) => {
+                if read_object::<WireType>(frame.as_bytes())
+                    .is_some_and(|wire| wire.name == "command.budget")
+                {
+                    return Err(Error::InvalidCommandBudget);
+                }
                 let reason = match source {
                     error::Error::TooLarge {
                         kind: SizeKind::Event,

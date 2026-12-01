@@ -23,6 +23,27 @@ use super::confirm_order::end;
 use super::turns::{register, send_start, turn};
 
 #[tokio::test]
+async fn receiver_reports_an_empty_grant_as_an_invalid_command_budget() {
+    assert_invalid_grant(br#"{"type":"command.budget","commands":0}"#).await;
+}
+
+#[tokio::test]
+async fn receiver_reports_a_non_number_grant_as_an_invalid_command_budget() {
+    assert_invalid_grant(br#"{"type":"command.budget","commands":"one"}"#).await;
+}
+
+async fn assert_invalid_grant(bytes: &[u8]) {
+    let mut hello = hello();
+    hello.command_budget = Some(Count::ZERO);
+    let (mut receiver, mut peer) = connected(Arc::new(MemoryStore::default()), &hello).await;
+    peer.send_bytes(bytes).await;
+    assert_eq!(
+        bounded(receiver.next()).await.and_then(Result::err),
+        Some(Error::InvalidCommandBudget)
+    );
+}
+
+#[tokio::test]
 async fn a_complete_report_cancels_a_repair_waiting_for_budget() {
     let mut hello = hello();
     hello.command_budget = Some(Count::ZERO);

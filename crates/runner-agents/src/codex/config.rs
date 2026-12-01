@@ -87,6 +87,7 @@ impl Login {
         let chatgpt_url = if let Some((token, account)) = chatgpt {
             write_auth(home, token, account)?;
             let endpoint = format!("{}/backend-api", gateway.as_str().trim_end_matches('/'));
+            parse_gateway_url(&endpoint).ok_or(AgentError::Failed)?;
             config.model_provider = "openai";
             config.chatgpt_base_url = Some(endpoint.clone());
             config.openai_base_url = Some(format!("{endpoint}/codex"));

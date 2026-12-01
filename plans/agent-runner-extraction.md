@@ -581,10 +581,11 @@ depends on `runner-core`.
 - My call, 1 December 2026. Use `invalid_command` for an unusable turn
   URL so the backend can handle it as an existing admission failure.
 - My call, 1 December 2026. Parse turn gateway URLs in `runner-protocol`
-  so the drivers and both gateway clients use the same origin. Drop URL
-  fragments when parsing because HTTP requests omit them.
-- My call, 1 December 2026. Apply the URL syntax rule when an embedder
-  configures no revoker. The revoker owns the route suffix when present.
+  so the drivers and both gateway clients use the same origin. Check the
+  normalized URL against the HTTP client’s URI parser. Drop URL fragments
+  when parsing because HTTP requests omit them.
+- My call, 1 December 2026. Apply the URL syntax rule in core for every
+  driver. The configured revoker owns the route suffix check.
 - My call, 1 December 2026. Configure `revocation_retention_seconds` in
   the sidecar TOML alongside `revocations_file`. Prune at the end of that
   margin so the cutoff is at or before the time after a correction of the

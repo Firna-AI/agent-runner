@@ -56,10 +56,12 @@ impl Shared {
             return Ok(None);
         };
         let credential = &command.credential;
-        let valid_gateway = match &self.services.turn_revoker {
-            Some(revoker) => revoker.revocation_url(&credential.gateway_url).is_ok(),
-            None => parse_gateway_url(&credential.gateway_url).is_some(),
-        };
+        let valid_gateway = parse_gateway_url(&credential.gateway_url).is_some()
+            && self
+                .services
+                .turn_revoker
+                .as_ref()
+                .is_none_or(|revoker| revoker.revocation_url(&credential.gateway_url).is_ok());
         if !valid_gateway
             || credential
                 .git_credential_url

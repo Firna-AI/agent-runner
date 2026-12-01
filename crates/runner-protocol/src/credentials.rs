@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use http::Uri;
 use serde::{Deserialize, Serialize};
 use url::{SyntaxViolation, Url};
 
@@ -65,7 +66,7 @@ pub struct TurnCredential {
     pub git_credential_url: Option<String>,
 }
 
-/// Parse an HTTP or HTTPS turn gateway URL without user information or a query.
+/// Parse an HTTP or HTTPS request target without user information or a query.
 /// Fragments are omitted from the returned URL.
 pub fn parse_gateway_url(input: &str) -> Option<Url> {
     let has_user_info = Cell::new(false);
@@ -85,5 +86,6 @@ pub fn parse_gateway_url(input: &str) -> Option<Url> {
         return None;
     }
     url.set_fragment(None);
+    url.as_str().parse::<Uri>().ok()?;
     Some(url)
 }

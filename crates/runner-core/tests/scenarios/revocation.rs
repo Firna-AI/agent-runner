@@ -118,7 +118,17 @@ async fn a_turn_without_a_revoke_path_does_not_start() {
 
 #[tokio::test]
 async fn a_turn_with_an_invalid_git_credential_url_does_not_start() {
-    assert_gateway_refusal(GATEWAY, Some("http://localhost/v1/git/credential?"), true).await;
+    for endpoint in [
+        "http://localhost/v1/git/credential?",
+        "http://{gateway}/v1/git/credential",
+    ] {
+        assert_gateway_refusal(GATEWAY, Some(endpoint), true).await;
+    }
+}
+
+#[tokio::test]
+async fn permissive_revokers_cannot_admit_an_invalid_model_gateway() {
+    assert_gateway_refusal("ftp://gateway.example/v1/model/codex", None, false).await;
 }
 
 async fn assert_gateway_refusal(gateway: &str, git: Option<&str>, revokes: bool) {

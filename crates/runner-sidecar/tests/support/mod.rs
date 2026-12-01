@@ -73,7 +73,7 @@ pub async fn load_gateway(dir: &TempDir, settings: &str) -> Gateway {
     let public_key = URL_SAFE_NO_PAD.encode(signing_key().verifying_key().as_bytes());
     private_file(
         &path,
-        format!("listen = '127.0.0.1:0'\n[ keys ]\nfixture = '{public_key}'\n{settings}"),
+        format!("listen = '127.0.0.1:0'\n{settings}\n[ keys ]\nfixture = '{public_key}'\n"),
     );
     Gateway::load(&path).await.unwrap()
 }

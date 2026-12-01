@@ -43,9 +43,10 @@ The `credential` of each `turn` command holds these fields:
  "loginKind":"token"}
 ```
 
-- Both URLs use HTTP or HTTPS on any host. They omit user information
-  and queries. The runner ignores fragments. HTTPS connections verify
-  certificates against trusted roots and verify server hostnames.
+- Both URLs must form valid HTTP request targets. They use HTTP or HTTPS
+  on any host and omit user information and queries. The runner ignores
+  fragments. HTTPS connections verify certificates against trusted roots
+  and verify server hostnames.
 - No command carries a real login. The `account` fields are public claims,
   not a login.
 - The runner keeps the token in memory and in the private files that
@@ -122,10 +123,10 @@ connection to the backend for each request.
 
 ## Gateway routes
 
-The path of `gatewayUrl` must end in `/v1/model/claude` or
-`/v1/model/codex`, with optional trailing slashes. The runner uses that
-suffix to build the revoke URL before it starts an agent. The sidecar
-forwards only these routes relative to those bases:
+The `agent-runner` binary requires the path of `gatewayUrl` to end in
+`/v1/model/claude` or `/v1/model/codex`, with optional trailing slashes.
+It uses that suffix to build the revoke URL before it starts an agent.
+The sidecar forwards only these routes relative to those bases:
 
 | Agent and login | Method and route | Upstream base |
 | --- | --- | --- |
@@ -194,13 +195,14 @@ forwards only these routes relative to those bases:
   after its expiry. This private setting takes a nonnegative integer and
   defaults to `86400`, one day.
 - The private settings can name a writable `revocations_file`. The
-  default appends `.revocations.json` to the settings path. The file
-  holds digests, expiries, and the greatest expiry ever pruned.
-- The sidecar refuses tokens that expire at or before the saved cutoff,
-  so a backward clock step cannot restore a pruned token. A correction
-  within the margin since pruning keeps the cutoff at or before the
-  corrected time. If a larger correction puts the cutoff in the future,
-  the sidecar can also refuse unrelated tokens until the clock reaches it.
+  default appends `.revocations.json` to the settings path. At each save,
+  the file records digests, expiries, and the greatest pruned expiry.
+- The sidecar uses its greatest pruned expiry as a cutoff and refuses
+  tokens that expire at or before it. A correction within the margin used
+  to prune an entry keeps its expiry at or before the corrected time.
+  When the clock falls below the cutoff, unrelated tokens can also fail
+  until the clock reaches it. An existing cutoff still applies after an
+  upgrade or an increase in the setting.
 
 ## Logins
 

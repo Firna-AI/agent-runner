@@ -181,6 +181,25 @@ async fn non_successful_answers_and_count_tokens_emit_no_usage() {
 }
 
 #[tokio::test]
+async fn empty_successful_answer_reports_one_partial_record() {
+    let app = Router::new().fallback(|| async { StatusCode::NO_CONTENT });
+    let fixture = MeteredGateway::start(Endpoint::OpenAi, app).await;
+    let reply = guarded(fixture.request(Endpoint::OpenAi).send())
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+    assert_eq!(guarded(reply.bytes()).await.unwrap(), Bytes::new());
+
+    let mut usage = ModelUsage::new(
+        TurnId::new("metered-turn").unwrap(),
+        "fixture-login".to_owned(),
+        Agent::Codex,
+    );
+    usage.partial = true;
+    assert_eq!(fixture.finish().await, [usage]);
+}
+
+#[tokio::test]
 async fn finish_waits_for_a_sink_even_after_forwarding_the_full_answer() {
     let mut fixture =
         MeteredGateway::start(Endpoint::OpenAi, upstream("application/json", OPENAI_JSON)).await;

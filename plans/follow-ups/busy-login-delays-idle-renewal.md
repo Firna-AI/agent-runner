@@ -26,5 +26,6 @@
 - **Left out:** A shorter wait for requests. It refuses requests that the holder's refresh would serve in time, and the batch still waits.
 - **Wider fix:** B. It keeps the 30-second cadence for every cause of a slow login.
 - **Previous examples:** `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`, where a slow revocation call delayed independent work.
+- **Related:** `plans/follow-ups/gateway-logs-lack-a-secret-check.md`: same code. B rewrites the loop that logs "Could not refresh a login" at `crates/runner-sidecar/src/oauth/renewal.rs:26`. That warning has no test of its fields today. The answer to that item says how the moved warning stays free of login IDs, turn tokens, and credentials.
 - **Recommendation:** B. It keeps the cadence and changes no API and no protocol doc.
 - **Action:** fix after merge, apply B, because the defect is rare and the fix needs no API change.

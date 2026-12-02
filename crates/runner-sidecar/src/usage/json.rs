@@ -74,7 +74,7 @@ impl JsonReader {
             if let Some(capture) = &mut self.capture {
                 if capture.bytes.len() == capture.cap {
                     self.selected.over_limit = true;
-                    self.capture = None;
+                    self.end_partial_capture();
                 } else {
                     capture.bytes.push(byte);
                 }
@@ -83,12 +83,13 @@ impl JsonReader {
         }
     }
 
-    /// Return complete captures, even if the rest of the input was invalid.
+    /// Return complete captures and delimited counts from any cut usage object.
     pub(super) fn finish(mut self) -> Value {
         self.selected.valid = !self.invalid
             && self.depth == 0
             && matches!(self.position, Position::AfterValue)
             && self.token.as_ref().is_none_or(Token::complete_at_end);
+        self.end_partial_capture();
         self.selected
     }
 
@@ -235,6 +236,15 @@ impl JsonReader {
             .as_ref()
             .is_some_and(|capture| capture.depth == self.depth)
             && let Some(capture) = self.capture.take()
+        {
+            self.selected
+                .capture(capture.path, &capture.bytes, self.agent);
+        }
+    }
+
+    fn end_partial_capture(&mut self) {
+        if let Some(capture) = self.capture.take()
+            && matches!(capture.path, Path::Usage(_))
         {
             self.selected
                 .capture(capture.path, &capture.bytes, self.agent);

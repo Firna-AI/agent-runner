@@ -54,6 +54,11 @@ impl SseReader {
         }
     }
 
+    /// Recover the data from an event still waiting for its blank line.
+    pub(super) fn finish(self) -> Option<Value> {
+        self.has_data.then(|| self.json.finish())
+    }
+
     fn read_byte(&mut self, byte: u8) {
         self.line = match self.line {
             Line::Name(matched) if DATA.get(matched) == Some(&byte) => Line::Name(matched + 1),

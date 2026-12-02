@@ -94,7 +94,7 @@ impl Scope {
 }
 
 impl Value {
-    /// Decode a complete captured value and retain its selected fields.
+    /// Decode a captured value and retain its readable fields.
     pub(super) fn capture(&mut self, path: Path, bytes: &[u8], agent: Agent) {
         match path {
             Path::Event => {
@@ -117,13 +117,12 @@ impl Value {
                 }
             }
             Path::Usage(scope) => {
+                let (counts, malformed) = wire::counts(bytes, agent);
                 let payload = self.payload(scope);
-                if let Some((counts, malformed)) = wire::counts(bytes, agent) {
+                payload.bad_usage |= malformed;
+                if let Some(counts) = counts {
                     payload.usage.get_or_insert_default().update(counts);
-                    payload.bad_usage |= malformed;
                     self.usage.get_or_insert_default().update(counts);
-                } else {
-                    payload.bad_usage = true;
                 }
             }
             Path::Skip | Path::Object(_) => {}

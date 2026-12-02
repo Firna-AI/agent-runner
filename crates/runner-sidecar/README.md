@@ -9,7 +9,8 @@ own server, with its own login store and revocation store.
 
 - Check Ed25519 turn tokens against configured public keys and login IDs.
 - Forward Claude and Codex requests using the provider login.
-- Report the provider usage of each successful model answer to an
+- Report the provider usage of the answers of the
+  [metered routes](../../docs/model-usage.md#metered-routes) to an
   optional usage sink of the backend.
 - Refresh and save OAuth credentials for Claude, ChatGPT, and GitHub. Each
   login has one refresh at a time across the gateways of a login store.
@@ -123,7 +124,8 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
 ### Usage sink
 
 A backend implements `runner_sidecar::usage::UsageSink` with
-`#[async_trait::async_trait]` to receive the usage of each model answer.
+`#[async_trait::async_trait]` to receive the usage of the answers of the
+metered routes.
 It sets the sink in `GatewaySettings::usage`. Without a sink, the gateway
 does not read the answers. The record uses `TurnId` and `Agent` from
 `runner-protocol`. The tests keep a [usage sink](tests/support/usage.rs)

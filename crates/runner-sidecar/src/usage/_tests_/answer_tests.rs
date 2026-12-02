@@ -218,6 +218,44 @@ fn unrecognized_events_merge_usage_from_each_path_in_wire_order() {
     assert_partial_counts(result, Some(7), Some(2));
 }
 
+#[test]
+fn unfinished_claude_delta_keeps_its_output_count() {
+    let result = read_events(
+        Agent::Claude,
+        &[
+            CLAUDE_START,
+            "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n",
+        ],
+    );
+    assert_partial_counts(result, Some(7), Some(5));
+}
+
+#[test]
+fn unfinished_codex_terminal_event_keeps_its_model_and_counts() {
+    let result = read_events(
+        Agent::Codex,
+        &[
+            "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"final\",\
+          \"usage\":{\"input_tokens\":19,\"output_tokens\":13,\
+          \"input_tokens_details\":{\"cached_tokens\":7,\"cache_write_tokens\":3}}}}",
+        ],
+    );
+    assert_eq!(
+        (result.model.as_deref(), result.tokens, result.partial),
+        (
+            Some("final"),
+            TokenUsage {
+                input: Some(19),
+                output: Some(13),
+                cache_read: Some(7),
+                cache_write: Some(3),
+                cache_write_1h: None,
+            },
+            true,
+        )
+    );
+}
+
 fn read_events(agent: Agent, events: &[&str]) -> ModelUsage {
     read(
         agent,
@@ -236,7 +274,13 @@ fn assert_partial_counts(record: ModelUsage, input: Option<u64>, output: Option<
     assert_eq!((record.tokens, record.partial), (tokens, true));
 }
 
-fn read(agent: Agent, media: &'static str, encoding: &'static str, bytes: &[u8]) -> ModelUsage {
+/// Read a model answer through normal body completion.
+pub(super) fn read(
+    agent: Agent,
+    media: &'static str,
+    encoding: &'static str,
+    bytes: &[u8],
+) -> ModelUsage {
     let headers = HeaderMap::from_iter([
         (header::CONTENT_TYPE, HeaderValue::from_static(media)),
         (header::CONTENT_ENCODING, HeaderValue::from_static(encoding)),

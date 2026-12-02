@@ -2,116 +2,147 @@
 
 use runner_protocol::turns::Agent;
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 
 use super::TokenUsage;
+use super::json_lex::split_value;
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct MessageUsage {
-    input_tokens: Reported<u64>,
-    output_tokens: Reported<u64>,
-    cache_read_input_tokens: Reported<u64>,
-    cache_creation_input_tokens: Reported<u64>,
-    cache_creation: Reported<CacheCreation>,
-}
+/// Six-byte Unicode escapes for the longest recognized key, plus quotes.
+const MAX_KEY_BYTES: usize = 6 * "cache_creation_input_tokens".len() + 2;
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum CacheCreation {
-    Object {
-        #[serde(default)]
-        ephemeral_1h_input_tokens: Reported<u64>,
-    },
+#[serde(field_identifier, rename_all = "snake_case")]
+enum Key {
+    InputTokens,
+    OutputTokens,
+    CacheReadInputTokens,
+    CacheCreationInputTokens,
+    CacheCreation,
+    #[serde(rename = "ephemeral_1h_input_tokens")]
+    Ephemeral1hInputTokens,
+    InputTokensDetails,
+    CachedTokens,
+    CacheWriteTokens,
+    #[serde(other)]
+    Other,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ResponseUsage {
-    input_tokens: Reported<u64>,
-    output_tokens: Reported<u64>,
-    input_tokens_details: Reported<InputDetails>,
+#[derive(Clone, Copy)]
+enum Object {
+    Usage,
+    Details,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum InputDetails {
-    Object {
-        #[serde(default)]
-        cached_tokens: Reported<u64>,
-        #[serde(default)]
-        cache_write_tokens: Reported<u64>,
-    },
+#[derive(Clone, Copy)]
+enum Field {
+    Input,
+    Output,
+    CacheRead,
+    CacheWrite,
+    CacheWrite1h,
+    Details,
+    Ignore,
 }
 
-/// Decode well-typed fields independently so a malformed field cannot hide its siblings.
-#[derive(Default, Deserialize)]
-#[serde(untagged)]
-enum Reported<T> {
-    Value(T),
-    #[default]
-    Missing,
-    Invalid(IgnoredAny),
+struct UsageReader {
+    agent: Agent,
+    tokens: TokenUsage,
+    malformed: bool,
 }
 
-impl<T> Reported<T> {
-    fn read(self, malformed: &mut bool) -> Option<T> {
-        match self {
-            Self::Value(value) => Some(value),
-            Self::Missing => None,
-            Self::Invalid(IgnoredAny) => {
-                *malformed = true;
-                None
+/// Decode all readable counts from a complete or cut usage object.
+pub(super) fn counts(bytes: &[u8], agent: Agent) -> (Option<TokenUsage>, bool) {
+    let mut reader = UsageReader {
+        agent,
+        tokens: TokenUsage::default(),
+        malformed: false,
+    };
+    let closed = reader.object(bytes, Object::Usage).is_some();
+    let tokens = (closed || reader.tokens != TokenUsage::default()).then_some(reader.tokens);
+    (tokens, reader.malformed)
+}
+
+impl UsageReader {
+    /// Read members in order, including the finished members of a cut details object.
+    fn object<'a>(&mut self, bytes: &'a [u8], object: Object) -> Option<&'a [u8]> {
+        let mut input = bytes.strip_prefix(b"{")?.trim_ascii_start();
+        if let Some(rest) = input.strip_prefix(b"}") {
+            return Some(rest);
+        }
+        while input.starts_with(b"\"") {
+            let (key, rest) = split_value(input)?;
+            let field = self.field(object, key);
+            let input_value = rest
+                .trim_ascii_start()
+                .strip_prefix(b":")?
+                .trim_ascii_start();
+            let (value, rest) = if matches!(field, Field::Details) && input_value.starts_with(b"{")
+            {
+                (None, self.object(input_value, Object::Details)?)
+            } else {
+                let (value, rest) = split_value(input_value)?;
+                (Some(value), rest)
+            };
+            let (&separator, rest) = rest.trim_ascii_start().split_first()?;
+            if !matches!(separator, b',' | b'}') {
+                return None;
             }
+            if let Some(value) = value {
+                self.record(field, value);
+            }
+            if separator == b'}' {
+                return Some(rest);
+            }
+            input = rest.trim_ascii_start();
+        }
+        None
+    }
+
+    fn field(&mut self, object: Object, key: &[u8]) -> Field {
+        if key.len() > MAX_KEY_BYTES {
+            return Field::Ignore;
+        }
+        let Ok(key) = serde_json::from_slice::<Key>(key) else {
+            self.malformed = true;
+            return Field::Ignore;
+        };
+        match (self.agent, object, key) {
+            (_, Object::Usage, Key::InputTokens) => Field::Input,
+            (_, Object::Usage, Key::OutputTokens) => Field::Output,
+            (Agent::Claude, Object::Usage, Key::CacheReadInputTokens)
+            | (Agent::Codex, Object::Details, Key::CachedTokens) => Field::CacheRead,
+            (Agent::Claude, Object::Usage, Key::CacheCreationInputTokens)
+            | (Agent::Codex, Object::Details, Key::CacheWriteTokens) => Field::CacheWrite,
+            (Agent::Claude, Object::Details, Key::Ephemeral1hInputTokens) => Field::CacheWrite1h,
+            (Agent::Claude, Object::Usage, Key::CacheCreation)
+            | (Agent::Codex, Object::Usage, Key::InputTokensDetails) => Field::Details,
+            _ => Field::Ignore,
         }
     }
-}
 
-/// Map a captured usage object to the counts and whether any count was malformed.
-pub(super) fn counts(bytes: &[u8], agent: Agent) -> Option<(TokenUsage, bool)> {
-    let mut malformed = false;
-    let counts = match agent {
-        Agent::Claude => {
-            let usage: MessageUsage = serde_json::from_slice(bytes).ok()?;
-            TokenUsage {
-                input: usage.input_tokens.read(&mut malformed),
-                output: usage.output_tokens.read(&mut malformed),
-                cache_read: usage.cache_read_input_tokens.read(&mut malformed),
-                cache_write: usage.cache_creation_input_tokens.read(&mut malformed),
-                cache_write_1h: usage.cache_creation.read(&mut malformed).and_then(
-                    |CacheCreation::Object {
-                         ephemeral_1h_input_tokens,
-                     }| { ephemeral_1h_input_tokens.read(&mut malformed) },
-                ),
-            }
+    fn record(&mut self, field: Field, value: &[u8]) {
+        if value == b"null" {
+            return;
         }
-        Agent::Codex => {
-            let usage: ResponseUsage = serde_json::from_slice(bytes).ok()?;
-            let (cache_read, cache_write) = usage
-                .input_tokens_details
-                .read(&mut malformed)
-                .map(
-                    |InputDetails::Object {
-                         cached_tokens,
-                         cache_write_tokens,
-                     }| {
-                        (
-                            cached_tokens.read(&mut malformed),
-                            cache_write_tokens.read(&mut malformed),
-                        )
-                    },
-                )
-                .unwrap_or_default();
-            TokenUsage {
-                input: usage.input_tokens.read(&mut malformed),
-                output: usage.output_tokens.read(&mut malformed),
-                cache_read,
-                cache_write,
-                cache_write_1h: None,
+        let count = match field {
+            Field::Input => &mut self.tokens.input,
+            Field::Output => &mut self.tokens.output,
+            Field::CacheRead => &mut self.tokens.cache_read,
+            Field::CacheWrite => &mut self.tokens.cache_write,
+            Field::CacheWrite1h => &mut self.tokens.cache_write_1h,
+            Field::Details => {
+                self.malformed = true;
+                return;
             }
+            Field::Ignore => return,
+        };
+        if matches!(value.first(), Some(b'-' | b'0'..=b'9'))
+            && let Ok(value) = serde_json::from_slice::<u64>(value)
+        {
+            *count = Some(value);
+        } else {
+            self.malformed = true;
         }
-    };
-    Some((counts, malformed))
+    }
 }
 
 impl TokenUsage {

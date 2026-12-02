@@ -12,4 +12,5 @@
 - **Task:** In a sandbox, start `agent-runner-sidecar` with one real Claude login and one real ChatGPT or OpenAI login, as `docs/sidecar-stores.md#first-sign-in` says. Start `agent-runner run` against a backend built on `runner-receiver`. Send one Claude turn and one Codex turn. Check that each turn streams a reply, ends once, revokes its token at the end, and that the sidecar refuses the token afterwards. Also run `agent-runner measure` once on a freshly resumed host, as `docs/deployment.md` says.
 - **Impact if no action:** A gap between the fake programs and the real ones, or between the fake providers and the real APIs, ships unseen.
 - **Needs:** The merged change, a sandbox, a real Claude login, and a real OpenAI login.
+- **Related:** `plans/follow-ups/record-live-usage-fixtures.md`: same needs. That task also needs real logins on a trusted machine and a running `agent-runner-sidecar`, so one session can do both.
 - **Done when:** Both turns finish through the sidecar with a real login, both tokens are refused after their turns, and the result is recorded in the pull request or issue that closes this item.

@@ -67,16 +67,24 @@ fn skips_oversize_captures_and_keeps_other_fields() {
         "n".repeat(254),
         " ".repeat(16382),
     );
+    let counts = TokenUsage {
+        input: Some(2),
+        ..TokenUsage::default()
+    };
     assert_eq!(
         read(fixture.as_bytes().chunks(1)),
         Value {
             valid: true,
+            root: Payload {
+                usage: Some(counts),
+                ..Payload::default()
+            },
             message: Payload {
                 model: Some("n".repeat(254)),
                 usage: Some(TokenUsage::default()),
                 bad_usage: false,
             },
-            usage: Some(TokenUsage::default()),
+            usage: Some(counts),
             over_limit: true,
             ..Value::default()
         }

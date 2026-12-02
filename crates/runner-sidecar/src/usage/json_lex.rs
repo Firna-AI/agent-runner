@@ -66,6 +66,32 @@ impl Token {
     }
 }
 
+/// Split a value from a capture already checked by the JSON reader.
+pub(super) fn split_value(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    match *bytes.first()? {
+        b'{' | b'[' => {
+            let mut value = DeepValue::new();
+            split_scanned_value(bytes, |byte| value.scan(byte))
+        }
+        first => {
+            let mut token = Token::start(first)?;
+            split_scanned_value(bytes, |byte| token.scan(byte))
+        }
+    }
+}
+
+fn split_scanned_value(bytes: &[u8], mut scan: impl FnMut(u8) -> Scan) -> Option<(&[u8], &[u8])> {
+    for (offset, &byte) in bytes.iter().enumerate().skip(1) {
+        match scan(byte) {
+            Scan::End => return Some(bytes.split_at(offset + 1)),
+            Scan::Delimiter => return Some(bytes.split_at(offset)),
+            Scan::Invalid => return None,
+            Scan::More => {}
+        }
+    }
+    None
+}
+
 /// Skip a value past the nesting limit using only its bracket count and string state.
 pub(super) struct DeepValue {
     brackets: u64,

@@ -15,6 +15,8 @@ use crate::token::Claims;
 use super::answer::Answer;
 use super::{ModelUsage, UsageSink};
 
+const PARTIAL_WARNING: &str = "Could not read the complete usage of a model answer";
+
 /// Pass every frame of a model body through while reading its usage.
 pub(crate) struct MeteredBody {
     inner: Body,
@@ -39,6 +41,7 @@ impl MeteredBody {
         tracker: TaskTracker,
     ) -> Body {
         let Ok(runtime) = Handle::try_current() else {
+            tracing::warn!("{PARTIAL_WARNING}");
             return inner;
         };
         Body::new(Self {
@@ -70,7 +73,7 @@ impl MeteredBody {
         };
         answer.finish(&mut record, ended);
         if record.partial {
-            tracing::warn!("Could not read the complete usage of a model answer");
+            tracing::warn!("{PARTIAL_WARNING}");
         }
         tracker.spawn_on(
             async move {

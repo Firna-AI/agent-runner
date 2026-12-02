@@ -102,10 +102,12 @@ Each route is relative to its base in
 - The gateway passes every byte of the answer on unchanged and at once.
 - The reader keeps no copy of the answer beyond its own small state.
 - The reader keeps at most 16 KiB of the JSON text of a usage object,
-  and 256 bytes of the JSON text of a model name with its quotes. A
-  larger value counts as unread, and the record is partial. Reason: the
-  final Codex event repeats the whole answer, so a reader without a
-  limit would keep a copy of it.
+  and 256 bytes of the JSON text of a model name with its quotes. When
+  a usage object exceeds the limit, the reader keeps the counts whose
+  members ended before the limit and marks the record partial. A larger
+  model name counts as unread and makes the record partial. Reason: the
+  final Codex event repeats the whole answer, so a reader without a limit
+  would keep a copy of it.
 - The reader follows at most 64 nested levels of a JSON value. A deeper
   value counts as unread. The reader continues after that value and
   marks the record partial.

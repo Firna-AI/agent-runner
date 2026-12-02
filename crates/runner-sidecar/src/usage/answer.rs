@@ -73,7 +73,7 @@ impl Answer {
         match &mut self.reader {
             Reader::Json(reader) => reader.feed(bytes),
             Reader::Events(reader) => {
-                reader.feed(bytes, |value| self.summary.event(self.agent, value));
+                reader.feed(bytes, |value| self.summary.event(self.agent, value, true));
             }
             Reader::Unreadable => {}
         }
@@ -81,12 +81,20 @@ impl Answer {
 
     /// Add the collected values to the record, including the completeness of the body.
     pub(super) fn finish(mut self, record: &mut ModelUsage, ended: bool) {
-        if let Reader::Json(reader) = self.reader {
-            let value = reader.finish();
-            self.summary.finished = value.valid;
-            self.summary.malformed = value.over_limit || value.root.bad_usage;
-            self.summary.tokens = value.root.usage;
-            self.summary.model = value.root.model;
+        match self.reader {
+            Reader::Unreadable => {}
+            Reader::Json(reader) => {
+                let value = reader.finish();
+                self.summary.finished = value.valid;
+                self.summary.malformed = value.over_limit || value.root.bad_usage;
+                self.summary.tokens = value.root.usage;
+                self.summary.model = value.root.model;
+            }
+            Reader::Events(reader) => {
+                if let Some(value) = reader.finish() {
+                    self.summary.event(self.agent, value, false);
+                }
+            }
         }
         record.model = self.summary.model;
         record.tokens = self.summary.tokens.unwrap_or_default();
@@ -98,13 +106,14 @@ impl Answer {
 }
 
 impl Summary {
-    fn event(&mut self, agent: Agent, value: Value) {
-        self.malformed |= !value.valid
+    fn event(&mut self, agent: Agent, value: Value, delimited: bool) {
+        let decoded = delimited && value.valid;
+        self.malformed |= !decoded
             || value.over_limit
             || value.root.bad_usage
             || value.message.bad_usage
             || value.response.bad_usage;
-        let has_usage = value.usage.is_some();
+        let has_usage = decoded && value.usage.is_some();
         if let Some(counts) = value.usage {
             self.tokens.get_or_insert_default().update(counts);
         }
@@ -121,7 +130,7 @@ impl Summary {
                 self.claude = ClaudePhase::Stop;
             }
             (Agent::Claude, Some(Event::MessageStop)) => {
-                self.finished |= matches!(self.claude, ClaudePhase::Stop);
+                self.finished |= decoded && matches!(self.claude, ClaudePhase::Stop);
             }
             (Agent::Claude, Some(Event::Error)) => self.malformed = true,
             (Agent::Codex, Some(event @ (Event::ResponseModel | Event::ResponseTerminal))) => {
@@ -142,3 +151,7 @@ impl Summary {
 #[cfg(test)]
 #[path = "_tests_/answer_tests.rs"]
 mod answer_tests;
+
+#[cfg(test)]
+#[path = "_tests_/json_answer_tests.rs"]
+mod json_answer_tests;

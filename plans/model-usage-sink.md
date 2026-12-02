@@ -103,6 +103,22 @@ option that its finding check recommended:
 - Finding 6: the partial warning says "Could not read the complete usage
   of a model answer", because a whole answer can also be unreadable.
 
+Design calls from review round 2, all mine, 2026-12-02:
+
+- Finding 7: each reader has one end-of-input step. The counts of an
+  event that the answer cut before its blank line merge into the record,
+  and the record stays partial.
+- Finding 8: a usage object decodes field by field. A count enters the
+  record only after its member ended with `,` or `}`, so a cut number
+  never becomes a count. A usage object over the 16 KiB cap keeps the
+  counts that ended before the cap, and the record is partial. This
+  replaces the cap rule above. The model usage doc states it.
+- Finding 10: a gateway test proves that an empty 2xx answer gives one
+  empty partial record.
+- Finding 11: the overviews link to the metered-route rules.
+- Findings 5 and 9, a byte order mark before the first `data:` line, were
+  removed twice: each metered upstream starts every event with `event:`.
+
 Contract owners:
 
 - [Model usage](../docs/model-usage.md), new.
@@ -328,7 +344,7 @@ Depends on: every other milestone
 - [x] Run each new asynchronous test 10 times.
       Evidence: `.context/model-usage-sink/` (`gate-2.log`, `repeat-runs.txt`).
 - [x] Commit with Conventional Commits and push the branch.
-- [ ] Review the complete local diff against `origin/main` with the
+- [x] Review the complete local diff against `origin/main` with the
       `implementation-review` skill after the push. Report the findings,
       then apply the fix rule: fix the `fix now` findings, record
       follow-up items under `plans/follow-ups/` for the rest, re-review

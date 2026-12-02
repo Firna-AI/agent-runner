@@ -15,6 +15,7 @@ use runner_protocol::wire::Timestamp;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Level;
+use tracing::instrument::WithSubscriber as _;
 use unimock::{MockFn as _, Unimock, matching};
 
 use crate::jobs::Jobs;
@@ -25,6 +26,8 @@ use super::super::{ModelUsage, TokenUsage, UsageSink, UsageSinkError, UsageSinkM
 use super::MeteredBody;
 
 const JSON: &str = r#"{"model":"example","usage":{"input_tokens":7}}"#;
+const PARTIAL_JSON: &str = r#"{"model":"example","usage":{"input_tokens":7}"#;
+const PARTIAL_WARNING: &str = "Could not read the complete usage of a model answer";
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 #[tokio::test]
@@ -100,6 +103,30 @@ async fn reports_complete_usage_after_a_dropped_body_reads_the_rest() {
 }
 
 #[tokio::test]
+async fn reports_retained_usage_once_when_the_drain_hits_a_read_error() {
+    let (send_error, error) = oneshot::channel();
+    let first = Ok(Frame::data(Bytes::from_static(JSON.as_bytes())));
+    let tail = stream::once(async move { Err(error.await.unwrap()) });
+    let upstream = StreamBody::new(stream::iter([first]).chain(tail));
+    let (sink, mut records) = recording_sink(Ok(()));
+    let (mut body, jobs) = wrap(Body::new(upstream), sink);
+    tokio::time::timeout(HANG_GUARD, async {
+        let data = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(data, JSON);
+        drop(body);
+        send_error
+            .send(io::Error::other("fixture read failed"))
+            .unwrap();
+
+        assert_eq!(records.recv().await, Some(expected(true)));
+        jobs.finish().await;
+        assert_eq!(records.try_recv().ok(), None);
+    })
+    .await
+    .expect("metered body test hung");
+}
+
+#[tokio::test]
 async fn reports_usage_once_when_the_body_is_dropped_outside_tokio() {
     let first = Ok::<_, io::Error>(Frame::data(Bytes::from_static(JSON.as_bytes())));
     let inner = StreamBody::new(stream::iter([first]).chain(stream::pending()));
@@ -125,17 +152,33 @@ async fn reports_usage_once_when_the_body_is_dropped_outside_tokio() {
     .expect("metered body test hung");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn partial_usage_warns_in_the_poll_subscriber() {
+    let capture = Capture::default();
+    let (sink, mut records) = recording_sink(Ok(()));
+    let (mut body, jobs) = wrap(Body::from(PARTIAL_JSON), sink.clone());
+    tokio::time::timeout(HANG_GUARD, async {
+        let data = body
+            .frame()
+            .with_subscriber(capture.dispatcher())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        assert_eq!(data, PARTIAL_JSON);
+        jobs.finish().await;
+        assert_eq!(records.try_recv(), Ok(expected(true)));
+        assert_eq!(records.try_recv().ok(), None);
+        assert_eq!(capture.events().as_slice(), &[warning(PARTIAL_WARNING)]);
+    })
+    .await
+    .expect("metered body test hung");
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn accepted_partial_usage_logs_one_warning() {
-    assert_usage_warnings(
-        r#"{"model":"example","usage":{"input_tokens":7}"#,
-        Ok(()),
-        true,
-        &[warning(
-            "Could not read the complete usage of a model answer",
-        )],
-    )
-    .await;
+    assert_usage_warnings(PARTIAL_JSON, Ok(()), true, &[warning(PARTIAL_WARNING)]).await;
 }
 
 #[tokio::test(flavor = "current_thread")]

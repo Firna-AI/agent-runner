@@ -43,7 +43,8 @@ pub struct ModelUsage {
     pub provider_usage: Option<Map<String, Value>>,
     /// The last service tier reported by Codex, when present.
     pub service_tier: Option<String>,
-    /// The number of completed web searches in a readable Codex answer, including zero.
+    /// The completed Codex web searches that the gateway read, including zero.
+    /// `None` for Claude and for a Codex body that the gateway does not read.
     pub web_searches: Option<u64>,
     /// Whether the gateway could only read an incomplete account of usage.
     pub partial: bool,

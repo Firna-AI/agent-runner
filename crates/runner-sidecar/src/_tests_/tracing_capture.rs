@@ -3,8 +3,8 @@
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use tracing::dispatcher::{self, DefaultGuard};
 use tracing::field::{Field, Visit};
-use tracing::subscriber::DefaultGuard;
 use tracing::{Dispatch, Event, Level, Subscriber};
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
@@ -19,9 +19,14 @@ pub(crate) struct Capture(Arc<Mutex<Vec<(Level, Fields)>>>);
 impl Capture {
     /// Capture events reported on the current thread until the guard is dropped.
     pub(crate) fn install(&self) -> DefaultGuard {
+        dispatcher::set_default(&self.dispatcher())
+    }
+
+    /// Create a dispatcher that records events in this capture.
+    pub(crate) fn dispatcher(&self) -> Dispatch {
         IDLE_DISPATCH
             .get_or_init(|| Dispatch::new(tracing_subscriber::registry().with(LevelFilter::OFF)));
-        tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()))
+        Dispatch::new(tracing_subscriber::registry().with(self.clone()))
     }
 
     /// Read or clear the captured events.

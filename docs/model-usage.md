@@ -96,7 +96,12 @@ usage cannot carry them. Claude reports its web searches inside `usage`.
 - A JSON answer counts the items of its root `output` array. Reason: code
   of the agent can ask for a JSON answer to hide its searches.
 - The count is zero when a Codex answer has no such item. It is empty for
-  Claude, and for an answer that the gateway cannot read.
+  Claude, and for an answer whose body the gateway does not read: an
+  answer with a content encoding, or with a content type other than an
+  event stream or JSON.
+- A partial record holds the searches that the gateway read, also when
+  that number is zero. As with each count of a partial record, the
+  provider can bill more.
 
 ## Metered routes
 
@@ -164,8 +169,10 @@ These rules apply to the metered routes when a sink is set.
   [Stop](turns-and-agents.md#turns) or an
   [interrupt](turns-and-agents.md#steering) of a Claude turn costs the
   rest of the answer. The provider generates the rest while the gateway
-  reads it. For Codex, the read adds a cost only when the provider stops
-  generating a cancelled answer.
+  reads it. The same cost likely applies to Codex. OpenAI documents that
+  a client cancels a synchronous response when it closes the connection,
+  and the gateway refuses background Codex requests. Source:
+  [OpenAI background mode](https://developers.openai.com/api/docs/guides/background).
 
 ## The usage reader
 

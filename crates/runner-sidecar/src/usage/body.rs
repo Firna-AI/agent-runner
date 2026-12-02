@@ -1,5 +1,6 @@
 //! Observe a successful model response and hand its usage to the gateway's jobs.
 
+use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -65,7 +66,7 @@ impl MeteredBody {
         if let Some(report) = self.report.take() {
             self.jobs
                 .tracker
-                .spawn_on(report.deliver(ended), &self.runtime);
+                .spawn_on(report.finish(ended), &self.runtime);
         }
     }
 }
@@ -115,7 +116,7 @@ impl Drop for MeteredBody {
             self.jobs.tracker.spawn_on(
                 async move {
                     let ended = report.read_to_end(inner, stopping).await;
-                    report.deliver(ended).await;
+                    report.finish(ended).await;
                 },
                 &self.runtime,
             );
@@ -146,7 +147,8 @@ impl Report {
         true
     }
 
-    async fn deliver(self, ended: bool) {
+    /// Finish the answer and log partial usage in the caller's scope before returning the sink future.
+    fn finish(self, ended: bool) -> impl Future<Output = ()> + Send {
         let Self {
             sink,
             answer,
@@ -156,8 +158,10 @@ impl Report {
         if record.partial {
             Warning::IncompleteUsage.log();
         }
-        if sink.record(record).await.is_err() {
-            Warning::UsageRecordFailed.log();
+        async move {
+            if sink.record(record).await.is_err() {
+                Warning::UsageRecordFailed.log();
+            }
         }
     }
 }

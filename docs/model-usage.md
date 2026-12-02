@@ -65,6 +65,8 @@ a token count or a web search.
   of the later object. So for Claude, the `usage` of `message_delta`
   replaces the same keys of the `usage` of `message_start`.
 - The raw usage holds at most 16 KiB of JSON text.
+- The record holds the raw usage as JSON text. Each top-level value stays
+  as the provider wrote it. Reason: a decoded number can lose digits.
 - A usage object that ends early, or that passes the 16 KiB limit of the
   [usage reader](#the-usage-reader), is not complete. It adds no keys.
 - A usage object whose keys would take the raw usage past 16 KiB of JSON
@@ -79,9 +81,11 @@ a token count or a web search.
 
 ## The Codex price inputs
 
-Codex reports two price inputs outside `usage`: the service tier and the
-web searches. The record holds them as typed values. Reason: the raw
-usage cannot carry them. Claude reports its web searches inside `usage`.
+Codex reports price inputs outside `usage`. The record holds two of
+them as typed values: the service tier and the web searches. Reason: the
+raw usage cannot carry them. Claude reports its web searches inside
+`usage`. The record does not carry the other Codex price inputs outside
+`usage`, such as the `tool_usage` object of a response.
 
 - The service tier is the last `response.service_tier` of a stream, or
   the root `service_tier` of a JSON answer.

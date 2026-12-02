@@ -12,9 +12,19 @@ mod wire;
 
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
-use serde_json::{Map, Value};
 
 pub(crate) use self::body::MeteredBody;
+
+/// One provider usage JSON object as text, with each top-level value unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawUsage(String);
+
+impl RawUsage {
+    /// Return the usage object text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Receive the usage reported for each successful, metered model answer.
 #[cfg_attr(test, unimock::unimock(api = UsageSinkMock))]
@@ -40,7 +50,7 @@ pub struct ModelUsage {
     pub tokens: TokenUsage,
     /// Complete provider usage objects merged by top-level key, up to 16 KiB of JSON.
     /// Later values replace earlier values for the same key.
-    pub provider_usage: Option<Map<String, Value>>,
+    pub provider_usage: Option<RawUsage>,
     /// The last service tier reported by Codex, when present.
     pub service_tier: Option<String>,
     /// The completed Codex web searches that the gateway read, including zero.

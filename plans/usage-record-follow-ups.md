@@ -74,6 +74,14 @@ Design calls, by the orchestrator on 2026-12-02:
 - The type is a `serde_json::Map`, not raw JSON text. Reason: the merge
   works on keys, and a backend reads keys. `serde_json` becomes part of
   the public API of the crate.
+- Design call, by the orchestrator on 2026-12-02, after review finding 8:
+  the type becomes `RawUsage`, a newtype over the JSON text of the merged
+  object, and replaces the `serde_json::Map` call above. The merge keeps
+  each top-level value as raw JSON text. Reason: a decoded value can lose
+  digits, such as an integer above `u64` or a decimal with more than 17
+  digits. Turning on `serde_json/arbitrary_precision` instead would reach
+  every crate of a build and break the decoding of runner events with a
+  fractional number. `serde_json` leaves the public API again.
 - Cap: a usage object that the reader cuts at the 16 KiB capture limit
   adds no keys. The merged object stays at or below 16 KiB of JSON text.
   A merge that would pass that size adds no keys. Both cases mark the

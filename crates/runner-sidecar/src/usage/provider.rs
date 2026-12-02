@@ -1,39 +1,46 @@
 //! Merge complete provider usage objects within the capture limit.
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use serde::Serializer as _;
-use serde_json::{Map, Value};
+use serde_json::value::RawValue;
+
+use super::RawUsage;
 
 /// Maximum bytes of JSON text in one capture or the merged usage.
 pub(super) const USAGE_CAP: usize = 16_384;
 
 /// The complete usage objects accepted for one answer so far.
 #[derive(Default)]
-pub(super) struct ProviderUsage(Option<Map<String, Value>>);
+pub(super) struct ProviderUsage(Option<BTreeMap<String, Box<RawValue>>>);
 
 impl ProviderUsage {
     /// Apply all keys of a complete object if the projected JSON fits the cap.
     pub(super) fn merge(&mut self, bytes: &[u8]) -> bool {
-        let Ok(incoming) = serde_json::from_slice::<Map<String, Value>>(bytes) else {
+        let Ok(incoming) = serde_json::from_slice::<BTreeMap<String, Box<RawValue>>>(bytes) else {
             return false;
         };
         let retained = self
             .0
             .iter()
-            .flat_map(Map::iter)
+            .flat_map(BTreeMap::iter)
             .filter(|(key, _)| !incoming.contains_key(*key));
         let mut serializer = serde_json::Serializer::new(ByteBudget(USAGE_CAP));
-        if serializer.collect_map(retained.chain(&incoming)).is_err() {
+        if serializer
+            .collect_map(retained.chain(incoming.iter()))
+            .is_err()
+        {
             return false;
         }
         self.0.get_or_insert_default().extend(incoming);
         true
     }
 
-    /// Return the merged object if any complete object was accepted.
-    pub(super) fn into_map(self) -> Option<Map<String, Value>> {
-        self.0
+    /// Serialize the merged object if any complete object was accepted.
+    pub(super) fn into_raw(self) -> Option<RawUsage> {
+        let text = serde_json::to_string(&self.0?).ok()?;
+        Some(RawUsage(text))
     }
 }
 

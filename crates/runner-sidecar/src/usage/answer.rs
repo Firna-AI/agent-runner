@@ -94,14 +94,14 @@ impl Answer {
                 self.summary.model = value.root.model;
                 self.summary.service_tier = value.root.service_tier;
                 self.summary.web_searches = value.web_searches;
-                usage.into_map()
+                usage.into_raw()
             }
             Reader::Events(reader) => {
                 let (last, usage) = reader.finish();
                 if let Some(value) = last {
                     self.summary.event(self.agent, value, false);
                 }
-                usage.into_map()
+                usage.into_raw()
             }
         };
         record.model = self.summary.model;

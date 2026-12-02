@@ -1,10 +1,13 @@
 //! Provider usage, service tiers, and web searches at the answer boundary.
 
+use axum::http::{HeaderMap, HeaderValue, header};
+use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::ModelUsage;
+use super::super::RawUsage;
 use super::answer_tests::read;
+use super::{Answer, ModelUsage};
 
 const CLAUDE_START: &str =
     "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n\n";
@@ -22,16 +25,14 @@ data: {"type":"message_stop"}
 
 "#,
     );
-    assert_eq!(
-        result.provider_usage,
+    assert_provider_usage(
+        &result,
         json!({
             "input_tokens": 11,
             "output_tokens": 5,
             "service_tier": "standard",
             "server_tool_use": {"web_search_requests": 3}
-        })
-        .as_object()
-        .cloned()
+        }),
     );
     assert_eq!(
         (result.service_tier, result.web_searches, result.partial),
@@ -43,14 +44,8 @@ data: {"type":"message_stop"}
 fn cut_usage_leaves_prior_provider_usage_intact() {
     let cut = r#"data: {"type":"message_delta","usage":{"output_tokens":5,"#;
     let result = read_stream(Agent::Claude, &[CLAUDE_START, cut].concat());
-    assert_eq!(
-        (result.provider_usage, result.tokens.output, result.partial),
-        (
-            json!({"input_tokens": 7}).as_object().cloned(),
-            Some(5),
-            true
-        )
-    );
+    assert_eq!((result.tokens.output, result.partial), (Some(5), true));
+    assert_provider_usage(&result, json!({"input_tokens": 7}));
 }
 
 #[test]
@@ -60,14 +55,8 @@ fn oversize_usage_capture_discards_the_whole_object() {
         " ".repeat(16_384)
     );
     let result = read_stream(Agent::Claude, &[CLAUDE_START, &delta, CLAUDE_STOP].concat());
-    assert_eq!(
-        (result.provider_usage, result.tokens.output, result.partial),
-        (
-            json!({"input_tokens": 7}).as_object().cloned(),
-            Some(5),
-            true
-        )
-    );
+    assert_eq!((result.tokens.output, result.partial), (Some(5), true));
+    assert_provider_usage(&result, json!({"input_tokens": 7}));
 }
 
 #[test]
@@ -85,15 +74,24 @@ fn provider_usage_rejects_an_over_limit_merge_before_applying_any_keys() {
         Agent::Claude,
         &[&start, &rejected, kept, CLAUDE_STOP].concat(),
     );
+    assert_eq!((result.tokens.input, result.partial), (Some(11), true));
+    assert_provider_usage(
+        &result,
+        json!({"input_tokens": 7, "output_tokens": 5, "padding": "short"}),
+    );
+}
+
+#[test]
+fn provider_usage_keeps_large_numbers_and_decimal_text_exact() {
+    let result = read(
+        Agent::Claude,
+        "application/json",
+        "identity",
+        br#"{"usage":{"big":18446744073709551617,"exact":0.12345678901234567890}}"#,
+    );
     assert_eq!(
-        (result.provider_usage, result.tokens.input, result.partial),
-        (
-            json!({"input_tokens": 7, "output_tokens": 5, "padding": "short"})
-                .as_object()
-                .cloned(),
-            Some(11),
-            true
-        )
+        result.provider_usage.as_ref().map(RawUsage::as_str),
+        Some(r#"{"big":18446744073709551617,"exact":0.12345678901234567890}"#),
     );
 }
 
@@ -133,6 +131,36 @@ data: {"type":"response.completed","response":{"service_tier":"priority","output
 }
 
 #[test]
+fn codex_partial_stream_keeps_service_tier_and_finished_searches() {
+    let headers = HeaderMap::from_iter([(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    )]);
+    let mut answer = Answer::new(Agent::Codex, &headers);
+    let mut result = ModelUsage::new(
+        TurnId::new("answer-test-turn").unwrap(),
+        "answer-test-login".to_owned(),
+        Agent::Codex,
+    );
+    answer.observe(
+        br#"data: {"type":"response.in_progress","response":{"service_tier":"priority"}}
+
+data: {"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"search"}}}
+
+"#,
+    );
+    answer.finish(&mut result, false);
+    assert_eq!(
+        (
+            result.service_tier.as_deref(),
+            result.web_searches,
+            result.partial
+        ),
+        (Some("priority"), Some(1), true),
+    );
+}
+
+#[test]
 fn codex_json_reads_the_root_tier_and_counts_direct_output_items() {
     let fixture = format!(
         r#"{{"response":{{"service_tier":"ignored"}},"service_tier":"flex","output":[
@@ -159,7 +187,7 @@ fn codex_json_reads_the_root_tier_and_counts_direct_output_items() {
         ),
         (Some("flex"), Some(2), false)
     );
-    assert_eq!(result.provider_usage, Some(serde_json::Map::new()));
+    assert_provider_usage(&result, json!({}));
 }
 
 #[test]
@@ -183,4 +211,10 @@ fn codex_service_tier_uses_the_model_string_cap() {
 
 fn read_stream(agent: Agent, bytes: &str) -> ModelUsage {
     read(agent, "text/event-stream", "identity", bytes.as_bytes())
+}
+
+fn assert_provider_usage(record: &ModelUsage, expected: Value) {
+    let usage = record.provider_usage.as_ref().map(RawUsage::as_str);
+    let parsed = usage.map(|text| serde_json::from_str::<Value>(text).unwrap());
+    assert_eq!(parsed, Some(expected));
 }

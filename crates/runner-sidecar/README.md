@@ -129,8 +129,7 @@ A backend implements `runner_sidecar::usage::UsageSink` with
 metered routes.
 It sets the sink in `GatewaySettings::usage`. Without a sink, the gateway
 does not read the answers. The record uses `TurnId` and `Agent` from
-`runner-protocol`, and `Map` and `Value` from `serde_json`. So
-`serde_json` is part of the public API of this crate. The tests keep a
+`runner-protocol`. The tests keep a
 [usage sink](tests/support/usage.rs) in memory.
 [Model usage](../../docs/model-usage.md) gives the requirements of the
 sink.
@@ -144,9 +143,11 @@ sink.
   reports, or `None` when the answer does not report it.
   [The token counts](../../docs/model-usage.md#the-token-counts) gives
   the meaning of each count for Claude and for Codex.
-- `provider_usage` holds the `usage` objects of the answer, merged by
-  top-level key, in at most 16 KiB of JSON text. It carries each price
-  input inside `usage`, such as the Claude web searches.
+- `provider_usage` is a `RawUsage`: the `usage` objects of the answer,
+  merged by top-level key, as at most 16 KiB of JSON text. Read it with
+  `RawUsage::as_str` and parse it with the JSON types of the backend.
+  Each value stays as the provider wrote it. It carries each price input
+  inside `usage`, such as the Claude web searches.
   [The raw usage](../../docs/model-usage.md#the-raw-usage) gives the
   merge and the limit.
 - `service_tier` and `web_searches` hold the Codex service tier and the
@@ -317,7 +318,7 @@ the workspace file.
 - [Revocation file](src/revocation/file.rs) keeps the deny list of the
   binary.
 - [Usage](src/usage/mod.rs) defines `UsageSink`, `ModelUsage`,
-  `TokenUsage`, and `UsageSinkError`.
+  `TokenUsage`, `RawUsage`, and `UsageSinkError`.
 - [Metered body](src/usage/body.rs) passes each frame of a successful
   metered answer on unchanged, reads the rest of an answer that the
   agent left, and reports its usage once on the gateway task tracker.

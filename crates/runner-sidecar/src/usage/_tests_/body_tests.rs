@@ -12,7 +12,6 @@ use http_body_util::{BodyExt as _, Full, StreamBody};
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
-use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Level;
 use tracing::instrument::WithSubscriber as _;
@@ -22,7 +21,7 @@ use crate::jobs::Jobs;
 use crate::token::Claims;
 use crate::tracing_capture::{Capture, Fields};
 
-use super::super::{ModelUsage, TokenUsage, UsageSink, UsageSinkError, UsageSinkMock};
+use super::super::{ModelUsage, RawUsage, TokenUsage, UsageSink, UsageSinkError, UsageSinkMock};
 use super::MeteredBody;
 
 const JSON: &str = r#"{"model":"example","usage":{"input_tokens":7}}"#;
@@ -273,7 +272,7 @@ fn expected(partial: bool) -> ModelUsage {
             input: Some(7),
             ..TokenUsage::default()
         },
-        provider_usage: json!({"input_tokens": 7}).as_object().cloned(),
+        provider_usage: Some(RawUsage(r#"{"input_tokens":7}"#.to_owned())),
         service_tier: None,
         web_searches: None,
         partial,

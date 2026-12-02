@@ -129,7 +129,9 @@ async fn failed_sink_call_preserves_the_answer_and_the_next_request() {
     assert_forwarded(&fixture, Endpoint::OpenAi, OPENAI_JSON).await;
     assert_forwarded(&fixture, Endpoint::OpenAi, OPENAI_JSON).await;
     let usage = openai_json_usage();
-    assert_eq!(fixture.finish().await, [usage.clone(), usage]);
+    let [first, second] = fixture.finish().await.try_into().unwrap();
+    assert_usage(first, &usage);
+    assert_usage(second, &usage);
 }
 
 #[tokio::test]
@@ -177,10 +179,8 @@ async fn finish_waits_for_a_sink_even_after_forwarding_the_full_answer() {
         MeteredGateway::start(Endpoint::OpenAi, upstream("application/json", OPENAI_JSON)).await;
     let release = fixture.sink.hold_next();
     assert_forwarded(&fixture, Endpoint::OpenAi, OPENAI_JSON).await;
-    assert_eq!(
-        guarded(fixture.records.recv()).await,
-        Some(openai_json_usage()),
-    );
+    let usage = openai_json_usage();
+    assert_usage(guarded(fixture.records.recv()).await.unwrap(), &usage);
     guarded(fixture.sidecar.stop()).await;
     let mut finish = pin!(fixture.gateway.finish());
     assert_eq!(futures_util::poll!(&mut finish), Poll::Pending);
@@ -189,27 +189,34 @@ async fn finish_waits_for_a_sink_even_after_forwarding_the_full_answer() {
     assert_eq!(fixture.records.try_recv(), Err(TryRecvError::Empty));
 }
 
+struct ExpectedUsage {
+    record: ModelUsage,
+    provider_usage: Value,
+}
+
 fn expected(
     agent: Agent,
     model: &str,
     tokens: TokenUsage,
     provider_usage: Value,
     partial: bool,
-) -> ModelUsage {
-    let mut usage = ModelUsage::new(
+) -> ExpectedUsage {
+    let mut record = ModelUsage::new(
         TurnId::new("metered-turn").unwrap(),
         "fixture-login".to_owned(),
         agent,
     );
-    usage.model = Some(model.to_owned());
-    usage.tokens = tokens;
-    usage.provider_usage = Some(provider_usage.as_object().unwrap().clone());
-    usage.web_searches = (agent == Agent::Codex).then_some(0);
-    usage.partial = partial;
-    usage
+    record.model = Some(model.to_owned());
+    record.tokens = tokens;
+    record.web_searches = (agent == Agent::Codex).then_some(0);
+    record.partial = partial;
+    ExpectedUsage {
+        record,
+        provider_usage,
+    }
 }
 
-fn claude_stream_usage(partial: bool) -> ModelUsage {
+fn claude_stream_usage(partial: bool) -> ExpectedUsage {
     expected(
         Agent::Claude,
         "claude-haiku-4-5",
@@ -226,7 +233,7 @@ fn claude_stream_usage(partial: bool) -> ModelUsage {
     )
 }
 
-fn openai_json_usage() -> ModelUsage {
+fn openai_json_usage() -> ExpectedUsage {
     let mut usage = expected(
         Agent::Codex,
         "gpt-5.4-mini",
@@ -240,8 +247,8 @@ fn openai_json_usage() -> ModelUsage {
         }),
         false,
     );
-    usage.service_tier = Some("priority".to_owned());
-    usage.web_searches = Some(1);
+    usage.record.service_tier = Some("priority".to_owned());
+    usage.record.web_searches = Some(1);
     usage
 }
 
@@ -269,11 +276,19 @@ async fn assert_answer(
     endpoint: Endpoint,
     media: &'static str,
     bytes: &'static str,
-    usage: ModelUsage,
+    usage: ExpectedUsage,
 ) {
     let fixture = MeteredGateway::start(endpoint, upstream(media, bytes)).await;
     assert_forwarded(&fixture, endpoint, bytes).await;
-    assert_eq!(fixture.finish().await, [usage]);
+    let [record] = fixture.finish().await.try_into().unwrap();
+    assert_usage(record, &usage);
+}
+
+fn assert_usage(mut actual: ModelUsage, expected: &ExpectedUsage) {
+    let raw = actual.provider_usage.take().unwrap();
+    let parsed: Value = serde_json::from_str(raw.as_str()).unwrap();
+    assert_eq!(actual, expected.record);
+    assert_eq!(parsed, expected.provider_usage);
 }
 
 async fn assert_forwarded(fixture: &MeteredGateway, endpoint: Endpoint, bytes: &str) {

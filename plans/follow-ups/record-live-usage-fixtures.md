@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Post-merge task.
 - **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-sink-n7bg`, the post-merge task of the model usage sink plan.
-- **Location:** `crates/runner-sidecar/tests/fixtures/usage/`, the five hand-written fixtures `claude.sse`, `claude.json`, `openai.sse`, `openai.json`, and `chatgpt.sse`. `crates/runner-sidecar/tests/gateway/usage_tests.rs:21` to `:25`, the fixture constants such as `CLAUDE_SSE`, `:192`, `expected`, and `:268`, `assert_answer`. `crates/runner-sidecar/tests/support/usage.rs:71`, `Endpoint`, and `:83`, `MeteredGateway`. `crates/runner-sidecar/src/usage/wire.rs:108` to `:119`, the provider keys of the five counts.
+- **Location:** `crates/runner-sidecar/tests/fixtures/usage/`, the five hand-written fixtures `claude.sse`, `claude.json`, `openai.sse`, `openai.json`, and `chatgpt.sse`. `crates/runner-sidecar/tests/gateway/usage_tests.rs:21` to `:25`, the fixture constants such as `CLAUDE_SSE`, `:197`, `expected`, and `:275`, `assert_answer`. `crates/runner-sidecar/tests/support/usage.rs:71`, `Endpoint`, and `:83`, `MeteredGateway`. `crates/runner-sidecar/src/usage/wire.rs:108` to `:119`, the provider keys of the five counts.
 - **Reason:** The workspace that built the usage sink held no provider login, so nobody could record a live stream before the merge.
 
 - **Terms:**
@@ -23,6 +23,7 @@
   - A Claude stream reports usage twice, in `message_start` and in `message_delta`. The record keeps the last value of each count, as `docs/model-usage.md`, "The token counts", says. A Codex stream reports its counts in its final event.
 - **Task:**
   - With a real login on a trusted machine, send one short request on each metered route, streamed. On the Claude route and the OpenAI API key route, also send one as JSON.
+  - In one Codex request, also turn on the `image_generation` tool of the Responses API and ask for an image, so that a recorded answer shows whether the route sends `tool_usage`.
   - In at least one request of each agent, turn on the web search tool of the provider in the request and ask a question that needs a search. A prompt alone gives no search. Claude uses its server web search tool. OpenAI uses the `web_search` tool of the Responses API.
   - Send each request to the provider, or through `agent-runner-sidecar`, which passes the answer body on unchanged. `docs/credential-sidecar.md`, "Gateway routes", gives the provider base of each route.
   - A request straight to the provider sends `Accept-Encoding: identity`, as the gateway does at `crates/runner-sidecar/src/headers.rs:140` to `:143`. The usage reader cannot read an encoded answer.
@@ -33,10 +34,11 @@
   - Save each raw answer body. Remove each value that names an account, an organization, or a request ID.
   - Add each body as a new fixture beside the hand-written ones. Keep the hand-written fixtures for their cases.
   - Add a test for each new fixture with `assert_answer`, as the other fixture tests do. Take its expected record from the body: the model, the last value of each count, and the merged `usage` objects. For Codex, also take the last service tier, and count only the `item` of each `response.output_item.done` event of a stream, or the root `output` array of a JSON answer, whose type is `web_search_call` with the `search` action. Other events repeat the items, so a count over the whole body is wrong.
-  - `usage_tests.rs` has 283 lines, and the repository limit is 300 lines for each Rust file. Put the new tests in a sibling module, as `crates/runner-sidecar/tests/gateway/usage_disconnect_tests.rs` does, and reach the helpers through `super::`. The `expected` helper sets `web_searches` to `Some(0)` for Codex and no service tier, so each Codex test sets both.
+  - `usage_tests.rs` has 298 lines, and the repository limit is 300 lines for each Rust file, so it has no room for new tests. Put the new tests in a sibling module, as `crates/runner-sidecar/tests/gateway/usage_disconnect_tests.rs` does, and reach the helpers through `super::`. The `expected` helper sets `web_searches` to `Some(0)` for Codex and no service tier, so each Codex test sets both.
 - **Impact if no action:** A difference between the published format and a real stream can give partial or wrong records that no test shows.
 - **Needs:** A Claude login, an OpenAI API key, and a ChatGPT sign-in on a trusted machine, outside any test. The unit tests must stay free of logins and network calls.
 - **Related:**
   - `plans/follow-ups/live-sidecar-turns-unverified.md`: same needs. Both tasks need real logins on a trusted machine and a running `agent-runner-sidecar`, so one session can do both.
   - `plans/follow-ups/metering-tests-use-handwritten-stores.md`: same code. That item can change how `MeteredGateway::start` builds the gateway, and the new fixture tests use it through `assert_answer`. The two items do not conflict.
-- **Done when:** Each metered route has a recorded fixture with its own test, streamed, and the Claude and OpenAI API key routes also as JSON. A recorded Claude answer and a recorded Codex answer each hold a web search. Each test expects the record that its recorded body gives, and the usage tests pass.
+  - `plans/follow-ups/codex-tool-usage-is-not-carried.md`: linked work. A recorded Codex answer with image generation shows whether the ChatGPT route sends `tool_usage`, and its option C needs such a fixture for its tests.
+- **Done when:** Each metered route has a recorded fixture with its own test, streamed, and the Claude and OpenAI API key routes also as JSON. A recorded Claude answer and a recorded Codex answer each hold a web search. A recorded Codex answer holds an image generation call. Each test expects the record that its recorded body gives, and the usage tests pass.

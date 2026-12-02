@@ -42,5 +42,6 @@
 - **Related:**
   - `plans/follow-ups/record-live-usage-fixtures.md`: same code. Its new fixture tests use `assert_answer`, which builds the gateway through `MeteredGateway::start`. A change of how that fixture builds the gateway reaches those tests too. The two items do not conflict.
   - `plans/follow-ups/shared-warning-callsite-caches-never.md`: same code. Its regression test can reuse `MeteredGateway::start`, which B can change. The two items do not conflict.
+  - `plans/follow-ups/codex-tool-usage-is-not-carried.md`: same fixture. The gateway test of its option C uses `MeteredGateway::start`.
 - **Recommendation:** B. It runs the metering tests on real store code, as the shared rules prefer for integration tests, and it reuses the existing file setup.
 - **Action:** ask the user, because B adds a test-only entry point to the public API of the crate, and no requirement covers it.

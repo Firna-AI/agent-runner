@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 1, found by the finding check of finding 5.
-- **Location:** `docs/model-usage.md:129` to `:130`, the definition of a complete answer, and `:140`, the example "The upstream body failed.", both in "Complete and partial answers". `crates/runner-sidecar/src/usage/answer.rs:85`, `Answer::finish`, which sets `partial` at `:112`. `crates/runner-sidecar/src/usage/body.rs:78`, `MeteredBody::poll_frame`, with its error arm at `:93`. `crates/runner-sidecar/src/usage/body.rs:135`, `Report::read_to_end`, with the stop at `:139` and the error at `:142`. `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:62` and `:106`, the two tests that expect a partial record after a body failure.
+- **Location:** `docs/model-usage.md:133` to `:134`, the definition of a complete answer, and `:144`, the example "The upstream body failed.", both in "Complete and partial answers". `crates/runner-sidecar/src/usage/answer.rs:85`, `Answer::finish`, which sets `partial` at `:112`. `crates/runner-sidecar/src/usage/body.rs:78`, `MeteredBody::poll_frame`, with its error arm at `:93`. `crates/runner-sidecar/src/usage/body.rs:135`, `Report::read_to_end`, with the stop at `:139` and the error at `:142`. `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:61` and `:106`, the two tests that expect a partial record after a body failure.
 - **Reason:** The rule in `Answer::finish` is unchanged from `origin/main`, but commits `3f95c1f` and `2b43ab6` extend it to left answers, and no user decision settles the disagreement.
 
 - **Terms:**
@@ -18,9 +18,9 @@
   - The section also says that a partial record holds the counts that the gateway could read. Each count can be lower than the provider bills. The gateway logs one warning for each partial record.
   - The code marks a record partial whenever the body did not end without an error. `MeteredBody::poll_frame` reports `ended = false` when the upstream body returns an error, at `crates/runner-sidecar/src/usage/body.rs:93`.
   - `Answer::finish` then sets `record.partial = !ended || ...` at `crates/runner-sidecar/src/usage/answer.rs:112`, also when the final event with its usage arrived. This rule is unchanged from `origin/main`.
-  - The unit test `forwards_an_upstream_error_and_reports_partial_usage_once` at `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:62` sends a whole JSON value with its usage, then a read error. It expects `partial: true`.
+  - The unit test `forwards_an_upstream_error_and_reports_partial_usage_once` at `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:61` sends a whole JSON value with its usage, then a read error. It expects `partial: true`.
   - Commit `3f95c1f` of 2026-12-02 added `Report::read_to_end`, which reads a left answer to its end. It returns `false` on an upstream error at `body.rs:142`, so `Answer::finish` marks that record partial too.
-  - Commit `2b43ab6` of 2026-12-02 added the test `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `body_tests.rs:106`. It drops the body after a whole JSON value with its usage, then fails the upstream. It expects a partial record.
+  - Commit `2b43ab6` of 2026-12-02 added the test `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `body_tests.rs:105`. It drops the body after a whole JSON value with its usage, then fails the upstream. It expects a partial record.
   - So these two commits apply the same rule to left answers, in new code and in a new test.
   - `docs/model-usage.md`, "Shutdown", says that each read of a left answer that shutdown stops gives a partial record. `Report::read_to_end` also returns `false` for such a stop, at `body.rs:139`.
   - Both doc sentences are unchanged from `origin/main`. The plan of the usage sink, in commit `dab30a8`, listed "an error in the upstream body" as a partial end. That was a design call of the agent, not a user decision.
@@ -33,7 +33,7 @@
   - **B.** Treat such an answer as complete. Change `Answer::finish` so that a failed end does not mark the record partial when the final event with its usage arrived. The sink then loses the sign that the transport failed, and the gateway logs no warning for it. Effort: Small.
     - Keep a read that shutdown stops partial, as "Shutdown" requires. `Report::read_to_end` returns `false` for both a stop and an error, so it must tell them apart.
     - Change the example in the doc to a failure before the final event.
-    - Change the two tests that expect a partial record after a whole value: `forwards_an_upstream_error_and_reports_partial_usage_once` at `body_tests.rs:62` and `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `:106`.
+    - Change the two tests that expect a partial record after a whole value: `forwards_an_upstream_error_and_reports_partial_usage_once` at `body_tests.rs:61` and `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `:106`.
 - **Left out:**
   - Change nothing: the two sentences keep their disagreement.
   - A new field of `ModelUsage` for a failed body: no metering use needs it, and it adds a public field.
@@ -42,5 +42,6 @@
 - **Previous examples:** None found.
 - **Related:**
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. B changes what `Report::read_to_end` gives back, and that item changes how the `Drop` implementation of `MeteredBody` spawns that read. The fixes do not conflict.
+  - `plans/follow-ups/codex-tool-usage-is-not-carried.md`: same code. Its option C changes `Answer::finish`, where option B of this item changes the partial rule. The fixes do not conflict.
 - **Recommendation:** A. It changes one sentence, keeps the code, the example, and both tests, and keeps the warning after a transport failure.
 - **Action:** ask the user, because A changes the protocol definition of a complete answer, and no recorded user decision says which sentence is right.

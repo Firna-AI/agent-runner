@@ -1,0 +1,40 @@
+# A deep usage value drops counts already read
+
+- **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 2, outside the scope.
+- **Location:** `crates/runner-sidecar/src/usage/json.rs:234`, `JsonReader::open`, with the depth-limit branch at `:239` to `:243` that sets `self.capture = None` at `:241`. `crates/runner-sidecar/src/usage/json.rs:68`, `JsonReader::feed`, with the size-limit path at `:73` to `:78`. `crates/runner-sidecar/src/usage/json.rs:269`, `JsonReader::end_partial_capture`. `crates/runner-sidecar/src/usage/wire.rs:53`, `counts`. `docs/model-usage.md:188` to `:198`, "The usage reader". `crates/runner-sidecar/src/usage/_tests_/json_tests.rs`, the reader tests.
+- **Reason:** The code on `origin/main` has the same behaviour, and the branch that found the problem did not change the depth limit.
+
+- **Terms:**
+  - **Usage reader:** the gateway code in `crates/runner-sidecar/src/usage/` that reads the provider usage from a model answer as the answer passes.
+  - **Capture:** the bounded copy of the JSON text of one selected value, such as a usage object. `Capture` is in `crates/runner-sidecar/src/usage/json_capture.rs`.
+  - **Partial record:** a usage record with `partial: true`, whose counts can be lower than the counts that the provider bills.
+- **Background:**
+  - The usage reader reads the JSON of each answer byte by byte. It copies the JSON text of a selected value, such as a usage object, into a capture.
+  - A capture of a usage object holds at most 16 KiB. When a byte would pass that limit, `JsonReader::feed` marks the value over the limit and calls `end_partial_capture`.
+  - `end_partial_capture` gives the cut text of a usage object to `wire::counts`. That function keeps each count whose member ended before the cut.
+  - The reader follows at most 64 nested levels, `MAX_DEPTH` at `json.rs:10`. When a value opens a deeper level, `JsonReader::open` marks the value over the limit and sets `self.capture = None`. The reader then skips the deep value and continues after it.
+  - So a usage object that holds a value deeper than the limit loses each of its counts. It also loses the counts whose members ended before the deep value. The size limit keeps those counts.
+  - "The usage reader" of `docs/model-usage.md` says: "A deeper value counts as unread. The reader continues after that value and marks the record partial."
+  - For the size limit, the same section says that the reader "keeps the counts whose members ended before the limit".
+  - "Complete and partial answers" of the same doc says: "A partial record holds the counts that the gateway could read."
+  - "The raw usage" of the same doc says that a usage object that passes the 16 KiB limit adds no keys to the raw usage. A usage object with a too-deep value adds no keys today, and it adds none under either option.
+  - Commit `4c49d16` of 2026-12-02 added the depth limit. Commit `ab7cb91` of 2026-12-02 made the size limit keep the counts that ended before the cut. The depth limit did not get that change, and the code on `origin/main` is the same.
+  - Three tests put a deep value beside a usage object, never inside it. They are `reads_usage_after_deep_output_within_a_fixed_nesting_limit` in `answer_tests.rs`, and `ignores_brackets_inside_strings_when_skipping_a_deep_value` and `a_cut_inside_a_deep_value_keeps_usage_already_read` in `json_tests.rs`.
+  - No provider documents a usage object with such deep nesting, so normal answers do not meet the case.
+- **Problem:** The depth-limit branch of `JsonReader::open` drops the active capture. A usage object such as `{"input_tokens":7,"x":` followed by 64 `[` then loses `input_tokens`, although that member ended before the deep value. Nobody ran this case, and the problem comes from a read of the code.
+- **Impact if no action:** A record whose usage object holds a too-deep value has no token counts from that object. The record is still partial, so the backend knows that its counts are incomplete.
+- **Root question:** Which counts does a usage object with a too-deep value keep?
+- **Options:**
+  - **A.** In the depth-limit branch of `JsonReader::open`, call `end_partial_capture` in place of `self.capture = None`, as the size limit does. The usage object then keeps each count whose member ended before the deep value, and it still adds no keys to the raw usage. Add a reader test with a count, then a value deeper than the limit, inside one usage object. Expect the count and a partial record. Effort: Small.
+  - **B.** Change no code. State in "The usage reader" of `docs/model-usage.md` that a too-deep value inside a usage object drops each count of that object. This changes a rule of the doc, so it needs the user. Effort: Small.
+- **Left out:**
+  - A higher depth limit: a deeper value still drops the counts, and each level adds a slot to the fixed stack of the reader.
+  - The counts either stay or go, so A and B are the only two answers.
+- **Wider fix:** A. After A, each path that ends a capture early goes through `end_partial_capture`, so both limits keep the same counts.
+- **Previous examples:** Commit `ab7cb91` of 2026-12-02 fixed the same class for the 16 KiB limit.
+- **Related:**
+  - `plans/follow-ups/codex-tool-usage-is-not-carried.md`: same code. Its option C adds a capture of `tool_usage` to the same reader, and A changes how the depth limit ends a capture. The fixes do not conflict.
+- **Recommendation:** A. It applies the stated rule that a partial record holds the counts that the gateway could read, with a one-line change.
+- **Action:** fix after merge, apply A, because the doc already states the rule that A applies, and the bug is Rare.

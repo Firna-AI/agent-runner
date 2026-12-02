@@ -39,7 +39,8 @@ store, and an optional usage sink. It refuses an empty key list, an empty
 `kid`, and a weak key. A gateway from `Gateway::new` has no listen
 address, so `Gateway::listen` returns `None`. The gateway reports its
 warnings through `tracing`, so an embedding server collects them with its
-own subscriber.
+own subscriber. Each warning is a fixed text with no field, and its
+target is `runner_sidecar::warning`.
 
 Backends can use `runner_sidecar::token::sign` to issue a signed `tt1`
 token. Use the prefix that matches the client and login kind.
@@ -128,27 +129,42 @@ A backend implements `runner_sidecar::usage::UsageSink` with
 metered routes.
 It sets the sink in `GatewaySettings::usage`. Without a sink, the gateway
 does not read the answers. The record uses `TurnId` and `Agent` from
-`runner-protocol`. The tests keep a [usage sink](tests/support/usage.rs)
-in memory. [Model usage](../../docs/model-usage.md) gives the
-requirements of the sink.
+`runner-protocol`. The tests keep a
+[usage sink](tests/support/usage.rs) in memory.
+[Model usage](../../docs/model-usage.md) gives the requirements of the
+sink.
 
 - A `ModelUsage` holds the `turn_id`, `login_id`, and `agent` of the
   verified turn token. It also holds the `model` that the answer names,
-  the counts in `tokens`, and the `partial` flag.
+  the counts in `tokens`, the price inputs `provider_usage`,
+  `service_tier`, and `web_searches`, and the `partial` flag.
 - A `TokenUsage` holds `input`, `output`, `cache_read`, `cache_write`,
   and `cache_write_1h`. Each count is the number that the provider
   reports, or `None` when the answer does not report it.
   [The token counts](../../docs/model-usage.md#the-token-counts) gives
   the meaning of each count for Claude and for Codex.
+- `provider_usage` is a `RawUsage`: the `usage` objects of the answer,
+  merged by top-level key, as at most 16 KiB of JSON text. Read it with
+  `RawUsage::as_str` and parse it with the JSON types of the backend.
+  Each value stays as the provider wrote it. It carries each price input
+  inside `usage`, such as the Claude web searches.
+  [The raw usage](../../docs/model-usage.md#the-raw-usage) gives the
+  merge and the limit.
+- `service_tier` and `web_searches` hold the Codex service tier and the
+  number of Codex web searches. Both are `None` for Claude.
+  [The Codex price inputs](../../docs/model-usage.md#the-codex-price-inputs)
+  says how the gateway reads them.
 - `partial` is `true` for a
   [partial answer](../../docs/model-usage.md#complete-and-partial-answers),
-  for example when the answer ended early or the agent closed the
-  connection. The counts then hold what the gateway could read.
+  for example when the answer ended early or `Gateway::finish` stopped
+  its read. The fields then hold what the gateway could read.
 - The gateway calls `record` once for each successful answer of a
   [metered route](../../docs/model-usage.md#metered-routes), when the
-  answer ends or the agent closes the connection. The call runs on a
-  background task that `Gateway::finish` waits for. The gateway never
-  delays the answer for the sink.
+  answer ends. When the agent closes the connection first, the gateway
+  reads and drops the rest of the answer. It calls `record` at the end
+  of the answer, or when `Gateway::finish` stops the read. The call runs
+  on a background task that `Gateway::finish` waits for. The gateway
+  never delays the answer for the sink.
 - The gateway does not retry a failed call, so the sink keeps the
   durability of its records. Return from each call, so that `finish` can
   return.
@@ -259,11 +275,12 @@ Run `renew_logins` beside the server, as the example does. It renews
 idle logins until the caller drops it. Run it also when
 `renewable_logins` names no login, because each tick also forgets the
 rotation state of removed logins and expired rejection markers. Stop
-serving and drop `renew_logins` before you call `finish`. `finish` waits
-for the started refreshes, save retries, revocation saves, and usage
-reports. It gives each failed save one last attempt. Keep both stores and
-the usage sink usable until `finish` returns. `Gateway::serve` does the
-same steps for one listener.
+serving and drop `renew_logins` before you call `finish`. `finish` stops
+the reads of answers that the agent left. It waits for the started
+refreshes, save retries, revocation saves, and usage reports. It gives
+each failed save one last attempt. Keep both stores and the usage sink
+usable until `finish` returns. `Gateway::serve` does the same steps for
+one listener.
 
 ## Development
 
@@ -274,9 +291,14 @@ cargo test --locked -p runner-sidecar
 The crate's `clippy.toml` forbids `tokio::spawn` and `tokio::task::spawn`.
 Run detached gateway work on the gateway task tracker, so that
 `Gateway::finish` waits for it. A test that needs a bare task marks it
-with `#[expect(clippy::disallowed_methods, reason = "...")]`. The file
-also repeats the TLS rules of the workspace `clippy.toml`, because
-Clippy reads only the nearest file. Keep the two lists in step.
+with `#[expect(clippy::disallowed_methods, reason = "...")]`.
+
+The file also forbids the `tracing` event and span macros. Log each
+gateway warning through `Warning::log`, which logs a fixed text with no
+value. A new warning gets a new variant of `Warning` with its own text.
+The file repeats the TLS rules of the workspace `clippy.toml`, because
+Clippy reads only the nearest file. Keep its TLS entries identical to
+the workspace file.
 
 ### Key Code
 
@@ -296,10 +318,12 @@ Clippy reads only the nearest file. Keep the two lists in step.
 - [Revocation file](src/revocation/file.rs) keeps the deny list of the
   binary.
 - [Usage](src/usage/mod.rs) defines `UsageSink`, `ModelUsage`,
-  `TokenUsage`, and `UsageSinkError`.
+  `TokenUsage`, `RawUsage`, and `UsageSinkError`.
 - [Metered body](src/usage/body.rs) passes each frame of a successful
-  metered answer on unchanged, and reports its usage once on the gateway
-  task tracker.
+  metered answer on unchanged, reads the rest of an answer that the
+  agent left, and reports its usage once on the gateway task tracker.
+- [Warning](src/warning.rs) defines `Warning`, the fixed text of each
+  gateway warning, and logs it with no value.
 - [File logins](src/file_logins.rs) serves the logins and the credential
   files of the binary.
 - [Token](src/token.rs) defines the signed format and validates claims.

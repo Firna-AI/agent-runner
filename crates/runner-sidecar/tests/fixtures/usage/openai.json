@@ -8,6 +8,7 @@
   "instructions": null,
   "max_output_tokens": null,
   "model": "gpt-5.4-mini",
+  "service_tier": "priority",
   "output": [
     {
       "id": "msg_usage_response_json",
@@ -22,6 +23,12 @@
           "text": "The station is ready."
         }
       ]
+    },
+    {
+      "id": "ws_usage_response_json",
+      "type": "web_search_call",
+      "status": "completed",
+      "action": {"type": "search", "query": "local station weather"}
     }
   ],
   "parallel_tool_calls": true,

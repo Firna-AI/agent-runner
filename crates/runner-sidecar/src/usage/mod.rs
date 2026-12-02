@@ -4,7 +4,9 @@ mod answer;
 mod body;
 mod fields;
 mod json;
+mod json_capture;
 mod json_lex;
+mod provider;
 mod sse;
 mod wire;
 
@@ -12,6 +14,17 @@ use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 
 pub(crate) use self::body::MeteredBody;
+
+/// One provider usage JSON object as text, with each top-level value unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawUsage(String);
+
+impl RawUsage {
+    /// Return the usage object text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Receive the usage reported for each successful, metered model answer.
 #[cfg_attr(test, unimock::unimock(api = UsageSinkMock))]
@@ -35,12 +48,20 @@ pub struct ModelUsage {
     pub model: Option<String>,
     /// The token counts as reported by the provider.
     pub tokens: TokenUsage,
+    /// Complete provider usage objects merged by top-level key, up to 16 KiB of JSON.
+    /// Later values replace earlier values for the same key.
+    pub provider_usage: Option<RawUsage>,
+    /// The last service tier reported by Codex, when present.
+    pub service_tier: Option<String>,
+    /// The completed Codex web searches that the gateway read, including zero.
+    /// `None` for Claude and for a Codex body that the gateway does not read.
+    pub web_searches: Option<u64>,
     /// Whether the gateway could only read an incomplete account of usage.
     pub partial: bool,
 }
 
 impl ModelUsage {
-    /// Create a record with the turn identity, no model or counts, and a clear partial flag.
+    /// Create a record with the turn identity and unset usage fields.
     pub fn new(turn_id: TurnId, login_id: String, agent: Agent) -> Self {
         Self {
             turn_id,
@@ -48,6 +69,9 @@ impl ModelUsage {
             agent,
             model: None,
             tokens: TokenUsage::default(),
+            provider_usage: None,
+            service_tier: None,
+            web_searches: None,
             partial: false,
         }
     }

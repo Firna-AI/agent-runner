@@ -2,18 +2,19 @@
 
 use runner_protocol::turns::Agent;
 
-use super::fields::{Path, Scope, Value};
+use super::fields::{Format, OutputItem, Path, PayloadScope, Scope, Value};
+use super::json_capture::Capture;
 use super::json_lex::{DeepValue, Scan, Token};
+use super::provider::ProviderUsage;
 
 const MAX_DEPTH: usize = 64;
-const USAGE_CAP: usize = 16_384;
-const STRING_CAP: usize = 256;
-/// Eight ASCII characters could each use a six-byte escape, plus the quotes.
-const KEY_CAP: usize = 50;
+/// The longest selected key can use six-byte escapes, plus the quotes.
+const KEY_CAP: usize = 6 * "service_tier".len() + 2;
 
 /// A JSON reader that retains bounded captures and a stack of container kinds.
 pub(super) struct JsonReader {
     agent: Agent,
+    format: Format,
     containers: [Container; MAX_DEPTH],
     depth: usize,
     deep_value: Option<DeepValue>,
@@ -22,13 +23,15 @@ pub(super) struct JsonReader {
     key: Vec<u8>,
     capture: Option<Capture>,
     selected: Value,
+    item: OutputItem,
+    provider_usage: ProviderUsage,
     invalid: bool,
 }
 
 #[derive(Clone, Copy)]
 enum Container {
     Object(Option<Scope>),
-    Array,
+    Array(Path),
 }
 
 #[derive(Clone, Copy)]
@@ -36,31 +39,27 @@ enum Position {
     KeyOrClose,
     Key,
     Colon(Path),
-    ValueOrClose,
+    ValueOrClose(Path),
     Value(Path),
     AfterValue,
 }
 
-struct Capture {
-    path: Path,
-    depth: usize,
-    cap: usize,
-    bytes: Vec<u8>,
-}
-
 impl JsonReader {
     /// Start reading one JSON value.
-    pub(super) fn new(agent: Agent) -> Self {
+    pub(super) fn new(agent: Agent, format: Format) -> Self {
         Self {
             agent,
-            containers: [Container::Array; MAX_DEPTH],
+            format,
+            containers: [Container::Array(Path::Skip); MAX_DEPTH],
             depth: 0,
             deep_value: None,
-            position: Position::Value(Path::Object(Scope::Root)),
+            position: Position::Value(Path::Object(Scope::Payload(PayloadScope::Root))),
             token: None,
             key: Vec::new(),
             capture: None,
             selected: Value::default(),
+            item: OutputItem::default(),
+            provider_usage: ProviderUsage::default(),
             invalid: false,
         }
     }
@@ -71,26 +70,33 @@ impl JsonReader {
             if self.invalid {
                 break;
             }
-            if let Some(capture) = &mut self.capture {
-                if capture.bytes.len() == capture.cap {
-                    self.selected.over_limit = true;
-                    self.end_partial_capture();
-                } else {
-                    capture.bytes.push(byte);
-                }
+            if let Some(capture) = &mut self.capture
+                && !capture.push(byte)
+            {
+                self.selected.over_limit = true;
+                self.end_partial_capture();
             }
             self.invalid = !self.read_byte(byte);
         }
     }
 
     /// Return complete captures and delimited counts from any cut usage object.
-    pub(super) fn finish(mut self) -> Value {
+    pub(super) fn finish(mut self) -> (Value, ProviderUsage) {
         self.selected.valid = !self.invalid
             && self.depth == 0
             && matches!(self.position, Position::AfterValue)
             && self.token.as_ref().is_none_or(Token::complete_at_end);
         self.end_partial_capture();
-        self.selected
+        (self.selected, self.provider_usage)
+    }
+
+    /// Finish one event and reset the reader while keeping the answer's provider usage.
+    pub(super) fn end_event(&mut self) -> Value {
+        let next = Self {
+            provider_usage: std::mem::take(&mut self.provider_usage),
+            ..Self::new(self.agent, self.format)
+        };
+        std::mem::replace(self, next).finish().0
     }
 
     fn read_byte(&mut self, byte: u8) -> bool {
@@ -119,11 +125,12 @@ impl JsonReader {
             return true;
         }
         match (self.position, byte) {
-            (Position::KeyOrClose, b'}') | (Position::ValueOrClose, b']') => self.close(),
+            (Position::KeyOrClose, b'}') | (Position::ValueOrClose(_), b']') => self.close(),
             (Position::KeyOrClose | Position::Key, b'"') => self.start_key(),
             (Position::Colon(path), b':') => self.position = Position::Value(path),
-            (Position::Value(path), _) => return self.start_value(path, byte),
-            (Position::ValueOrClose, _) => return self.start_value(Path::Skip, byte),
+            (Position::Value(path) | Position::ValueOrClose(path), _) => {
+                return self.start_value(path, byte);
+            }
             (Position::AfterValue, _) => return self.after_value(byte),
             _ => return false,
         }
@@ -149,7 +156,7 @@ impl JsonReader {
         if matches!(self.position, Position::Key | Position::KeyOrClose) {
             let path = match self.current_container() {
                 Some(Container::Object(Some(scope))) if !self.key.is_empty() => {
-                    scope.key(&self.key)
+                    scope.key(&self.key, self.agent, self.format)
                 }
                 _ => Path::Skip,
             };
@@ -161,6 +168,15 @@ impl JsonReader {
     }
 
     fn start_value(&mut self, path: Path, byte: u8) -> bool {
+        match path {
+            Path::ItemType => self.item.is_web_search = false,
+            Path::Object(Scope::Action) | Path::ActionType => self.item.is_search = false,
+            Path::Object(Scope::Item) if self.format == Format::Event => {
+                self.selected.web_searches = 0;
+            }
+            Path::Array(_) => self.selected.web_searches = 0,
+            _ => {}
+        }
         self.start_capture(path, byte);
         self.position = Position::AfterValue;
         match byte {
@@ -171,7 +187,13 @@ impl JsonReader {
                 };
                 self.open(Container::Object(scope), Position::KeyOrClose);
             }
-            b'[' => self.open(Container::Array, Position::ValueOrClose),
+            b'[' => {
+                let element = match path {
+                    Path::Array(scope) => Path::Object(scope),
+                    _ => Path::Skip,
+                };
+                self.open(Container::Array(element), Position::ValueOrClose(element));
+            }
             _ => {
                 self.token = Token::start(byte);
                 return self.token.is_some();
@@ -182,15 +204,24 @@ impl JsonReader {
 
     fn after_value(&mut self, byte: u8) -> bool {
         match (self.current_container(), byte) {
-            (Some(Container::Object(_)), b'}') | (Some(Container::Array), b']') => self.close(),
+            (Some(Container::Object(_)), b'}') | (Some(Container::Array(_)), b']') => self.close(),
             (Some(Container::Object(_)), b',') => self.position = Position::Key,
-            (Some(Container::Array), b',') => self.position = Position::Value(Path::Skip),
+            (Some(Container::Array(path)), b',') => self.position = Position::Value(path),
             _ => return false,
         }
         true
     }
 
     fn close(&mut self) {
+        if matches!(
+            self.current_container(),
+            Some(Container::Object(Some(Scope::Item)))
+        ) {
+            let item = std::mem::take(&mut self.item);
+            if item.is_web_search && item.is_search {
+                self.selected.web_searches = self.selected.web_searches.saturating_add(1);
+            }
+        }
         self.depth -= 1;
         self.position = Position::AfterValue;
         self.end_capture();
@@ -213,32 +244,25 @@ impl JsonReader {
     }
 
     fn start_capture(&mut self, path: Path, byte: u8) {
-        let cap = match (path, byte) {
-            (Path::Event | Path::Model(_), b'"') => STRING_CAP,
-            (Path::Usage(_), b'{') => USAGE_CAP,
-            (Path::Usage(scope), other) if other != b'n' => {
-                self.selected.bad_usage(scope);
-                return;
-            }
-            _ => return,
-        };
-        self.capture = Some(Capture {
-            path,
-            depth: self.depth,
-            cap,
-            bytes: vec![byte],
-        });
+        if let Some(capture) = Capture::start(path, self.depth, byte) {
+            self.capture = Some(capture);
+        } else if let Path::Usage(scope) = path
+            && byte != b'n'
+        {
+            self.selected.bad_usage(scope);
+        }
     }
 
     fn end_capture(&mut self) {
-        if self
-            .capture
-            .as_ref()
-            .is_some_and(|capture| capture.depth == self.depth)
-            && let Some(capture) = self.capture.take()
-        {
+        if let Some(capture) = self.capture.take_if(|capture| capture.depth == self.depth) {
+            if let Path::Usage(scope) = capture.path
+                && (self.format == Format::Event || scope == PayloadScope::Root)
+                && !self.provider_usage.merge(&capture.bytes)
+            {
+                self.selected.bad_usage(scope);
+            }
             self.selected
-                .capture(capture.path, &capture.bytes, self.agent);
+                .capture(capture.path, &capture.bytes, self.agent, &mut self.item);
         }
     }
 
@@ -247,7 +271,7 @@ impl JsonReader {
             && matches!(capture.path, Path::Usage(_))
         {
             self.selected
-                .capture(capture.path, &capture.bytes, self.agent);
+                .capture(capture.path, &capture.bytes, self.agent, &mut self.item);
         }
     }
 }

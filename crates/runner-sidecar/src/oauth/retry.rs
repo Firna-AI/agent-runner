@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::logins::{LoginId, LoginStoreError};
+use crate::warning::Warning;
 
 use super::OAuth;
 use super::rotation_state::RotationEntry;
@@ -43,13 +44,13 @@ impl OAuth {
                 }
                 Err(LoginStoreError::Superseded) => {
                     if final_attempt {
-                        tracing::warn!("Discarded rotated OAuth credentials before shutdown");
+                        Warning::RotationDiscardedAtShutdown.log();
                     }
                     rotation.set_pending(None);
                     return;
                 }
                 Err(LoginStoreError::Unavailable) if final_attempt => {
-                    tracing::warn!("Could not save rotated OAuth credentials before shutdown");
+                    Warning::RotationSaveFailedAtShutdown.log();
                     rotation.set_pending(None);
                     return;
                 }

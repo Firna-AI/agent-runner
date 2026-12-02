@@ -14,6 +14,8 @@
   - It runs the checks of one tick together and awaits the whole batch before it waits for the next tick.
   - A login whose rotation right another gateway holds can wait 60 seconds. A save retry on another gateway holds the right that long.
   - The tick also prunes the rotation state of removed logins.
+  - The loop logs the warning "Could not refresh a login" when the check of a login fails.
+  - On 2026-12-02 the user chose that each gateway warning goes through one crate helper that takes a fixed text and no value. The helper is `Warning::log` in `crates/runner-sidecar/src/warning.rs`, and this warning is `Warning::LoginRefreshFailed`, called at `crates/runner-sidecar/src/oauth/renewal.rs:27`. `crates/runner-sidecar/clippy.toml` forbids the raw `tracing` event and span macros, so the warning keeps that form when a fix moves it.
 - **Problem:** One login that waits 60 seconds delays the next check of every other login. A login with 61 seconds left at the start of the batch misses its next check and can expire before idle renewal refreshes it.
 - **Impact if no action:** A login can expire while idle. Its next request then waits for an on-demand refresh. No request fails for this reason alone.
 - **Root question:** How does idle renewal renew each named login before it expires when the work for another login is slow?
@@ -26,6 +28,8 @@
 - **Left out:** A shorter wait for requests. It refuses requests that the holder's refresh would serve in time, and the batch still waits.
 - **Wider fix:** B. It keeps the 30-second cadence for every cause of a slow login.
 - **Previous examples:** `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`, where a slow revocation call delayed independent work.
-- **Related:** `plans/follow-ups/gateway-logs-lack-a-secret-check.md`: same code. B rewrites the loop that logs "Could not refresh a login" at `crates/runner-sidecar/src/oauth/renewal.rs:26`. That warning has no test of its fields today. The answer to that item says how the moved warning stays free of login IDs, turn tokens, and credentials.
+- **Related:**
+  - `plans/follow-ups/shared-warning-callsite-caches-never.md`: same code. Its fix changes the inside of `Warning::log`, which logs `Warning::LoginRefreshFailed`. The fixes do not conflict.
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Its fix changes how `OAuth::select` in `crates/runner-sidecar/src/oauth/rotation.rs` spawns the rotation job. A rotation that idle renewal starts then takes the context of the renewal loop. The fixes do not conflict.
 - **Recommendation:** B. It keeps the cadence and changes no API and no protocol doc.
 - **Action:** fix after merge, apply B, because the defect is rare and the fix needs no API change.

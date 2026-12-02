@@ -1,0 +1,45 @@
+# A Handle spawn escapes the tracker lint
+
+- **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 2, the blocked wider fix of finding 11.
+- **Location:** `crates/runner-sidecar/clippy.toml:10` to `:11`, the two spawn entries of `disallowed-methods`. `crates/runner-sidecar/src/usage/body.rs`, `MeteredBody` with its `runtime` field, `MeteredBody::report`, and the `Drop` implementation of `MeteredBody`. `crates/runner-sidecar/src/jobs.rs`, `Jobs`. `crates/runner-sidecar/src/oauth/store.rs`, `CredentialFile::open` and `CredentialFile::save`. `crates/runner-sidecar/src/revocation/file.rs`, `DenyList::open` and `DenyList::save`. `crates/runner-sidecar/README.md`, "Development".
+- **Reason:** The fix adds a lint, and a new lint needs the approval of the user.
+
+- **Terms:**
+  - **Gateway task tracker:** the `TaskTracker` in `Jobs` of `crates/runner-sidecar/src/jobs.rs`, which holds the detached work of the gateway. `Gateway::finish` closes it and waits for it.
+  - **`disallowed-methods`:** a Clippy setting in `clippy.toml` that makes each call of a listed method a lint error.
+  - **Runtime handle:** a `tokio::runtime::Handle`, which can start a task with `Handle::spawn` or `Handle::spawn_blocking`.
+- **Background:**
+  - `docs/sidecar-stores.md`, "Shutdown", says what the gateway waits for before it stops. It waits for the started refreshes, save retries, and revocation saves. It also stops each read of an answer that the agent left, and waits for those reads. It waits for each started call of the usage sink too.
+  - `Gateway::finish` meets this rule, because each of these jobs runs on the gateway task tracker.
+  - On 2026-12-02 the user approved a lint for this rule, in commit `c08f654`. `crates/runner-sidecar/clippy.toml` lists `tokio::spawn` and `tokio::task::spawn` under `disallowed-methods`. Its reason is "run detached gateway work on the gateway task tracker so that Gateway::finish drains it".
+  - The "Development" section of `crates/runner-sidecar/README.md` states the rule. A test that needs a bare task marks it with `#[expect(clippy::disallowed_methods, reason = "...")]`.
+  - The lint does not list `tokio::runtime::Handle::spawn` or `tokio::runtime::Handle::spawn_blocking`. A task from either one escapes the tracker in the same way.
+  - `MeteredBody` in `crates/runner-sidecar/src/usage/body.rs` keeps a runtime handle in its `runtime` field. A body that ends or drops outside the runtime can then still start its jobs. It starts them with `TaskTracker::spawn_on` and that handle.
+  - So a change that writes `self.runtime.spawn(...)` in `MeteredBody` compiles and passes Clippy. No code in the crate calls `Handle::spawn` or `Handle::spawn_blocking` today.
+  - The crate calls `tokio::task::spawn_blocking` four times: in `CredentialFile::open` and `CredentialFile::save` of `src/oauth/store.rs`, and in `DenyList::open` and `DenyList::save` of `src/revocation/file.rs`. Each call awaits its task in place.
+  - The two open calls run while the gateway loads. The two save calls run inside tracked jobs.
+  - Tests that hold a job and check that shutdown waits for it cover three known jobs. These are `finish_waits_for_a_sink_even_after_forwarding_the_full_answer` in `crates/runner-sidecar/tests/gateway/usage_tests.rs`, and `finish_waits_for_a_revocation_after_the_request_disconnects` in `store_revocation_tests.rs`. The third is the stalled-read test `finish_stops_a_stalled_read_after_disconnect_and_reports_start_usage` in `usage_disconnect_tests.rs`.
+- **Problem:**
+  - Nothing stops a change from starting gateway work with `Handle::spawn`. Such a task escapes `Gateway::finish`.
+  - Evidence: a finding check of review round 2 moved the sink call of the read of a left answer to `Handle::current().spawn` as a model change. The stalled-read test of that time passed it in 3 of 3 runs.
+  - The fix of that review made the stalled-read test hold the sink until shutdown, and the held sink catches the model change. Work in other code gets no such test.
+- **Impact if no action:** A later change can again lose started work at an orderly stop, such as a usage record or a revocation save. A backend can then close its store while a write is still pending.
+- **Root question:** How does the sidecar keep every detached task under the drain of the gateway?
+- **Options:**
+  - **A.** Change nothing. The held tests catch the known jobs, but a new job in other code gets no check. Effort: Small.
+  - **B.** Add `tokio::runtime::Handle::spawn` and `tokio::runtime::Handle::spawn_blocking` to `disallowed-methods` in `crates/runner-sidecar/clippy.toml`, with the same reason. Name both in the "Development" section of the crate README. No code calls them, so no `#[expect]` marker is needed. Effort: Small.
+    - `tokio::task::spawn_blocking` stays allowed, because each of its four calls awaits its task in place.
+    - B can also list `tokio::task::spawn_blocking`. Each of the four calls then needs a reviewed `#[expect(clippy::disallowed_methods, reason = "...")]`.
+  - **C.** Route every job through one `Jobs` spawn method, and make `Jobs::tracker` private. The tracked path is then the one way to reach the tracker, but a direct `Handle::spawn` still escapes. Effort: Medium.
+- **Left out:**
+  - A test for each detached task: it is a test for the class, which needs the user too. The lint finds a new spawn before any test exists for it.
+  - A ban for every crate in the workspace `clippy.toml`: on 2026-12-02 the user chose a ban for the sidecar crate only. Other crates, such as `runner-core`, start tasks with `tokio::spawn` on purpose.
+  - A ban of every other way to start detached work: `tokio::runtime::Runtime::spawn`, `tokio::task::JoinSet::spawn`, `tokio::task::spawn_local`, `std::thread::spawn`, and the spawn of a second `TaskTracker`. The crate builds no `Runtime`, `JoinSet`, or second tracker, and `std::thread::spawn` appears only in a test, at `crates/runner-sidecar/src/usage/_tests_/body_tests.rs` (`reports_usage_once_when_the_body_is_dropped_outside_tokio`). B can add them at the same cost if the user wants a complete list.
+- **Wider fix:** B. C is a structural change, but it does not stop a direct `Handle::spawn`. B closes the known escape that the code can reach with the handle it already holds. The other escapes stay open, as **Left out** says.
+- **Previous examples:** Before commit `c5d56f8` of 2026-12-01, the revocation save ran on a bare `tokio::spawn`, and `Gateway::finish` did not wait for it. Commit `c08f654` of 2026-12-02 then added the current lint.
+- **Related:**
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: shared fix. Its option D, one `Jobs` spawn method with a private tracker, is option C here. That method calls `TaskTracker::spawn_on`, which B allows, so the fixes do not conflict.
+- **Recommendation:** B. It closes the path through the kept runtime handle at a small cost, as the lint of 2026-12-02 does for `tokio::spawn`.
+- **Action:** ask the user, because B adds a lint, and only the user approves a new lint.

@@ -43,16 +43,20 @@ fn reads_usage_after_deep_output_within_a_fixed_nesting_limit() {
 #[test]
 fn unreadable_content_reports_an_empty_partial_record() {
     let bytes = br#"{"model":"example","usage":{"input_tokens":7}}"#;
-    for (media, encoding) in [
-        ("application/octet-stream", "identity"),
-        ("application/json", "gzip"),
+    for (agent, media, encoding) in [
+        (Agent::Claude, "application/octet-stream", "identity"),
+        (Agent::Claude, "application/json", "gzip"),
+        (Agent::Codex, "application/json", "gzip"),
     ] {
-        let result = read(Agent::Claude, media, encoding, bytes);
+        let result = read(agent, media, encoding, bytes);
         assert_eq!(
             (result.model, result.tokens, result.partial),
             (None, TokenUsage::default(), true),
             "{media}, {encoding}"
         );
+        assert_eq!(result.provider_usage, None);
+        assert_eq!(result.service_tier, None);
+        assert_eq!(result.web_searches, None);
     }
 }
 
@@ -286,14 +290,8 @@ pub(super) fn read(
         (header::CONTENT_ENCODING, HeaderValue::from_static(encoding)),
     ]);
     let mut answer = Answer::new(agent, &headers);
-    let mut record = ModelUsage {
-        turn_id: TurnId::new("answer-test-turn").unwrap(),
-        login_id: "answer-test-login".to_owned(),
-        agent,
-        model: None,
-        tokens: TokenUsage::default(),
-        partial: true,
-    };
+    let turn = TurnId::new("answer-test-turn").unwrap();
+    let mut record = ModelUsage::new(turn, "answer-test-login".to_owned(), agent);
     answer.observe(bytes);
     answer.finish(&mut record, true);
     record

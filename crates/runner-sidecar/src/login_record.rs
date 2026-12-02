@@ -12,6 +12,7 @@ use crate::logins::{
 };
 use crate::oauth::LoginUnavailable;
 use crate::oauth::provider::RefreshRequest;
+use crate::warning::Warning;
 
 const ANTHROPIC: &str = "https://api.anthropic.com";
 const OPENAI: &str = "https://api.openai.com/v1";
@@ -160,13 +161,13 @@ pub(crate) async fn read_github(
 
 fn check_stored_login(record: LoginRecord<'_>) -> Result<(), LoginUnavailable> {
     check_login(record)
-        .inspect_err(|_| tracing::warn!("Login store returned an invalid record"))
+        .inspect_err(|_| Warning::InvalidLoginRecord.log())
         .or(Err(LoginUnavailable))
 }
 
 pub(crate) fn store_result<T>(result: Result<T, LoginStoreError>) -> Result<T, LoginUnavailable> {
     result
-        .inspect_err(|_| tracing::warn!("Login store operation failed"))
+        .inspect_err(|_| Warning::LoginStoreFailed.log())
         .or(Err(LoginUnavailable))
 }
 

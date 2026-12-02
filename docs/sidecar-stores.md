@@ -135,9 +135,11 @@ gives the rotation right.
 
 ## Shutdown
 
-- Before the gateway stops, it waits for the refreshes, the retries of
-  failed saves, the revocation saves, and the calls of the
-  [usage sink](model-usage.md#shutdown) that have started.
+- Before the gateway stops, it stops each read of an answer that the
+  agent left. It waits for the stopped reads and for the calls of the
+  [usage sink](model-usage.md#shutdown) that have started. It also waits
+  for the refreshes, the retries of failed saves, and the revocation
+  saves that have started.
 - A failed save that waits for its retry gets one last attempt. When
   that attempt fails, the gateway drops the unsaved tokens and releases
   the right. It logs a warning with no login detail. When the provider

@@ -3,7 +3,7 @@
 use runner_protocol::turns::Agent;
 
 use super::super::TokenUsage;
-use super::super::fields::{Event, Payload, Value};
+use super::super::fields::{Event, Format, Payload, Value};
 use super::JsonReader;
 
 #[test]
@@ -25,7 +25,7 @@ fn reads_selected_json_paths_across_every_split() {
                 input: Some(2),
                 ..TokenUsage::default()
             }),
-            bad_usage: false,
+            ..Payload::default()
         },
         message: Payload {
             model: Some("model-\"fé😀".to_owned()),
@@ -33,7 +33,7 @@ fn reads_selected_json_paths_across_every_split() {
                 input: Some(8),
                 ..TokenUsage::default()
             }),
-            bad_usage: false,
+            ..Payload::default()
         },
         response: Payload {
             model: Some("response".to_owned()),
@@ -41,14 +41,14 @@ fn reads_selected_json_paths_across_every_split() {
                 output: Some(3),
                 ..TokenUsage::default()
             }),
-            bad_usage: false,
+            ..Payload::default()
         },
         usage: Some(TokenUsage {
             input: Some(8),
             output: Some(3),
             ..TokenUsage::default()
         }),
-        over_limit: false,
+        ..Value::default()
     };
     assert_eq!(read(fixture.chunks(1)), expected, "one byte per chunk");
     for split in 0..=fixture.len() {
@@ -82,7 +82,7 @@ fn skips_oversize_captures_and_keeps_other_fields() {
             message: Payload {
                 model: Some("n".repeat(254)),
                 usage: Some(TokenUsage::default()),
-                bad_usage: false,
+                ..Payload::default()
             },
             usage: Some(counts),
             over_limit: true,
@@ -168,9 +168,9 @@ fn a_cut_inside_a_deep_value_keeps_usage_already_read() {
 }
 
 fn read<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> Value {
-    let mut reader = JsonReader::new(Agent::Claude);
+    let mut reader = JsonReader::new(Agent::Claude, Format::Json);
     for chunk in chunks {
         reader.feed(chunk);
     }
-    reader.finish()
+    reader.finish().0
 }

@@ -6,6 +6,7 @@ use std::time::Duration;
 use futures_util::future::join_all;
 
 use crate::login_record::store_result;
+use crate::warning::Warning;
 
 use super::OAuth;
 
@@ -23,7 +24,7 @@ impl OAuth {
             };
             join_all(ids.into_iter().map(|id| async {
                 if self.select(id, None, false).await.is_err() {
-                    tracing::warn!("Could not refresh a login");
+                    Warning::LoginRefreshFailed.log();
                 }
             }))
             .await;

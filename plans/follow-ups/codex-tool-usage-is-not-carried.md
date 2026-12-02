@@ -1,0 +1,60 @@
+# The record does not carry Codex tool usage
+
+- **Severity:** High. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 2, from the check of finding 9.
+- **Location:** `docs/model-usage.md:84` to `:88`, "The Codex price inputs", with the sentence that the record does not carry `tool_usage`. `crates/runner-sidecar/src/usage/fields.rs:117`, `Scope::key`, with the `service_tier` arm at `:137` to `:141` and the fallback to `Path::Skip` at `:147`. `crates/runner-sidecar/src/usage/mod.rs`, `ModelUsage`. `crates/runner-sidecar/src/usage/provider.rs`, the merge and the 16 KiB limit of the raw usage. `crates/runner-sidecar/src/usage/json.rs`, `JsonReader::start_capture` and `JsonReader::end_capture`, with `KEY_CAP` at `:12`. `crates/runner-sidecar/src/upload.rs:15` to `:19`, `Foreground`, the one body check of a Codex upload. `crates/runner-sidecar/README.md`, "Usage sink".
+- **Reason:** The recommended option adds a field at the boundary beyond the price inputs that the user chose on 2026-12-02.
+
+- **Terms:**
+  - **Codex:** the agent that sends model requests to the OpenAI Responses API with an API key, or to the ChatGPT backend with a ChatGPT sign-in.
+  - **Raw usage:** `ModelUsage::provider_usage`, a `RawUsage` that holds the JSON text of the merged `usage` objects of an answer, at most 16 KiB.
+  - **Price input:** a value of an answer that sets its list price, such as a token count or a web search.
+  - **Hosted tool:** a tool that OpenAI runs for a request, such as `web_search`, `image_generation`, or `code_interpreter`.
+  - **Code of the agent:** code that the agent runs. `docs/model-usage.md` treats it as able to send its own requests through the gateway.
+- **Background:**
+  - The gateway gives one usage record to the usage sink of a backend for each successful answer of a metered route. A backend can meter AI credits at list price from these records.
+  - On 2026-12-02 the user chose what the record carries for price inputs. It holds the raw usage, merged by top-level key and limited to 16 KiB. It also holds two typed Codex reads: the last `response.service_tier` in `service_tier`, and the number of `web_search_call` items with the `search` action in `web_searches`.
+  - The user rejected four other options that day. They were no change, the two typed fields only, the raw object only, and a typed field for each price input.
+  - OpenAI's `Response` object has a `tool_usage` object beside `usage`. The openai-python SDK defines it as `ToolUsage` in `src/openai/types/responses/response.py`, read on 2026-12-02 with `gh api repos/openai/openai-python/contents/src/openai/types/responses/response.py`.
+  - Its docstring says: "Usage reported by hosted tools, separate from base model `usage`. The field can be omitted when tool usage is unavailable. When present, tool families with no recorded usage have zero counts."
+  - The docstring also says: "`web_search.num_requests` counts billable searches. Discounted searches and actions such as opening a page are excluded."
+  - `tool_usage.image_gen` holds `input_tokens`, `input_tokens_details` with `image_tokens` and `text_tokens`, `output_tokens`, and `total_tokens`. It can also hold `cached_tokens`, `cached_tokens_details`, and `output_tokens_details`. `tool_usage.web_search` holds `num_requests`.
+  - The docstring says that `image_gen` sums the token counts of the image generation calls, and that a call with missing usage can be skipped. An `image_generation_call` output item can also hold `svg_usage` with its own token counts. The SDK does not say whether `tool_usage` includes them.
+  - In a stream, `tool_usage` is a key of the `response` object of an event, such as the final `response.completed`. In a JSON answer, it is a key of the root object.
+  - The usage reader selects keys in `Scope::key` of `crates/runner-sidecar/src/usage/fields.rs`. For Codex it keeps `usage`, `model`, `service_tier`, and the output items. Every other key, such as `tool_usage`, goes to `Path::Skip`.
+  - `docs/model-usage.md` states the gap in "The Codex price inputs". It says: "The record does not carry the other Codex price inputs outside `usage`, such as the `tool_usage` object of a response."
+  - The gateway checks only the `background` field of a Codex upload, in `Foreground` of `crates/runner-sidecar/src/upload.rs`. It does not limit the `tools` of a request. So code of the agent can ask for `image_generation`.
+  - Nobody knows yet whether the ChatGPT route, `POST /backend-api/codex/responses`, sends `tool_usage`.
+  - OpenAI also bills container sessions and file search calls apart from tokens. On 2026-12-02 its pricing page priced a Code Interpreter or Hosted Shell container from $0.03 to $1.92 for each 20-minute session, by memory size. It priced file search calls at $2.50 for 1,000 calls.
+  - `ToolUsage` has no field for container sessions or file search calls. A response shows them only as output items, such as `code_interpreter_call`.
+- **Problem:**
+  - The record misses the image generation tokens of a Codex answer. `Scope::key` skips `tool_usage`, so no field of the record holds them.
+  - The `web_searches` count can be higher than the billed count. It counts each search action, but OpenAI excludes discounted searches. This error is against the end user, not against the backend.
+- **Impact if no action:** Code of the agent can generate images on the account of the login, and no record shows their tokens. The backend then pays for image generation that it cannot meter.
+- **Root question:** How does the backend learn each Codex price input that OpenAI reports outside `usage`?
+- **Options:**
+  - **A.** Change nothing, and keep the sentence of `docs/model-usage.md`. The backend cannot meter image generation, and it keeps the search overcount. Effort: Small.
+  - **B.** Add a typed field for the image generation tokens of `tool_usage.image_gen`. Each later field of `tool_usage` then needs a release of the gateway. "The raw usage" of `docs/model-usage.md` rejects a typed field for each price input inside `usage` for that reason. Effort: Medium.
+  - **C.** Carry `tool_usage` as a second raw object, such as `provider_tool_usage: Option<RawUsage>` in `ModelUsage`. Use the same 16 KiB limit, the same partial rule, and the same merge, where a later key replaces an earlier one. Keep `web_searches`, because `tool_usage` can be omitted. Effort: Medium.
+    - Read `response.tool_usage` of each stream event, and the root `tool_usage` of a JSON answer. Select the key in `Scope::key` as the `service_tier` arm does, with `format.response_scope()`.
+    - The key fits the key buffer of the reader. `KEY_CAP` in `json.rs` covers `service_tier`, which is longer than `tool_usage`.
+    - A backend can then use `web_search.num_requests` when it is present, and use `web_searches` when it is not.
+    - Update "The Codex price inputs" in `docs/model-usage.md` and "Usage sink" in `crates/runner-sidecar/README.md`. Add reader tests for a stream and a JSON answer in a new test module, because `answer_tests.rs` and `usage_tests.rs` each have 298 lines. Add one gateway test in a sibling module of `usage_tests.rs`. Write its fixture by hand from the SDK type until `plans/follow-ups/record-live-usage-fixtures.md` records a live answer with image generation.
+    - The second raw object passes through `Capture::start` in `crates/runner-sidecar/src/usage/json_capture.rs`, which gives only `Path::Usage` the 16 KiB cap, through `JsonReader::finish` and `JsonReader::end_event` in `json.rs` and `SseReader::finish` in `sse.rs`, which carry one `ProviderUsage` for each answer, and through `Answer::finish` in `answer.rs`, which sets `record.provider_usage`.
+  - **D.** Do as C, but replace the `web_searches` count with `tool_usage.web_search.num_requests` when it is present. The field then holds a billable count in some answers and a count of search actions in others, and the record does not say which. A cut stream has no `tool_usage`, so it keeps the count of search actions. Effort: Medium.
+  - **E.** Carry each response-level price object whose key is on a list, such as `usage` and `tool_usage`. Keep them as raw JSON text in one map keyed by name. A new object then needs only a list entry, but still a release of the gateway. The public type becomes a map, which is wider than one field. Effort: Medium.
+  - **F.** Refuse a Codex request whose `tools` hold a hosted tool that the record cannot meter, such as `image_generation` or `code_interpreter`. The gateway already refuses a `background` request in the same check. F also stops container sessions, which `tool_usage` does not report. It blocks those tools for every agent, and it needs the list of tools that the `codex` program sends on both routes. Effort: Medium.
+- **Left out:**
+  - Count the `image_generation_call` output items: OpenAI reports image generation as token counts, and an item count gives no tokens.
+  - Carry the whole `response` object except `output`: it copies request text, such as `instructions` and `tools`, into the record. "The usage reader" of `docs/model-usage.md` says that the reader keeps no copy of the answer beyond its own small state.
+  - Let the runner report tool usage: "The usage sink" of `docs/model-usage.md` requires that the gateway, not the runner, reports the usage.
+- **Wider fix:** C. It carries each later field that OpenAI adds inside `tool_usage`, also a new tool family, with no release of the gateway.
+- **Previous examples:** Commit `3f95c1f` of 2026-12-02 added the raw usage and the two typed Codex reads, after the choice of the user on that day. Before it, the record carried five token counts and missed each other price input inside `usage`, such as the Claude web searches.
+- **Related:**
+  - `plans/follow-ups/record-live-usage-fixtures.md`: linked work. A live recording of a Codex answer with image generation shows whether the ChatGPT route sends `tool_usage`. C can use such a fixture for its gateway test.
+  - `plans/follow-ups/failed-body-after-final-event-is-ambiguous.md`: same code. C changes `Answer::finish`, and option B of that item changes the partial rule in the same function. The fixes do not conflict.
+  - `plans/follow-ups/metering-tests-use-handwritten-stores.md`: same fixture. The gateway test of C uses `MeteredGateway::start`.
+  - `plans/follow-ups/deep-usage-value-drops-read-counts.md`: same code. C adds a capture to the JSON reader in `json.rs`, and that item changes how the depth limit ends a capture. The fixes do not conflict.
+- **Recommendation:** C. It carries each hosted-tool price input inside `tool_usage`, as the raw usage does inside `usage`, and keeps the typed reads of the user. F best protects the account, because it also stops container charges that no record shows, but it blocks those tools for every agent.
+- **Action:** ask the user, because C adds a field at the boundary beyond the price inputs that the user chose on 2026-12-02.

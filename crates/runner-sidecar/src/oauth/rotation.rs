@@ -10,6 +10,7 @@ use crate::clock::Clock;
 use crate::jobs::Jobs;
 use crate::login_record::store_result;
 use crate::logins::{GitHubLogin, LoginId, LoginStore, LoginStoreError, ModelLogin};
+use crate::warning::Warning;
 
 use super::LoginUnavailable;
 use super::provider::Refresh;
@@ -206,7 +207,7 @@ impl OAuth {
             }
             Err(LoginStoreError::Superseded) => Err(SelectError::Unavailable),
             Err(LoginStoreError::Unavailable) => {
-                tracing::warn!("Could not save rotated OAuth credentials");
+                Warning::RotationSaveFailed.log();
                 rotation.set_pending(Some(pending));
                 self.start_retry(rotation.entry.clone());
                 Err(SelectError::Unavailable)

@@ -1,12 +1,16 @@
 //! Capture tracing events and their fields on a test thread.
 
 use std::fmt::Debug;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use tracing::field::{Field, Visit};
 use tracing::subscriber::DefaultGuard;
-use tracing::{Event, Level, Subscriber};
+use tracing::{Dispatch, Event, Level, Subscriber};
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
+
+/// Keep a second dispatcher registered so the first callsite registration checks the capturing thread's interest even when another thread logs first.
+static IDLE_DISPATCH: OnceLock<Dispatch> = OnceLock::new();
 
 /// A layer that stores events for assertions after the emitting task ends.
 #[derive(Clone, Default)]
@@ -15,6 +19,8 @@ pub(crate) struct Capture(Arc<Mutex<Vec<(Level, Fields)>>>);
 impl Capture {
     /// Capture events reported on the current thread until the guard is dropped.
     pub(crate) fn install(&self) -> DefaultGuard {
+        IDLE_DISPATCH
+            .get_or_init(|| Dispatch::new(tracing_subscriber::registry().with(LevelFilter::OFF)));
         tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()))
     }
 

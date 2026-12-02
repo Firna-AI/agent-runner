@@ -4,12 +4,15 @@ mod answer;
 mod body;
 mod fields;
 mod json;
+mod json_capture;
 mod json_lex;
+mod provider;
 mod sse;
 mod wire;
 
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
+use serde_json::{Map, Value};
 
 pub(crate) use self::body::MeteredBody;
 
@@ -35,12 +38,19 @@ pub struct ModelUsage {
     pub model: Option<String>,
     /// The token counts as reported by the provider.
     pub tokens: TokenUsage,
+    /// Complete provider usage objects merged by top-level key, up to 16 KiB of JSON.
+    /// Later values replace earlier values for the same key.
+    pub provider_usage: Option<Map<String, Value>>,
+    /// The last service tier reported by Codex, when present.
+    pub service_tier: Option<String>,
+    /// The number of completed web searches in a readable Codex answer, including zero.
+    pub web_searches: Option<u64>,
     /// Whether the gateway could only read an incomplete account of usage.
     pub partial: bool,
 }
 
 impl ModelUsage {
-    /// Create a record with the turn identity, no model or counts, and a clear partial flag.
+    /// Create a record with the turn identity and unset usage fields.
     pub fn new(turn_id: TurnId, login_id: String, agent: Agent) -> Self {
         Self {
             turn_id,
@@ -48,6 +58,9 @@ impl ModelUsage {
             agent,
             model: None,
             tokens: TokenUsage::default(),
+            provider_usage: None,
+            service_tier: None,
+            web_searches: None,
             partial: false,
         }
     }

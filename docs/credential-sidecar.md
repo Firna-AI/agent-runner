@@ -176,8 +176,13 @@ The sidecar forwards only these routes relative to those bases:
   It masks provider credentials in those headers and in error bodies.
   For OAuth, it masks both the access token and the refresh token.
 - Request bodies and successful response bodies pass unchanged. An
-  answer streams as it arrives. When the agent program closes its
-  connection, the sidecar cancels the upstream request.
+  answer streams as it arrives.
+- When the agent program closes its connection, the sidecar cancels the
+  upstream request. A gateway with a usage sink does not cancel a 2xx
+  answer of a metered route after its headers arrive. It reads that
+  answer to its end and drops it, as
+  [Model usage](model-usage.md#answers-that-the-agent-leaves) says. The
+  sidecar binary has no usage sink, so it always cancels.
 - The sidecar adds no model filter, no rate limit, and no limit on an
   answer. Reason: subagents send requests in parallel, and agents choose
   their own models.

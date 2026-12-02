@@ -5,7 +5,7 @@ use runner_protocol::turns::Agent;
 
 use crate::account;
 
-use super::fields::{Event, Value};
+use super::fields::{Event, Format, Value};
 use super::json::JsonReader;
 use super::sse::SseReader;
 use super::{ModelUsage, TokenUsage};
@@ -27,6 +27,8 @@ enum Reader {
 struct Summary {
     model: Option<String>,
     tokens: Option<TokenUsage>,
+    service_tier: Option<String>,
+    web_searches: u64,
     claude: ClaudePhase,
     finished: bool,
     malformed: bool,
@@ -57,7 +59,7 @@ impl Answer {
                 Reader::Events(SseReader::new(agent))
             }
             Some(media) if media.eq_ignore_ascii_case("application/json") => {
-                Reader::Json(JsonReader::new(agent))
+                Reader::Json(JsonReader::new(agent, Format::Json))
             }
             _ => Reader::Unreadable,
         };
@@ -81,23 +83,32 @@ impl Answer {
 
     /// Add the collected values to the record, including the completeness of the body.
     pub(super) fn finish(mut self, record: &mut ModelUsage, ended: bool) {
-        match self.reader {
-            Reader::Unreadable => {}
+        let readable = !matches!(self.reader, Reader::Unreadable);
+        record.provider_usage = match self.reader {
+            Reader::Unreadable => None,
             Reader::Json(reader) => {
-                let value = reader.finish();
+                let (value, usage) = reader.finish();
                 self.summary.finished = value.valid;
                 self.summary.malformed = value.over_limit || value.root.bad_usage;
                 self.summary.tokens = value.root.usage;
                 self.summary.model = value.root.model;
+                self.summary.service_tier = value.root.service_tier;
+                self.summary.web_searches = value.web_searches;
+                usage.into_map()
             }
             Reader::Events(reader) => {
-                if let Some(value) = reader.finish() {
+                let (last, usage) = reader.finish();
+                if let Some(value) = last {
                     self.summary.event(self.agent, value, false);
                 }
+                usage.into_map()
             }
-        }
+        };
         record.model = self.summary.model;
         record.tokens = self.summary.tokens.unwrap_or_default();
+        record.service_tier = self.summary.service_tier;
+        record.web_searches =
+            (readable && self.agent == Agent::Codex).then_some(self.summary.web_searches);
         record.partial = !ended
             || !self.summary.finished
             || self.summary.tokens.is_none()
@@ -136,6 +147,12 @@ impl Summary {
             (Agent::Codex, Some(event @ (Event::ResponseModel | Event::ResponseTerminal))) => {
                 self.finished |= event == Event::ResponseTerminal && has_usage;
                 self.add_model(value.response.model);
+                if value.response.service_tier.is_some() {
+                    self.service_tier = value.response.service_tier;
+                }
+            }
+            (Agent::Codex, Some(Event::ResponseItemDone)) => {
+                self.web_searches = self.web_searches.saturating_add(value.web_searches);
             }
             _ => {}
         }
@@ -155,3 +172,7 @@ mod answer_tests;
 #[cfg(test)]
 #[path = "_tests_/json_answer_tests.rs"]
 mod json_answer_tests;
+
+#[cfg(test)]
+#[path = "_tests_/provider_tests.rs"]
+mod provider_tests;

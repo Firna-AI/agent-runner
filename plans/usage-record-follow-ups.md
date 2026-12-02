@@ -113,6 +113,18 @@ Design calls, by the orchestrator on 2026-12-02:
   text. The `tracing` target of each warning becomes the module of the
   helper. Reason: a function helper cannot set the target of its caller,
   and no requirement names the target.
+- Design call, by the orchestrator on 2026-12-02: the helper builds its
+  event with the public `tracing` callsite API, a static
+  `DefaultCallsite` and `Metadata`, and `Event::dispatch`, not with
+  `tracing::warn!`. Reason: Clippy 1.95 reports `disallowed_macros` at
+  crate scope, so no `#[expect]` on the helper or its module can cover
+  the macro. The event keeps the level, the `message` field, and the
+  filters of the macro.
+- Design call, by the orchestrator on 2026-12-02: the test capture
+  helper keeps a second, idle dispatcher. Reason: all warnings now share
+  one callsite, and without a second dispatcher the first thread that
+  registers it fixes its interest for every test thread. The parallel
+  unit suite passed 2 of 10 runs without it and 10 of 10 with it.
 
 ## Milestone 1: Documentation
 
@@ -121,44 +133,44 @@ Depends on: none
 The docs state the requirements of the three answers. The code milestones
 run in parallel, because this plan holds the approved design.
 
-- [ ] `docs/model-usage.md`: the record fields, the merge and the cap, the
+- [x] `docs/model-usage.md`: the record fields, the merge and the cap, the
       two Codex reads, the read after the agent leaves, partial answers,
       delivery, shutdown, the accepted trade-off with its date, and the
       fixed-text warnings.
-- [ ] `docs/credential-sidecar.md`: the cancel rule of "Gateway routes".
-- [ ] `docs/sidecar-stores.md`: "Shutdown" stops the reads of answers
+- [x] `docs/credential-sidecar.md`: the cancel rule of "Gateway routes".
+- [x] `docs/sidecar-stores.md`: "Shutdown" stops the reads of answers
       that the agent left.
-- [ ] `docs/architecture.md`: change only where a component or a boundary
+- [x] `docs/architecture.md`: change only where a component or a boundary
       changes.
-- [ ] `crates/runner-sidecar/README.md`: the usage sink fields, when
+- [x] `crates/runner-sidecar/README.md`: the usage sink fields, when
       `record` runs, the log helper rule, and Key Code.
-- [ ] Update each follow-up item that names a changed decision or
+- [x] Update each follow-up item that names a changed decision or
       section.
 
 ## Milestone 2: Raw usage and the Codex reads
 
 Depends on: none
 
-- [ ] Read the raw `usage` objects, merge them, and cap them.
-- [ ] Read the Codex service tier and count the Codex web searches.
-- [ ] Tests at the reader and at the gateway.
+- [x] Read the raw `usage` objects, merge them, and cap them.
+- [x] Read the Codex service tier and count the Codex web searches.
+- [x] Tests at the reader and at the gateway.
 
 ## Milestone 3: Read on after the agent leaves
 
 Depends on: none
 
-- [ ] Pass the `stopping` token to `MeteredBody`.
-- [ ] Read a dropped body to its end on the task tracker, and stop the
+- [x] Pass the `stopping` token to `MeteredBody`.
+- [x] Read a dropped body to its end on the task tracker, and stop the
       read at `Gateway::finish()`.
-- [ ] Tests: a dropped body reports the final usage, and `finish` stops
+- [x] Tests: a dropped body reports the final usage, and `finish` stops
       the read with a partial record.
 
 ## Milestone 4: One log helper
 
 Depends on: none
 
-- [ ] Add the helper and move the nine warnings to it.
-- [ ] Ban the raw `tracing` macros in `crates/runner-sidecar/clippy.toml`.
+- [x] Add the helper and move the nine warnings to it.
+- [x] Ban the raw `tracing` macros in `crates/runner-sidecar/clippy.toml`.
 
 ## Milestone 5: Verification, commit, review, and pull request
 

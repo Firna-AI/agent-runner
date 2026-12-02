@@ -12,6 +12,7 @@ use http_body_util::{BodyExt as _, Full, StreamBody};
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
+use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Level;
 use unimock::{MockFn as _, Unimock, matching};
@@ -69,6 +70,29 @@ async fn forwards_an_upstream_error_and_reports_partial_usage_once() {
         assert_eq!(frame.unwrap_err().to_string(), "fixture read failed");
         jobs.finish().await;
         assert_eq!(records.try_recv(), Ok(expected(true)));
+        assert_eq!(records.try_recv().ok(), None);
+    })
+    .await
+    .expect("metered body test hung");
+}
+
+#[tokio::test]
+async fn reports_complete_usage_after_a_dropped_body_reads_the_rest() {
+    let prefix = r#"{"model":"example","usage":{"#;
+    let (send_tail, tail) = oneshot::channel();
+    let frames = stream::iter([Ok(Frame::data(Bytes::from_static(prefix.as_bytes())))])
+        .chain(stream::once(async move { tail.await.map(Frame::data) }));
+    let (sink, mut records) = recording_sink(Ok(()));
+    let (mut body, jobs) = wrap(Body::new(StreamBody::new(frames)), sink);
+    tokio::time::timeout(HANG_GUARD, async {
+        let data = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(data, prefix);
+        drop(body);
+        let sent = send_tail.send(Bytes::from_static(br#""input_tokens":7}}"#));
+
+        assert_eq!(records.recv().await, Some(expected(false)));
+        assert_eq!(sent, Ok(()));
+        jobs.finish().await;
         assert_eq!(records.try_recv().ok(), None);
     })
     .await
@@ -177,7 +201,7 @@ fn wrap(inner: Body, sink: Arc<dyn UsageSink>) -> (Body, Jobs) {
         github_login_id: None,
     };
     let jobs = Jobs::default();
-    let body = MeteredBody::wrap(inner, &headers, &claims, sink, jobs.tracker.clone());
+    let body = MeteredBody::wrap(inner, &headers, &claims, sink, jobs.clone());
     (body, jobs)
 }
 
@@ -206,6 +230,9 @@ fn expected(partial: bool) -> ModelUsage {
             input: Some(7),
             ..TokenUsage::default()
         },
+        provider_usage: json!({"input_tokens": 7}).as_object().cloned(),
+        service_tier: None,
+        web_searches: None,
         partial,
     }
 }

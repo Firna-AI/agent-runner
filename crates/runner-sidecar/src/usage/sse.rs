@@ -2,14 +2,14 @@
 
 use runner_protocol::turns::Agent;
 
-use super::fields::Value;
+use super::fields::{Format, Value};
 use super::json::JsonReader;
+use super::provider::ProviderUsage;
 
 const DATA: &[u8] = b"data";
 
 /// An SSE reader that retains only field recognition and one JSON reader.
 pub(super) struct SseReader {
-    agent: Agent,
     line: Line,
     after_cr: bool,
     has_data: bool,
@@ -28,11 +28,10 @@ impl SseReader {
     /// Start reading an event stream.
     pub(super) fn new(agent: Agent) -> Self {
         Self {
-            agent,
             line: Line::Name(0),
             after_cr: false,
             has_data: false,
-            json: JsonReader::new(agent),
+            json: JsonReader::new(agent, Format::Event),
         }
     }
 
@@ -54,9 +53,10 @@ impl SseReader {
         }
     }
 
-    /// Recover the data from an event still waiting for its blank line.
-    pub(super) fn finish(self) -> Option<Value> {
-        self.has_data.then(|| self.json.finish())
+    /// Return the merged usage and any event still waiting for its blank line.
+    pub(super) fn finish(self) -> (Option<Value>, ProviderUsage) {
+        let (value, usage) = self.json.finish();
+        (self.has_data.then_some(value), usage)
     }
 
     fn read_byte(&mut self, byte: u8) {
@@ -77,10 +77,7 @@ impl SseReader {
 
     fn end_line(&mut self) -> Option<Value> {
         match std::mem::replace(&mut self.line, Line::Name(0)) {
-            Line::Name(0) if std::mem::take(&mut self.has_data) => {
-                let json = std::mem::replace(&mut self.json, JsonReader::new(self.agent));
-                Some(json.finish())
-            }
+            Line::Name(0) if std::mem::take(&mut self.has_data) => Some(self.json.end_event()),
             Line::Name(matched) if matched == DATA.len() => {
                 self.start_data();
                 None

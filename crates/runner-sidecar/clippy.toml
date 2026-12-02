@@ -10,3 +10,18 @@ disallowed-methods = [
     { path = "tokio::spawn", reason = "run detached gateway work on the gateway task tracker so that Gateway::finish drains it" },
     { path = "tokio::task::spawn", reason = "run detached gateway work on the gateway task tracker so that Gateway::finish drains it" },
 ]
+disallowed-macros = [
+    { path = "tracing::trace", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::debug", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::info", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::warn", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::error", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::event", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::span", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::trace_span", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::debug_span", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::info_span", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::warn_span", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::error_span", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+    { path = "tracing::instrument", reason = "log through the gateway warning helper, which takes a fixed text and no value" },
+]

@@ -24,6 +24,7 @@ mod storage;
 pub mod token;
 mod upload;
 pub mod usage;
+mod warning;
 
 #[cfg(test)]
 #[path = "_tests_/tracing_capture.rs"]

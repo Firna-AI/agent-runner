@@ -152,7 +152,7 @@ impl Proxy<'_> {
                 &parts.headers,
                 self.claims,
                 sink.clone(),
-                self.state.jobs.tracker.clone(),
+                self.state.jobs.clone(),
             )
         } else {
             body

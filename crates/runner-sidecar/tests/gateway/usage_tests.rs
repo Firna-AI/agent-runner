@@ -4,16 +4,19 @@ use std::pin::pin;
 use std::task::Poll;
 
 use axum::Router;
-use axum::body::{Body, Bytes};
+use axum::body::Bytes;
 use axum::extract::Request;
 use axum::http::StatusCode;
-use futures_util::{StreamExt as _, stream};
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 use runner_sidecar::usage::{ModelUsage, TokenUsage};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::error::TryRecvError;
 
 use super::support::usage::{Endpoint, MeteredGateway, guarded};
+
+#[path = "usage_disconnect_tests.rs"]
+mod disconnect_tests;
 
 const CLAUDE_SSE: &str = include_str!("../fixtures/usage/claude.sse");
 const CLAUDE_JSON: &str = include_str!("../fixtures/usage/claude.json");
@@ -27,12 +30,7 @@ async fn claude_stream_reports_cumulative_usage_and_forwards_the_fixture() {
         Endpoint::Claude,
         "text/event-stream",
         CLAUDE_SSE,
-        expected(
-            Agent::Claude,
-            "claude-haiku-4-5",
-            claude_stream_counts(),
-            false,
-        ),
+        claude_stream_usage(false),
     )
     .await;
 }
@@ -47,6 +45,13 @@ async fn openai_stream_reads_usage_after_the_repeated_output() {
             Agent::Codex,
             "gpt-5.4",
             counts(1300, 980, Some(1024), Some(128), None),
+            json!({
+                "input_tokens": 1300,
+                "input_tokens_details": {"cached_tokens": 1024, "cache_write_tokens": 128},
+                "output_tokens": 980,
+                "output_tokens_details": {"reasoning_tokens": 0},
+                "total_tokens": 2280
+            }),
             false,
         ),
     )
@@ -63,6 +68,13 @@ async fn chatgpt_stream_reports_usage_from_an_incomplete_response_event() {
             Agent::Codex,
             "gpt-5.4",
             counts(2048, 8, Some(1024), None, None),
+            json!({
+                "input_tokens": 2048,
+                "input_tokens_details": {"cached_tokens": 1024},
+                "output_tokens": 8,
+                "output_tokens_details": {"reasoning_tokens": 4},
+                "total_tokens": 2056
+            }),
             false,
         ),
     )
@@ -79,6 +91,7 @@ async fn claude_json_preserves_absent_counts_and_forwards_the_fixture() {
             Agent::Claude,
             "claude-haiku-4-5",
             counts(19, 5, None, None, None),
+            json!({"input_tokens": 19, "output_tokens": 5}),
             false,
         ),
     )
@@ -91,7 +104,7 @@ async fn openai_json_reports_zero_cache_reads_and_forwards_the_fixture() {
         Endpoint::OpenAi,
         "application/json; charset=utf-8",
         OPENAI_JSON,
-        expected(Agent::Codex, "gpt-5.4-mini", openai_json_counts(), false),
+        openai_json_usage(),
     )
     .await;
 }
@@ -103,50 +116,9 @@ async fn stream_ending_before_its_terminal_event_reports_partial_counts() {
         Endpoint::Claude,
         "text/event-stream",
         prefix,
-        expected(
-            Agent::Claude,
-            "claude-haiku-4-5",
-            claude_stream_counts(),
-            true,
-        ),
+        claude_stream_usage(true),
     )
     .await;
-}
-
-#[tokio::test]
-async fn agent_disconnect_reports_partial_usage_already_received() {
-    let start = &CLAUDE_SSE[..CLAUDE_SSE.find("\n\n").unwrap() + 2];
-    let app = Router::new().fallback(move || async move {
-        let first = Ok::<_, std::io::Error>(Bytes::from_static(start.as_bytes()));
-        let events = stream::iter([first]).chain(stream::pending());
-        (
-            [("content-type", "text/event-stream")],
-            Body::from_stream(events),
-        )
-    });
-    let mut fixture = MeteredGateway::start(Endpoint::Claude, app).await;
-    {
-        let mut reply = guarded(fixture.request(Endpoint::Claude).send())
-            .await
-            .unwrap();
-        assert_eq!(reply.status(), StatusCode::OK);
-        let mut seen = Vec::new();
-        while seen.len() < start.len() {
-            let bytes = guarded(reply.chunk()).await.unwrap().unwrap();
-            seen.extend_from_slice(&bytes);
-        }
-        assert_eq!(seen, start.as_bytes());
-        assert_eq!(fixture.records.try_recv(), Err(TryRecvError::Empty));
-    }
-    assert_eq!(
-        fixture.finish().await,
-        [expected(
-            Agent::Claude,
-            "claude-haiku-4-5",
-            counts(7, 1, Some(4), Some(44), Some(30)),
-            true,
-        )]
-    );
 }
 
 #[tokio::test]
@@ -156,7 +128,7 @@ async fn failed_sink_call_preserves_the_answer_and_the_next_request() {
     fixture.sink.fail_next();
     assert_forwarded(&fixture, Endpoint::OpenAi, OPENAI_JSON).await;
     assert_forwarded(&fixture, Endpoint::OpenAi, OPENAI_JSON).await;
-    let usage = expected(Agent::Codex, "gpt-5.4-mini", openai_json_counts(), false);
+    let usage = openai_json_usage();
     assert_eq!(fixture.finish().await, [usage.clone(), usage]);
 }
 
@@ -207,12 +179,7 @@ async fn finish_waits_for_a_sink_even_after_forwarding_the_full_answer() {
     assert_forwarded(&fixture, Endpoint::OpenAi, OPENAI_JSON).await;
     assert_eq!(
         guarded(fixture.records.recv()).await,
-        Some(expected(
-            Agent::Codex,
-            "gpt-5.4-mini",
-            openai_json_counts(),
-            false
-        )),
+        Some(openai_json_usage()),
     );
     guarded(fixture.sidecar.stop()).await;
     let mut finish = pin!(fixture.gateway.finish());
@@ -222,7 +189,13 @@ async fn finish_waits_for_a_sink_even_after_forwarding_the_full_answer() {
     assert_eq!(fixture.records.try_recv(), Err(TryRecvError::Empty));
 }
 
-fn expected(agent: Agent, model: &str, tokens: TokenUsage, partial: bool) -> ModelUsage {
+fn expected(
+    agent: Agent,
+    model: &str,
+    tokens: TokenUsage,
+    provider_usage: Value,
+    partial: bool,
+) -> ModelUsage {
     let mut usage = ModelUsage::new(
         TurnId::new("metered-turn").unwrap(),
         "fixture-login".to_owned(),
@@ -230,16 +203,46 @@ fn expected(agent: Agent, model: &str, tokens: TokenUsage, partial: bool) -> Mod
     );
     usage.model = Some(model.to_owned());
     usage.tokens = tokens;
+    usage.provider_usage = Some(provider_usage.as_object().unwrap().clone());
+    usage.web_searches = (agent == Agent::Codex).then_some(0);
     usage.partial = partial;
     usage
 }
 
-fn claude_stream_counts() -> TokenUsage {
-    counts(11, 9, Some(8), Some(44), Some(30))
+fn claude_stream_usage(partial: bool) -> ModelUsage {
+    expected(
+        Agent::Claude,
+        "claude-haiku-4-5",
+        counts(11, 9, Some(8), Some(44), Some(30)),
+        json!({
+            "input_tokens": 11,
+            "output_tokens": 9,
+            "cache_read_input_tokens": 8,
+            "cache_creation_input_tokens": 44,
+            "cache_creation": {"ephemeral_5m_input_tokens": 14, "ephemeral_1h_input_tokens": 30},
+            "server_tool_use": {"web_search_requests": 2}
+        }),
+        partial,
+    )
 }
 
-fn openai_json_counts() -> TokenUsage {
-    counts(22, 12, Some(0), None, None)
+fn openai_json_usage() -> ModelUsage {
+    let mut usage = expected(
+        Agent::Codex,
+        "gpt-5.4-mini",
+        counts(22, 12, Some(0), None, None),
+        json!({
+            "input_tokens": 22,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens": 12,
+            "output_tokens_details": {"reasoning_tokens": 4},
+            "total_tokens": 34
+        }),
+        false,
+    );
+    usage.service_tier = Some("priority".to_owned());
+    usage.web_searches = Some(1);
+    usage
 }
 
 fn counts(

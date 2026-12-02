@@ -14,12 +14,13 @@ fn cut_usage_preserves_a_delimited_count() {
         br#"{"usage":{"input_tokens":7,"#,
     );
     assert_eq!(
-        (usage.tokens, usage.partial),
+        (usage.tokens, usage.provider_usage, usage.partial),
         (
             TokenUsage {
                 input: Some(7),
                 ..TokenUsage::default()
             },
+            None,
             true,
         )
     );

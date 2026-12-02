@@ -47,6 +47,10 @@ async fn an_api_key_login_removed_during_upload_is_refused_before_forwarding() {
         released.await.unwrap();
         Ok::<_, io::Error>(Bytes::from_static(b"}"))
     }));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test sends a client request beside the gateway"
+    )]
     let request = tokio::spawn(
         codex_request(&client(), &sidecar, &turn)
             .body(reqwest::Body::wrap_stream(upload))

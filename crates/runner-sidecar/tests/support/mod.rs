@@ -31,6 +31,10 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (shutdown, signal) = oneshot::channel();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the loopback test server runs outside any gateway tracker"
+        )]
         let task = tokio::spawn(async move {
             axum::serve(listener, app)
                 .with_graceful_shutdown(async {

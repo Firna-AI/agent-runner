@@ -100,6 +100,10 @@ refresh_url = '{}/refresh'
     .await;
     let listener = TcpListener::bind(gateway.listen().unwrap()).await.unwrap();
     let (stop, shutdown) = oneshot::channel();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test serves the gateway itself, outside any gateway tracker"
+    )]
     let running = tokio::spawn(gateway.serve(listener, async {
         let _ = shutdown.await;
     }));

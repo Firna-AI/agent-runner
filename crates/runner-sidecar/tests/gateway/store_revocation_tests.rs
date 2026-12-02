@@ -27,6 +27,10 @@ async fn finish_waits_for_a_revocation_after_the_request_disconnects() {
     let sidecar = Server::start(gateway.router()).await;
     let turn = turn(Agent::Codex, LoginKind::ApiKey, "disconnected");
     let client = client();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test sends a client request beside the gateway"
+    )]
     let request = tokio::spawn(
         client
             .post(format!("{}/v1/turn/revoke", sidecar.url()))

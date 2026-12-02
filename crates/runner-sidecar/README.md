@@ -224,6 +224,13 @@ each failed save one last attempt. Keep both stores usable until
 cargo test --locked -p runner-sidecar
 ```
 
+The crate's `clippy.toml` forbids `tokio::spawn` and `tokio::task::spawn`.
+Run detached gateway work on the gateway task tracker, so that
+`Gateway::finish` waits for it. A test that needs a bare task marks it
+with `#[expect(clippy::disallowed_methods, reason = "...")]`. The file
+also repeats the TLS rules of the workspace `clippy.toml`, because
+Clippy reads only the nearest file. Keep the two lists in step.
+
 ### Key Code
 
 - [Gateway](src/gateway.rs) builds the gateway from `GatewaySettings` or

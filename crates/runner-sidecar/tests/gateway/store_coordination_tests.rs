@@ -63,6 +63,10 @@ async fn a_failed_save_retries_without_another_request_to_the_holder() {
     )
     .await;
     let (entered, _) = logins.notify_next_lock(id);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test sends a client request beside the gateway"
+    )]
     let request = tokio::spawn(claude_request(&client, &right_server, &turn).send());
     tokio::time::timeout(Duration::from_secs(10), entered)
         .await
@@ -118,6 +122,10 @@ async fn waiting_for_a_held_rotation_right_returns_login_unavailable() {
             .await;
     let turn = turn(Agent::Claude, LoginKind::Token, "deadline");
     let (waiting, mut ended) = logins.notify_next_lock(id);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test sends a client request beside the gateway"
+    )]
     let request = tokio::spawn(claude_request(&client(), &sidecar, &turn).send());
     tokio::time::timeout(Duration::from_secs(10), waiting)
         .await
@@ -168,6 +176,10 @@ async fn a_model_save_does_not_hold_the_github_rotation_with_the_same_name() {
         Server::start(embedded(logins, Arc::new(MemoryRevocations::default())).router()).await;
     let turn = SensitiveString::new(token("sk-ant-oat01-", "claude", "shared", Some("shared")));
     let client = client();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test sends a client request beside the gateway"
+    )]
     let model = tokio::spawn(claude_request(&client, &sidecar, &turn).send());
     tokio::time::timeout(Duration::from_secs(10), saving)
         .await

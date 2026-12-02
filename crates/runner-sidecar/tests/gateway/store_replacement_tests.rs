@@ -56,6 +56,10 @@ async fn a_login_replaced_during_refresh_keeps_its_credentials_and_upstream() {
     let sidecar = Server::start(gateway.router()).await;
     let turn = turn(Agent::Claude, LoginKind::Token, "replaced-login");
     let client = client();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test sends a client request beside the gateway"
+    )]
     let pending = tokio::spawn(claude_request(&client, &sidecar, &turn).send());
     tokio::time::timeout(Duration::from_secs(10), started)
         .await
@@ -127,6 +131,10 @@ async fn a_login_changed_while_waiting_for_the_right_is_refused() {
     let request = {
         let _right = logins.lock_tokens(&id).await.unwrap();
         let (entered, _) = logins.notify_next_lock(id);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test sends a client request beside the gateway"
+        )]
         let request = tokio::spawn(claude_request(&client(), &sidecar, &turn).send());
         tokio::time::timeout(Duration::from_secs(10), entered)
             .await

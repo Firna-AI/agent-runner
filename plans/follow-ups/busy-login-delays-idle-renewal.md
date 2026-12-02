@@ -28,5 +28,8 @@
 - **Left out:** A shorter wait for requests. It refuses requests that the holder's refresh would serve in time, and the batch still waits.
 - **Wider fix:** B. It keeps the 30-second cadence for every cause of a slow login.
 - **Previous examples:** `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`, where a slow revocation call delayed independent work.
+- **Related:**
+  - `plans/follow-ups/shared-warning-callsite-caches-never.md`: same code. Its fix changes the inside of `Warning::log`, which logs `Warning::LoginRefreshFailed`. The fixes do not conflict.
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Its fix changes how `OAuth::select` in `crates/runner-sidecar/src/oauth/rotation.rs` spawns the rotation job. A rotation that idle renewal starts then takes the context of the renewal loop. The fixes do not conflict.
 - **Recommendation:** B. It keeps the cadence and changes no API and no protocol doc.
 - **Action:** fix after merge, apply B, because the defect is rare and the fix needs no API change.

@@ -1,0 +1,46 @@
+# Metering tests use handwritten stores
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 1, finding 6, which the finding check moved outside the scope.
+- **Location:** `crates/runner-sidecar/tests/support/usage.rs:97`, `MeteredGateway::start`, with `MemoryLogins::default()` at `:112` and `MemoryRevocations::default()` at `:137`. `crates/runner-sidecar/tests/support/stores/mod.rs:36`, `embedded_with_usage`. `crates/runner-sidecar/tests/support/stores/logins.rs`, `MemoryLogins`. `crates/runner-sidecar/tests/support/stores/records.rs`, `Records`. `crates/runner-sidecar/tests/support/stores/revocations.rs`, `MemoryRevocations`. `crates/runner-sidecar/tests/support/stores/gate.rs`, `Gate`. `crates/runner-sidecar/tests/gateway/usage_tests.rs` and `crates/runner-sidecar/tests/gateway/usage_disconnect_tests.rs`, the metering tests.
+- **Reason:** All 11 metering tests on `origin/main` already used this fixture and these stores, and the branch that found the problem changed neither.
+
+- **Terms:**
+  - **Metering test:** a gateway test that checks the usage record of a model answer through a real gateway over loopback HTTP.
+  - **`MemoryLogins`:** the hand-written in-memory `LoginStore` of the integration tests, which supplies credentials and models one rotation right for each login.
+  - **`MemoryRevocations`:** the hand-written in-memory `RevocationStore` of the integration tests, which decides whether a turn token is allowed.
+  - **Usage sink:** `runner_sidecar::usage::UsageSink`, the optional trait of a backend that gets one `ModelUsage` record for each successful answer of a metered route.
+  - **File stores:** `FileLoginStore` in `crates/runner-sidecar/src/file_logins.rs` and `DenyList` in `crates/runner-sidecar/src/revocation/file.rs`, the stores of the sidecar binary.
+- **Background:**
+  - There are 12 metering tests: 10 in `usage_tests.rs` and 2 in `usage_disconnect_tests.rs`. Each builds its gateway through `MeteredGateway::start`, directly or through `assert_answer`.
+  - `MeteredGateway::start` inserts one login into a new `MemoryLogins`. It passes that store, a new `MemoryRevocations`, and the recording sink `MemoryUsage` to `embedded_with_usage`, which calls `Gateway::new`.
+  - The fake stores have 326 lines in four files under `crates/runner-sidecar/tests/support/stores/`: `logins.rs` with 187, `records.rs` with 51, `revocations.rs` with 60, and `gate.rs` with 28.
+  - `records.rs` holds the login records of `MemoryLogins` and a token save that writes only when the saved tokens equal the expected tokens. `gate.rs` holds the hook that pauses a save or a revocation until the test releases it.
+  - The six `store_*_tests.rs` files under `crates/runner-sidecar/tests/gateway/` also use the fake stores, to test the store contract.
+  - Other gateway tests already use the file stores. `load_gateway` and `gateway_settings` at `crates/runner-sidecar/tests/support/mod.rs:78` and `:84` write a TOML settings file to a temporary directory and call `Gateway::load`.
+  - `Gateway::load` builds a gateway with no usage sink. `docs/model-usage.md`, "The usage sink", says that the sidecar binary has no sink and no setting for one.
+  - The file stores are `pub(crate)`, and the crate README says that they stay private to the crate. So an integration test cannot give them to `Gateway::new`.
+  - The generated mocks `LoginStoreMock`, `TokenLockMock`, and `UsageSinkMock` exist only under `cfg(test)`, so the integration tests cannot see them. `RevocationStore` has no generated mock.
+  - In production, only an embedding server sets a usage sink, and it brings its own stores. So no production gateway meters with the file stores.
+  - The review prompt of the shared `implementation-review` skill counts a test that uses a hand-written fake store as a weak test. The shared `rust` skill says that integration tests can use real implementations.
+- **Problem:** The metering tests depend on hand-written stores that keep their own login, rotation, and revocation logic. Their assertions concern forwarding and usage delivery, but each change of the fake stores runs through them. No metering test runs with real store code.
+- **Impact if no action:** A change of the fake stores can change the metering results apart from any change of production code. The fake stores also need upkeep each time the store contract changes.
+- **Root question:** How can the gateway tests exercise metering with store dependencies whose behaviour is explicit and reliable?
+- **Options:**
+  - **A.** Use generated `unimock` mocks of the stores in the metering fixture, with explicit login and permission results. Keep the real gateway and the upstream transport. The integration tests need test-only access to the mocks, through an ungated `#[unimock]` attribute with `unimock` as a normal dependency, or through a Cargo feature. Either way, the crate then exports the mocks. The mocks also tie each test to the store calls of the gateway. Effort: Medium.
+  - **B.** Add a test-only way to build the gateway with the file stores and a recording usage sink. This adds a test-only entry point to the public API of the crate. The real stores can then serve other gateway fixtures too. It needs no credentials and no outside infrastructure, only temporary files. It checks real stores, but not the stores of an embedding server. Effort: Medium.
+    - The fixture writes a settings file to a temporary directory, as `gateway_settings` at `crates/runner-sidecar/tests/support/mod.rs:84` does.
+    - The login in that file needs the login ID that the turn tokens of the fixture carry. That ID is `LOGIN`, `fixture-login`, at `crates/runner-sidecar/tests/support/stores/mod.rs:28`. `api_key_logins` at `crates/runner-sidecar/tests/support/mod.rs:94` shows an API key login for Claude and for Codex.
+    - The ChatGPT endpoint needs a `kind = 'token'` login with `account_id` and a private `token_file`. `crates/runner-sidecar/tests/gateway/account_tests.rs:22` writes such a token file with `private_file` and `seed`. The settings at `:79` to `:92` of that file show the login.
+  - **C.** Change nothing. The metering tests use only the simplest path of the fake stores: one inserted login, and a revocation store that permits each token. The fake stores still need upkeep, and the review rules still count them as weak. Effort: Small.
+- **Left out:**
+  - A deployed backend with its own stores: it needs credentials and infrastructure to exercise the same boundary, and the local options keep the HTTP assertions.
+  - Unit tests in the crate with the private file stores: the shared `rust` skill forbids real disk IO in unit tests.
+- **Wider fix:** B. A shared fixture with the real stores removes the second store implementation from each integration test that can use it.
+- **Previous examples:** Commit `c5d56f8` of 2026-12-01 changed the hand-written login store to give one rotation right for each login. It also added separate model and GitHub records and a hook for a held save.
+- **Related:**
+  - `plans/follow-ups/record-live-usage-fixtures.md`: same code. Its new fixture tests use `assert_answer`, which builds the gateway through `MeteredGateway::start`. A change of how that fixture builds the gateway reaches those tests too. The two items do not conflict.
+  - `plans/follow-ups/shared-warning-callsite-caches-never.md`: same code. Its regression test can reuse `MeteredGateway::start`, which B can change. The two items do not conflict.
+- **Recommendation:** B. It runs the metering tests on real store code, as the shared rules prefer for integration tests, and it reuses the existing file setup.
+- **Action:** ask the user, because B adds a test-only entry point to the public API of the crate, and no requirement covers it.

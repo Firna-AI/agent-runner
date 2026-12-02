@@ -1,0 +1,63 @@
+# A warning without a subscriber can mute others
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 1, finding 3.
+- **Location:** `crates/runner-sidecar/src/warning.rs:44`, `Warning::log`, with the early return on a cached `never` at `:49`, and the static callsite and metadata at `:10` to `:20`. `crates/runner-sidecar/src/_tests_/tracing_capture.rs:13`, `IDLE_DISPATCH`, which `Capture::dispatcher` creates. `crates/runner-sidecar/src/lib.rs:29` to `:31`, the `#[cfg(test)]` module of `Capture`. `crates/runner-sidecar/src/oauth/_tests_/retry_tests.rs:24`, the test `a_failed_final_save_warns_once_and_releases_the_rotation_right`. `crates/runner-sidecar/tests/support/usage.rs:97`, `MeteredGateway::start`, and `:44`, `MemoryUsage::fail_next`, for the regression test.
+- **Reason:** The bug needs an embedding server with only thread-scoped subscribers, and neither the `agent-runner-sidecar` binary nor a server with a global subscriber meets it.
+
+- **Terms:**
+  - **Embedding server:** a backend that builds the gateway with `Gateway::new` and serves its router, in place of the `agent-runner-sidecar` binary.
+  - **Subscriber:** the `tracing` collector of events, set for the whole process with `set_global_default`, or for one thread or future with `set_default` or `with_subscriber`.
+  - **Dispatcher:** a `tracing::Dispatch`, the handle of one subscriber, which `Dispatch::new` adds to a list of dispatchers for the whole process.
+  - **Callsite:** the static record of one place in the code that logs, on which `tracing` caches an interest.
+  - **Interest:** the cached answer of a callsite, where `never` drops each event at once, `always` skips the `enabled` check, and `sometimes` asks `enabled` each time.
+- **Background:**
+  - The gateway logs eight fixed warning texts, such as "Could not record the usage of a model answer". Each text is a variant of `Warning` in `crates/runner-sidecar/src/warning.rs`.
+  - On 2026-12-02 the user chose that each gateway warning goes through one helper with a fixed text and no value. `crates/runner-sidecar/clippy.toml` bans the raw `tracing` event and span macros.
+  - The helper `Warning::log` cannot use `tracing::warn!`. Clippy 1.95 reports `disallowed_macros` at crate scope. In a probe, an `#[expect(clippy::disallowed_macros)]` on the helper stayed unfulfilled, and the lint still fired on the macro.
+  - So the helper builds its event by hand, with one static `DefaultCallsite` and `Metadata` at lines 10 to 20 and `Event::dispatch` at line 70. All eight texts share this one callsite.
+  - The helper copies the checks of `tracing::warn!`. At line 49 it returns when the cached interest is `never`. Unless the interest is `always`, it then asks the `enabled` method of the dispatcher of the logging thread.
+  - In tracing-core 0.1.36, a callsite gets its interest at its first use. While the process has at most one dispatcher, tracing-core asks only the default dispatcher of the thread that uses the callsite first. The code is `Rebuilder::JustOne`, which calls `dispatcher::get_default`.
+  - A thread with no subscriber has the default `NoSubscriber`, whose interest is `never`. The callsite then keeps `never` until the process creates another `Dispatch` or calls `tracing::callsite::rebuild_interest_cache`. `set_default` does not rebuild the cache.
+  - Upstream, tokio-rs/tracing issue 3611 reports this bug, and pull request 3614 fixes it. On 2026-12-02 both are open, and no release holds the fix. The workspace locks tracing 0.1.44 and tracing-core 0.1.36, the latest release.
+  - The test helper works around the bug. `Capture::dispatcher` in `crates/runner-sidecar/src/_tests_/tracing_capture.rs` creates a second, idle dispatcher once, `IDLE_DISPATCH`. With two dispatchers, tracing-core combines the answers of both. The shared callsite then caches `sometimes`, and each warning asks the subscriber of its own thread.
+  - The crate README says that an embedding server collects the warnings with its own subscriber. `docs/model-usage.md` requires one warning for each partial record and for each failed sink call. `docs/sidecar-stores.md`, "Shutdown", requires a warning when the last save of rotated credentials fails.
+  - The binary `agent-runner-sidecar` sets a global subscriber at `crates/runner-sidecar/src/main.rs:37` to `:41`.
+  - A related gap stays outside the root question. When the `log` feature of tracing is on and no `tracing` dispatcher was ever set, `tracing::warn!` sends its event to the `log` crate. The hand-built event of `Warning::log` has no such fallback, and no option here adds one. This crate does not turn on that feature, but another crate in the build of a server can.
+- **Problem:**
+  - With only thread-scoped subscribers, a first warning on a thread without a subscriber caches `never` on the shared callsite.
+  - `Warning::log` then returns at line 49 before dispatch on each thread that has a subscriber. One such first warning mutes all eight warnings.
+  - Evidence: without `IDLE_DISPATCH`, the test `oauth::retry_tests::a_failed_final_save_warns_once_and_releases_the_rotation_right` failed in 8 of 10 parallel runs of `cargo test --locked -p runner-sidecar --lib`. With it, the suite passed 10 of 10 runs.
+  - The failure was ``assertion `left == right` failed`` at `crates/runner-sidecar/src/oauth/_tests_/retry_tests.rs:40:5`, with `left: []` and `right: [(Level(Warn), Fields([("message", "Could not save rotated OAuth credentials before shutdown")]))]`.
+- **Impact if no action:** An embedding server with only thread-scoped subscribers can lose every gateway warning, such as a failed sink call or a failed last save. The loss lasts until the process creates another `Dispatch`.
+- **Root question:** How does a configured subscriber receive each gateway warning when a thread without a subscriber logs first?
+- **Options:**
+  - **A.** In `Warning::log`, skip the callsite registration while the dispatcher of the logging thread has no subscriber. Add an isolated regression test with one subscriber and a first warning from another thread. The early return on a cached `never` stays, so any other stale `never` still mutes the warnings. Effort: Medium.
+  - **B.** Decide the interest of each warning with the subscriber of the logging thread, not with the shared cache of tracing-core. `Warning::log` calls the public `Dispatch::register_callsite(&META)` of that subscriber at each warning, or keeps its answer in a table for each subscriber. It costs more than C at run time and in code. Effort: Medium.
+    - The docs of `Subscriber::register_callsite` let a subscriber do work there once for each callsite, such as storing field keys or allocating storage. A call at each warning repeats that work.
+    - A table for each subscriber needs a key, but `Dispatch` has no public identity. It implements neither `PartialEq` nor `Hash`.
+    - The table must also forget dropped subscribers. It must also clear an answer when a subscriber changes its filter and calls `rebuild_interest_cache`, because that call only updates the callsites that tracing-core knows.
+    - C needs none of this. It keeps the one cache of tracing-core, and adds only an `enabled` call while that cache holds `never`.
+  - **C.** In `Warning::log`, do not return early on a cached `never`. Keep the registration, so that subscribers still see the callsite, and keep the shortcut for `always`. In every other case, ask `dispatcher::get_default(|d| d.enabled(&META))`. Remove `IDLE_DISPATCH` from `tracing_capture.rs`. Add the regression test below. Cost: one more `enabled` call for each warning while the cache holds `never`. Effort: Medium.
+    - Put the test in a new file directly under `crates/runner-sidecar/tests/`, so that Cargo builds it as its own test binary. The cache and the list of dispatchers belong to the process, and a second `Dispatch` hides the bug.
+    - Build the capturing `Dispatch` first, because `Dispatch::new` rebuilds the cache of each callsite that exists. Make one request whose sink call fails before you install the `Dispatch`. Then install it with `set_default`. Make a second such request. Expect one captured warning.
+    - `Warning` is private to the crate, so reach a warning through the public gateway API. Build the gateway with `MeteredGateway::start` at `crates/runner-sidecar/tests/support/usage.rs:97`. Call `MemoryUsage::fail_next` at `:44` before each request, so that its sink call fails. Each failed call logs "Could not record the usage of a model answer".
+    - `failed_sink_call_preserves_the_answer_and_the_next_request` at `crates/runner-sidecar/tests/gateway/usage_tests.rs:125` shows these calls. Its helper `upstream` at `:264` belongs to that test binary, so the new test builds its own upstream `Router`. For example, use a fallback that answers with `tests/fixtures/usage/openai.json`.
+    - Use a current-thread runtime, so that the gateway jobs run on the test thread.
+    - `Capture` in `crates/runner-sidecar/src/_tests_/tracing_capture.rs` is `pub(crate)`, and its module exists only under `#[cfg(test)]` at `crates/runner-sidecar/src/lib.rs:29` to `:31`. So the integration test needs its own capture layer. For example, write a `tracing_subscriber` `Layer` that keeps the level and the message of each event, as `Capture` does.
+    - A new test binary that includes the whole `tests/support` module leaves most of its helpers unused, and Clippy with `-D warnings` then fails. Mark that `mod support;` line with `#[expect(dead_code, reason = "...")]`, or include only the modules that the test needs. `crates/runner-agents/tests/claude_long.rs:3` to `:4` shows a narrow include with `#[path]`. `tests/support/usage.rs` uses items of `tests/support/mod.rs` and `tests/support/stores/`, so a narrow include must bring those too.
+- **Left out:**
+  - One callsite for each warning: a first call on a thread without a subscriber still mutes that warning. `tracing::warn!` has the same early return.
+  - A fix in tracing-core: pull request 3614 is not merged or released, so the crate cannot use it now.
+  - A subscriber kept from `Gateway::new`: it ignores the subscriber of the logging thread, so a server cannot route warnings by thread or request.
+  - An idle dispatcher that the library creates, as the tests do: it changes the cached interest of every callsite in the server process. It also depends on an internal detail of tracing-core.
+  - A call of `tracing::callsite::rebuild_interest_cache` on a cached `never`: it takes the same path through the default of the calling thread. It also rebuilds every callsite of the process.
+- **Wider fix:** C. It changes the one helper that each warning uses, so a stale `never` cannot mute any warning, also a new one.
+- **Previous examples:** None found in this repository. Upstream, tokio-rs/tracing issue 2874, open since 2024-02-08, reports a close case. A `Dispatch` exists but is not installed yet, and an event caches `never`. The event stays silent after `with_default` installs the `Dispatch`.
+- **Related:**
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: linked cause. Gateway jobs run without the subscriber of the request, so a job is a likely first warning on a thread without a subscriber. That item carries the request context into jobs. This item stops a stale `never`. The fixes do not conflict.
+  - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same code. Its fix moves the warning `Warning::LoginRefreshFailed`, which goes through `Warning::log`. C changes only the inside of `Warning::log`, so the fixes do not conflict.
+  - `plans/follow-ups/metering-tests-use-handwritten-stores.md`: same code. The regression test of C can reuse `MeteredGateway::start`, and that item can change how this fixture builds the gateway. The fixes do not conflict.
+- **Recommendation:** C. It is the smallest change in the one shared helper, it works with tracing-core 0.1.36, and its test proves the bug in a fresh process.
+- **Action:** fix after merge, apply C, because the bug is Rare and the usual setup with a global subscriber does not meet it.

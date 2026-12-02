@@ -74,10 +74,13 @@ Each route is relative to its base in
 
 - An answer is complete when its final event, or its whole JSON value,
   arrived with its usage. Each other answer is partial.
-- The final event of a Claude stream is `message_stop`.
+- A Claude stream is complete when the gateway reads the usage of
+  `message_start` and a later `message_delta`, then reads `message_stop`.
 - The final event of a Codex stream is `response.completed`,
   `response.incomplete`, or `response.failed`. A Codex stream is complete
-  only when that event holds the usage.
+  when that event holds the usage.
+- A streamed answer is complete only when the gateway could read each
+  data event.
 - These are examples of a partial answer:
   - The answer ended early.
   - The agent closed the connection.
@@ -99,9 +102,13 @@ Each route is relative to its base in
 - The gateway passes every byte of the answer on unchanged and at once.
 - The reader keeps no copy of the answer beyond its own small state.
 - The reader keeps at most 16 KiB of the JSON text of a usage object,
-  and 256 bytes of the JSON text of a model name with its quotes. A larger value counts as unread, and the record is
-  partial. Reason: the final Codex event repeats the whole answer, so a
-  reader without a limit would keep a copy of it.
+  and 256 bytes of the JSON text of a model name with its quotes. A
+  larger value counts as unread, and the record is partial. Reason: the
+  final Codex event repeats the whole answer, so a reader without a
+  limit would keep a copy of it.
+- The reader follows at most 64 nested levels of a JSON value. A deeper
+  value counts as unread. The reader continues after that value and
+  marks the record partial.
 - The reader writes no body and no header value to a log.
 - Without a sink, the gateway does not read the answer.
 

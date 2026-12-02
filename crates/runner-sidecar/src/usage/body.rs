@@ -24,6 +24,7 @@ pub(crate) struct MeteredBody {
 struct Report {
     sink: Arc<dyn UsageSink>,
     tracker: TaskTracker,
+    runtime: Handle,
     answer: Answer,
     record: ModelUsage,
 }
@@ -37,11 +38,15 @@ impl MeteredBody {
         sink: Arc<dyn UsageSink>,
         tracker: TaskTracker,
     ) -> Body {
+        let Ok(runtime) = Handle::try_current() else {
+            return inner;
+        };
         Body::new(Self {
             inner,
             report: Some(Report {
                 sink,
                 tracker,
+                runtime,
                 answer: Answer::new(claims.agent, headers),
                 record: ModelUsage::new(
                     claims.turn_id.clone(),
@@ -56,6 +61,7 @@ impl MeteredBody {
         let Some(Report {
             sink,
             tracker,
+            runtime,
             answer,
             mut record,
         }) = self.report.take()
@@ -63,12 +69,8 @@ impl MeteredBody {
             return;
         };
         answer.finish(&mut record, ended);
-        let Ok(runtime) = Handle::try_current() else {
-            tracing::warn!("Could not record the usage of a model answer without a runtime");
-            return;
-        };
         if record.partial {
-            tracing::warn!("A model answer ended before its usage was complete");
+            tracing::warn!("Could not read the complete usage of a model answer");
         }
         tracker.spawn_on(
             async move {

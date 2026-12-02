@@ -46,7 +46,9 @@ pub(super) struct Value {
     pub(super) message: Payload,
     /// Fields in the top-level response object.
     pub(super) response: Payload,
-    /// Whether a selected value exceeded its capture limit.
+    /// Usage from all selected paths, merged in the order it was read.
+    pub(super) usage: Option<TokenUsage>,
+    /// Whether the value exceeded a capture or nesting limit.
     pub(super) over_limit: bool,
 }
 
@@ -119,6 +121,7 @@ impl Value {
                 if let Some((counts, malformed)) = wire::counts(bytes, agent) {
                     payload.usage.get_or_insert_default().update(counts);
                     payload.bad_usage |= malformed;
+                    self.usage.get_or_insert_default().update(counts);
                 } else {
                     payload.bad_usage = true;
                 }

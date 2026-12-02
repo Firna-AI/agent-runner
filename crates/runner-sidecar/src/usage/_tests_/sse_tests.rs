@@ -26,6 +26,10 @@ fn joins_data_lines_and_dispatches_events_across_every_split() {
                 }),
                 ..Payload::default()
             },
+            usage: Some(TokenUsage {
+                output: Some(9),
+                ..TokenUsage::default()
+            }),
             ..Value::default()
         },
         Value {

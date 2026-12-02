@@ -5,7 +5,7 @@ use runner_protocol::turns::Agent;
 
 use crate::account;
 
-use super::fields::{Event, Payload, Value};
+use super::fields::{Event, Value};
 use super::json::JsonReader;
 use super::sse::SseReader;
 use super::{ModelUsage, TokenUsage};
@@ -27,8 +27,17 @@ enum Reader {
 struct Summary {
     model: Option<String>,
     tokens: Option<TokenUsage>,
+    claude: ClaudePhase,
     finished: bool,
     malformed: bool,
+}
+
+#[derive(Default)]
+enum ClaudePhase {
+    #[default]
+    Start,
+    Delta,
+    Stop,
 }
 
 impl Answer {
@@ -75,8 +84,9 @@ impl Answer {
         if let Reader::Json(reader) = self.reader {
             let value = reader.finish();
             self.summary.finished = value.valid;
-            self.summary.malformed = value.over_limit;
-            self.summary.add(value.root);
+            self.summary.malformed = value.over_limit || value.root.bad_usage;
+            self.summary.tokens = value.root.usage;
+            self.summary.model = value.root.model;
         }
         record.model = self.summary.model;
         record.tokens = self.summary.tokens.unwrap_or_default();
@@ -89,40 +99,36 @@ impl Answer {
 
 impl Summary {
     fn event(&mut self, agent: Agent, value: Value) {
-        self.malformed |= value.over_limit;
+        self.malformed |= !value.valid
+            || value.over_limit
+            || value.root.bad_usage
+            || value.message.bad_usage
+            || value.response.bad_usage;
+        let has_usage = value.usage.is_some();
+        if let Some(counts) = value.usage {
+            self.tokens.get_or_insert_default().update(counts);
+        }
         match (agent, value.event) {
             (Agent::Claude, Some(Event::MessageStart)) => {
-                self.malformed |= !value.valid;
-                self.add(value.message);
+                if has_usage && matches!(self.claude, ClaudePhase::Start) {
+                    self.claude = ClaudePhase::Delta;
+                }
+                self.add_model(value.message.model);
             }
-            (Agent::Claude, Some(Event::MessageDelta)) => {
-                self.malformed |= !value.valid;
-                self.add_usage(&value.root);
+            (Agent::Claude, Some(Event::MessageDelta))
+                if has_usage && matches!(self.claude, ClaudePhase::Delta) =>
+            {
+                self.claude = ClaudePhase::Stop;
             }
-            (Agent::Claude, Some(Event::MessageStop)) => self.finished |= value.valid,
+            (Agent::Claude, Some(Event::MessageStop)) => {
+                self.finished |= matches!(self.claude, ClaudePhase::Stop);
+            }
             (Agent::Claude, Some(Event::Error)) => self.malformed = true,
-            (Agent::Codex, Some(Event::ResponseModel)) => {
-                self.malformed |= !value.valid;
+            (Agent::Codex, Some(event @ (Event::ResponseModel | Event::ResponseTerminal))) => {
+                self.finished |= event == Event::ResponseTerminal && has_usage;
                 self.add_model(value.response.model);
             }
-            (Agent::Codex, Some(Event::ResponseTerminal)) => {
-                self.finished |= value.valid && value.response.usage.is_some();
-                self.malformed |= !value.valid;
-                self.add(value.response);
-            }
             _ => {}
-        }
-    }
-
-    fn add(&mut self, payload: Payload) {
-        self.add_usage(&payload);
-        self.add_model(payload.model);
-    }
-
-    fn add_usage(&mut self, payload: &Payload) {
-        self.malformed |= payload.bad_usage;
-        if let Some(counts) = payload.usage {
-            self.tokens.get_or_insert_default().update(counts);
         }
     }
 

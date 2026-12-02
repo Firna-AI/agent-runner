@@ -1,4 +1,4 @@
-//! Validate JSON scalar tokens a byte at a time.
+//! Scan JSON scalar tokens and values that exceed the nesting limit.
 
 /// The effect of adding a byte to a scalar token.
 pub(super) enum Scan {
@@ -63,6 +63,54 @@ impl Token {
     /// A number needs no delimiter when the input ends.
     pub(super) fn complete_at_end(&self) -> bool {
         matches!(self.0, Scalar::Number(number) if number.complete())
+    }
+}
+
+/// Skip a value past the nesting limit using only its bracket count and string state.
+pub(super) struct DeepValue {
+    brackets: u64,
+    text: DeepText,
+}
+
+#[derive(Clone, Copy)]
+enum DeepText {
+    Outside,
+    Quoted,
+    Escape,
+}
+
+impl DeepValue {
+    /// Start skipping after the opening bracket.
+    pub(super) fn new() -> Self {
+        Self {
+            brackets: 1,
+            text: DeepText::Outside,
+        }
+    }
+
+    /// Count brackets outside strings until the skipped value closes.
+    pub(super) fn scan(&mut self, byte: u8) -> Scan {
+        self.text = match (self.text, byte) {
+            (DeepText::Outside, b'{' | b'[') => {
+                let Some(brackets) = self.brackets.checked_add(1) else {
+                    return Scan::Invalid;
+                };
+                self.brackets = brackets;
+                DeepText::Outside
+            }
+            (DeepText::Outside, b'}' | b']') => {
+                self.brackets -= 1;
+                if self.brackets == 0 {
+                    return Scan::End;
+                }
+                DeepText::Outside
+            }
+            (DeepText::Outside, b'"') | (DeepText::Escape, _) => DeepText::Quoted,
+            (DeepText::Quoted, b'"') => DeepText::Outside,
+            (DeepText::Quoted, b'\\') => DeepText::Escape,
+            (text, _) => text,
+        };
+        Scan::More
     }
 }
 

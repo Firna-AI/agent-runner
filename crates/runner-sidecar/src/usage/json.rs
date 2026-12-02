@@ -3,8 +3,9 @@
 use runner_protocol::turns::Agent;
 
 use super::fields::{Path, Scope, Value};
-use super::json_lex::{Scan, Token};
+use super::json_lex::{DeepValue, Scan, Token};
 
+const MAX_DEPTH: usize = 64;
 const USAGE_CAP: usize = 16_384;
 const STRING_CAP: usize = 256;
 /// Eight ASCII characters could each use a six-byte escape, plus the quotes.
@@ -13,7 +14,9 @@ const KEY_CAP: usize = 50;
 /// A JSON reader that retains bounded captures and a stack of container kinds.
 pub(super) struct JsonReader {
     agent: Agent,
-    containers: Vec<Container>,
+    containers: [Container; MAX_DEPTH],
+    depth: usize,
+    deep_value: Option<DeepValue>,
     position: Position,
     token: Option<Token>,
     key: Vec<u8>,
@@ -50,7 +53,9 @@ impl JsonReader {
     pub(super) fn new(agent: Agent) -> Self {
         Self {
             agent,
-            containers: Vec::new(),
+            containers: [Container::Array; MAX_DEPTH],
+            depth: 0,
+            deep_value: None,
             position: Position::Value(Path::Object(Scope::Root)),
             token: None,
             key: Vec::new(),
@@ -81,13 +86,20 @@ impl JsonReader {
     /// Return complete captures, even if the rest of the input was invalid.
     pub(super) fn finish(mut self) -> Value {
         self.selected.valid = !self.invalid
-            && self.containers.is_empty()
+            && self.depth == 0
             && matches!(self.position, Position::AfterValue)
             && self.token.as_ref().is_none_or(Token::complete_at_end);
         self.selected
     }
 
     fn read_byte(&mut self, byte: u8) -> bool {
+        if let Some(value) = &mut self.deep_value {
+            let scan = value.scan(byte);
+            if matches!(scan, Scan::End) {
+                self.deep_value = None;
+            }
+            return !matches!(scan, Scan::Invalid);
+        }
         if let Some(token) = &mut self.token {
             let scan = token.scan(byte);
             self.push_key(byte);
@@ -118,7 +130,7 @@ impl JsonReader {
     }
 
     fn start_key(&mut self) {
-        if matches!(self.containers.last(), Some(Container::Object(Some(_)))) {
+        if matches!(self.current_container(), Some(Container::Object(Some(_)))) {
             self.key.push(b'"');
         }
         self.token = Some(Token::string());
@@ -134,7 +146,7 @@ impl JsonReader {
 
     fn end_token(&mut self) {
         if matches!(self.position, Position::Key | Position::KeyOrClose) {
-            let path = match self.containers.last() {
+            let path = match self.current_container() {
                 Some(Container::Object(Some(scope))) if !self.key.is_empty() => {
                     scope.key(&self.key)
                 }
@@ -156,13 +168,9 @@ impl JsonReader {
                     Path::Object(scope) => Some(scope),
                     _ => None,
                 };
-                self.containers.push(Container::Object(scope));
-                self.position = Position::KeyOrClose;
+                self.open(Container::Object(scope), Position::KeyOrClose);
             }
-            b'[' => {
-                self.containers.push(Container::Array);
-                self.position = Position::ValueOrClose;
-            }
+            b'[' => self.open(Container::Array, Position::ValueOrClose),
             _ => {
                 self.token = Token::start(byte);
                 return self.token.is_some();
@@ -172,7 +180,7 @@ impl JsonReader {
     }
 
     fn after_value(&mut self, byte: u8) -> bool {
-        match (self.containers.last(), byte) {
+        match (self.current_container(), byte) {
             (Some(Container::Object(_)), b'}') | (Some(Container::Array), b']') => self.close(),
             (Some(Container::Object(_)), b',') => self.position = Position::Key,
             (Some(Container::Array), b',') => self.position = Position::Value(Path::Skip),
@@ -182,9 +190,25 @@ impl JsonReader {
     }
 
     fn close(&mut self) {
-        self.containers.pop();
+        self.depth -= 1;
         self.position = Position::AfterValue;
         self.end_capture();
+    }
+
+    fn current_container(&self) -> Option<Container> {
+        self.containers[..self.depth].last().copied()
+    }
+
+    fn open(&mut self, container: Container, position: Position) {
+        if let Some(slot) = self.containers.get_mut(self.depth) {
+            *slot = container;
+            self.depth += 1;
+            self.position = position;
+        } else {
+            self.selected.over_limit = true;
+            self.capture = None;
+            self.deep_value = Some(DeepValue::new());
+        }
     }
 
     fn start_capture(&mut self, path: Path, byte: u8) {
@@ -199,7 +223,7 @@ impl JsonReader {
         };
         self.capture = Some(Capture {
             path,
-            depth: self.containers.len(),
+            depth: self.depth,
             cap,
             bytes: vec![byte],
         });
@@ -209,7 +233,7 @@ impl JsonReader {
         if self
             .capture
             .as_ref()
-            .is_some_and(|capture| capture.depth == self.containers.len())
+            .is_some_and(|capture| capture.depth == self.depth)
             && let Some(capture) = self.capture.take()
         {
             self.selected

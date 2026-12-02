@@ -86,6 +86,23 @@ Design calls, all mine, 2026-12-02:
   Reason: this workspace holds no provider login to record live streams.
   A follow-up item records the live recording.
 
+Design calls from review round 1, all mine, 2026-12-02. Each applies the
+option that its finding check recommended:
+
+- Finding 1: the body takes the runtime handle when the gateway wraps it,
+  so a body that ends or drops on a thread outside the runtime still
+  reports.
+- Finding 2: the JSON reader follows at most 64 nested levels. A deeper
+  value is skipped by a bracket counter, the reader reads on, and the
+  record is partial. The model usage doc states the limit.
+- Findings 3 and 4: the counts of every event merge by their path. A
+  Claude stream is complete only after the usage of `message_start` and
+  of a `message_delta`, then `message_stop`. A streamed answer is
+  complete only when each data event could be read, for both agents. This
+  replaces the completeness call above. The model usage doc states it.
+- Finding 6: the partial warning says "Could not read the complete usage
+  of a model answer", because a whole answer can also be unreadable.
+
 Contract owners:
 
 - [Model usage](../docs/model-usage.md), new.

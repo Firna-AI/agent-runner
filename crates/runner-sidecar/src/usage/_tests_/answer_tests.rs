@@ -6,6 +6,40 @@ use runner_protocol::turns::Agent;
 
 use super::{Answer, ModelUsage, TokenUsage};
 
+const CLAUDE_START: &str =
+    "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n\n";
+const CLAUDE_STOP: &str = "data: {\"type\":\"message_stop\"}\n\n";
+const CODEX_PROGRESS: &str =
+    "data: {\"type\":\"response.in_progress\",\"response\":{\"usage\":{\"input_tokens\":19}}}\n\n";
+
+#[test]
+fn reads_usage_after_deep_output_within_a_fixed_nesting_limit() {
+    for (arrays, partial) in [(63, false), (64, true), (10_000, true)] {
+        let fixture = format!(
+            r#"{{"ignored":{}0{},"usage":{{"input_tokens":7}}}}"#,
+            "[".repeat(arrays),
+            "]".repeat(arrays),
+        );
+        let result = read(
+            Agent::Claude,
+            "application/json",
+            "identity",
+            fixture.as_bytes(),
+        );
+        assert_eq!(
+            (result.tokens, result.partial),
+            (
+                TokenUsage {
+                    input: Some(7),
+                    ..TokenUsage::default()
+                },
+                partial
+            ),
+            "{arrays} arrays within the root object"
+        );
+    }
+}
+
 #[test]
 fn unreadable_content_reports_an_empty_partial_record() {
     let bytes = br#"{"model":"example","usage":{"input_tokens":7}}"#;
@@ -50,6 +84,7 @@ fn malformed_usage_keeps_readable_counts_and_marks_the_answer_partial() {
 #[test]
 fn claude_error_marks_the_stream_partial_even_with_a_stop_event() {
     let bytes = b"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n\n\
+        data: {\"type\":\"message_delta\",\"usage\":{}}\n\n\
         data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Busy\"}}\n\n\
         data: {\"type\":\"message_stop\"}\n\n";
     let result = read(Agent::Claude, "text/event-stream", "identity", bytes);
@@ -106,6 +141,99 @@ fn failed_codex_event_requires_usage_and_keeps_the_latest_reported_model() {
             "{usage}"
         );
     }
+}
+
+#[test]
+fn claude_delta_malformed_before_its_type_preserves_start_usage() {
+    let result = read_events(
+        Agent::Claude,
+        &[
+            CLAUDE_START,
+            "data: {\"type\":\"message_delta\",\"usage\":{}}\n\n",
+            "event: message_delta\ndata: {\"invalid\":,\"type\":\"message_delta\"}\n\n",
+            CLAUDE_STOP,
+        ],
+    );
+    assert_partial_counts(result, Some(7), None);
+}
+
+#[test]
+fn claude_stop_without_a_delta_preserves_start_usage_as_partial() {
+    let result = read_events(Agent::Claude, &[CLAUDE_START, CLAUDE_STOP]);
+    assert_partial_counts(result, Some(7), None);
+}
+
+#[test]
+fn claude_stop_without_start_usage_preserves_delta_usage_as_partial() {
+    let result = read_events(
+        Agent::Claude,
+        &[
+            "data: {\"type\":\"message_start\",\"message\":{\"model\":\"example\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n",
+            CLAUDE_STOP,
+        ],
+    );
+    assert_partial_counts(result, None, Some(5));
+}
+
+#[test]
+fn codex_keeps_progress_usage_when_failed_event_has_no_usage() {
+    let result = read_events(
+        Agent::Codex,
+        &[
+            CODEX_PROGRESS,
+            "data: {\"type\":\"response.failed\",\"response\":{\"usage\":null}}\n\n",
+        ],
+    );
+    assert_partial_counts(result, Some(19), None);
+}
+
+#[test]
+fn codex_keeps_progress_usage_when_the_stream_ends_before_a_terminal_event() {
+    let result = read_events(Agent::Codex, &[CODEX_PROGRESS]);
+    assert_partial_counts(result, Some(19), None);
+}
+
+#[test]
+fn codex_marks_terminal_usage_partial_after_an_undecodable_progress_event() {
+    let result = read_events(
+        Agent::Codex,
+        &[
+            "event: response.in_progress\ndata: {\"invalid\":,\"type\":\"response.in_progress\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":19}}}\n\n",
+        ],
+    );
+    assert_partial_counts(result, Some(19), None);
+}
+
+#[test]
+fn unrecognized_events_merge_usage_from_each_path_in_wire_order() {
+    let result = read_events(
+        Agent::Codex,
+        &[
+            "data: {\"type\":\"unrecognized\",\"response\":{\"usage\":{\"input_tokens\":9,\"output_tokens\":2}},\
+          \"message\":{\"usage\":{\"input_tokens\":8}},\"usage\":{\"input_tokens\":7}}\n\n",
+        ],
+    );
+    assert_partial_counts(result, Some(7), Some(2));
+}
+
+fn read_events(agent: Agent, events: &[&str]) -> ModelUsage {
+    read(
+        agent,
+        "text/event-stream",
+        "identity",
+        events.concat().as_bytes(),
+    )
+}
+
+fn assert_partial_counts(record: ModelUsage, input: Option<u64>, output: Option<u64>) {
+    let tokens = TokenUsage {
+        input,
+        output,
+        ..TokenUsage::default()
+    };
+    assert_eq!((record.tokens, record.partial), (tokens, true));
 }
 
 fn read(agent: Agent, media: &'static str, encoding: &'static str, bytes: &[u8]) -> ModelUsage {

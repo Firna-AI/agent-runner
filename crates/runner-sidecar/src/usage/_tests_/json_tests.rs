@@ -43,6 +43,11 @@ fn reads_selected_json_paths_across_every_split() {
             }),
             bad_usage: false,
         },
+        usage: Some(TokenUsage {
+            input: Some(8),
+            output: Some(3),
+            ..TokenUsage::default()
+        }),
         over_limit: false,
     };
     assert_eq!(read(fixture.chunks(1)), expected, "one byte per chunk");
@@ -71,6 +76,7 @@ fn skips_oversize_captures_and_keeps_other_fields() {
                 usage: Some(TokenUsage::default()),
                 bad_usage: false,
             },
+            usage: Some(TokenUsage::default()),
             over_limit: true,
             ..Value::default()
         }
@@ -98,11 +104,59 @@ fn requires_a_whole_valid_json_value_and_preserves_parsed_fields() {
                     }),
                     ..Payload::default()
                 },
+                usage: Some(TokenUsage {
+                    input: Some(7),
+                    ..TokenUsage::default()
+                }),
                 ..Value::default()
             },
             "{tail}",
         );
     }
+}
+
+#[test]
+fn ignores_brackets_inside_strings_when_skipping_a_deep_value() {
+    let fixture = [
+        br#"{"ignored":"#.as_slice(),
+        &b"[".repeat(64),
+        br#""] } \" ] \\ [ {""#,
+        &b"]".repeat(64),
+        br#","usage":{"input_tokens":7}}"#,
+    ]
+    .concat();
+    let value = read(fixture.chunks(1));
+    assert_eq!(
+        (value.valid, value.over_limit, value.root.usage),
+        (
+            true,
+            true,
+            Some(TokenUsage {
+                input: Some(7),
+                ..TokenUsage::default()
+            }),
+        )
+    );
+}
+
+#[test]
+fn a_cut_inside_a_deep_value_keeps_usage_already_read() {
+    let value = read([
+        br#"{"usage":{"input_tokens":7},"ignored":"#.as_slice(),
+        &b"[".repeat(10_000),
+        b"{\"incomplete\":",
+    ]);
+    assert_eq!(
+        (value.valid, value.over_limit, value.root.usage),
+        (
+            false,
+            true,
+            Some(TokenUsage {
+                input: Some(7),
+                ..TokenUsage::default()
+            }),
+        )
+    );
 }
 
 fn read<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> Value {

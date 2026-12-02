@@ -12,6 +12,7 @@ These docs hold the requirements:
   steering, app notes, and the agents.
 - [Credential sidecar](credential-sidecar.md): the turn token and the
   gateway. [Sidecar stores](sidecar-stores.md) gives the logins and stores.
+  [Model usage](model-usage.md) gives the usage records of the gateway.
 - [Secrets](secrets.md): approved runs with secret values, backend tools,
   and the output filter.
 - [Files and stats](files-and-stats.md): the roots, the file reports, the
@@ -125,6 +126,9 @@ These rules hold at the boundaries:
    gateway with the turn token. The gateway checks the token and asks the
    revocation store whether the token can start a request. It reads the
    real login from the login store, adds it, and streams the answer back.
+   When a backend that serves the gateway gives it a usage sink, the
+   gateway reports the provider usage of the answers of the
+   [metered routes](model-usage.md#metered-routes) to that sink.
 3. **Secret runs and backend tools.** The agent calls a tool of the
    `agent-runner mcp` server. The server asks the runner over a private
    socket. The runner sends `secret.request` or `tool.call` to the

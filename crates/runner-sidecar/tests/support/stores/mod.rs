@@ -17,6 +17,7 @@ use runner_protocol::wire::Timestamp;
 use runner_sidecar::logins::{GitHubLogin, ModelCredential, ModelLogin, Tokens};
 use runner_sidecar::revocation::RevocationStore;
 use runner_sidecar::token::{Claims, sign};
+use runner_sidecar::usage::UsageSink;
 use runner_sidecar::{Gateway, GatewaySettings};
 
 use super::{FUTURE, OPENAI_KEY, Server, signing_key};
@@ -28,10 +29,20 @@ pub const LOGIN: &str = "fixture-login";
 const KID: &str = "fixture";
 
 pub fn embedded(logins: Arc<MemoryLogins>, revocations: Arc<dyn RevocationStore>) -> Gateway {
+    embedded_with_usage(logins, revocations, None)
+}
+
+/// Build an embedded gateway with the given usage sink.
+pub fn embedded_with_usage(
+    logins: Arc<MemoryLogins>,
+    revocations: Arc<dyn RevocationStore>,
+    usage: Option<Arc<dyn UsageSink>>,
+) -> Gateway {
     Gateway::new(GatewaySettings {
         keys: BTreeMap::from([(KID.to_owned(), signing_key().verifying_key())]),
         logins,
         revocations,
+        usage,
     })
     .unwrap()
 }

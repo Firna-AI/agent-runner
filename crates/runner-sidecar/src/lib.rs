@@ -23,5 +23,10 @@ mod settings;
 mod storage;
 pub mod token;
 mod upload;
+pub mod usage;
+
+#[cfg(test)]
+#[path = "_tests_/tracing_capture.rs"]
+mod tracing_capture;
 
 pub use self::gateway::{Gateway, GatewaySettings};

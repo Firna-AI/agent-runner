@@ -13,10 +13,12 @@ use crate::redaction::Mask;
 use crate::refusal::Refusal;
 use crate::route::Route;
 use crate::server::{SelectedModelLogin, State};
+use crate::token::Claims;
+use crate::usage::MeteredBody;
 
 pub(crate) async fn forward(
     state: &State,
-    login_id: &str,
+    claims: &Claims,
     login: SelectedModelLogin,
     route: Route,
     query: Option<&str>,
@@ -28,7 +30,7 @@ pub(crate) async fn forward(
     let mut proxy = Proxy {
         state,
         login,
-        login_id,
+        claims,
         headers,
         renewed: false,
     };
@@ -65,7 +67,7 @@ pub(crate) async fn forward(
 struct Proxy<'a> {
     state: &'a State,
     login: ModelLogin,
-    login_id: &'a str,
+    claims: &'a Claims,
     headers: &'a HeaderMap,
     renewed: bool,
 }
@@ -98,14 +100,15 @@ impl Proxy<'_> {
                 return Ok(answer);
             }
         }
+        let login_id = &self.claims.login_id;
         if self.renewed {
-            self.state.oauth.reject(self.login_id, &self.login).await;
+            self.state.oauth.reject(login_id, &self.login).await;
             return Err(Refusal::Upstream);
         }
         self.renewed = true;
         self.login = self
             .state
-            .select_oauth(self.login_id, &self.login, route, true)
+            .select_oauth(login_id, &self.login, route, true)
             .await?;
         if !may_replay {
             return Err(Refusal::Upstream);
@@ -114,7 +117,7 @@ impl Proxy<'_> {
             .call(method, url, Bytes::new(), routing_override)
             .await?;
         if answer.status() == StatusCode::UNAUTHORIZED {
-            self.state.oauth.reject(self.login_id, &self.login).await;
+            self.state.oauth.reject(login_id, &self.login).await;
             return Err(Refusal::Upstream);
         }
         Ok(answer)
@@ -140,8 +143,21 @@ impl Proxy<'_> {
             return Err(Refusal::Upstream);
         }
         let mask = Mask::new(&self.login)?;
-        parts.headers = headers::downstream(&parts.headers, route.chatgpt(), &mask);
-        let body = if success { body } else { mask.body(body) };
+        let downstream = headers::downstream(&parts.headers, route.chatgpt(), &mask);
+        let body = if !success {
+            mask.body(body)
+        } else if let Some(sink) = self.state.usage.as_ref().filter(|_| route.metered()) {
+            MeteredBody::wrap(
+                body,
+                &parts.headers,
+                self.claims,
+                sink.clone(),
+                self.state.jobs.tracker.clone(),
+            )
+        } else {
+            body
+        };
+        parts.headers = downstream;
         Ok(Response::from_parts(parts, body))
     }
 }

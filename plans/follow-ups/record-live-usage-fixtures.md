@@ -1,0 +1,32 @@
+# Record live usage fixtures
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Post-merge task.
+- **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-sink-n7bg`, the post-merge task of the model usage sink plan.
+- **Location:** `crates/runner-sidecar/tests/fixtures/usage/`, the five hand-written fixtures `claude.sse`, `claude.json`, `openai.sse`, `openai.json`, and `chatgpt.sse`. `crates/runner-sidecar/tests/gateway/usage_tests.rs:18` to `:22`, the fixture constants, `:206`, `expected`, and `:246`, `assert_answer`. `crates/runner-sidecar/tests/support/usage.rs:71`, `Endpoint`, and `:83`, `MeteredGateway`.
+- **Reason:** The workspace that built the usage sink held no provider login, so nobody could record a live stream before the merge.
+
+- **Terms:**
+  - **Usage reader:** the gateway code in `crates/runner-sidecar/src/usage/` that reads the provider usage from a model answer as it passes.
+  - **Metered route:** a model route whose answers give usage records: Claude `POST /v1/messages`, Codex `POST /responses` with an API key, and the ChatGPT `POST /backend-api/codex/responses`.
+- **Background:**
+  - The tests of the usage reader use five fixtures written by hand from the published wire formats of Anthropic and OpenAI. A real stream can hold fields, event orders, or line ends that the published examples do not show.
+  - Each fixture test in `usage_tests.rs` expects the exact model and counts of its fixture.
+  - Four fixtures hold a case on purpose that a short request does not give. `chatgpt.sse` ends with `response.incomplete`. `claude.json` has no cache counts. `openai.sse` repeats an output of about 17 KB in five events, and the reader must find the usage after it. `claude.sse` holds a 1-hour cache write.
+  - A Claude stream reports usage twice, in `message_start` and in `message_delta`. The record keeps the last value of each count, as `docs/model-usage.md`, "The token counts", says. A Codex stream reports its counts in its final event.
+- **Task:**
+  - With a real login on a trusted machine, send one short request on each metered route, streamed. On the Claude route and the OpenAI API key route, also send one as JSON.
+  - Send each request to the provider, or through `agent-runner-sidecar`, which passes the answer body on unchanged. `docs/credential-sidecar.md`, "Gateway routes", gives the provider base of each route.
+  - A request straight to the provider sends `Accept-Encoding: identity`, as the gateway does at `crates/runner-sidecar/src/headers.rs:140` to `:143`. The usage reader cannot read an encoded answer.
+  - A request through the sidecar needs a turn token that `runner_sidecar::token::sign` signs with a key of the sidecar settings. A Claude request through the sidecar also needs the markers of the `claude` program: the item `claude-code-20250219` in `anthropic-beta`, and a `User-Agent` that starts with `claude-cli/`.
+  - A ChatGPT request needs the account step that the gateway does at `crates/runner-sidecar/src/proxy.rs:39` to `:60`. The step reads `GET /backend-api/wham/accounts/check`. It then sends the request to the `workspace_backend_origin` of the account, with `chatgpt-account-id`. Send the ChatGPT request through the sidecar, which does this step.
+  - Save each raw answer body. Remove each value that names an account, an organization, or a request ID.
+  - Add each body as a new fixture beside the hand-written ones. Keep the hand-written fixtures for their cases.
+  - Add a test for each new fixture with `assert_answer`, as the other fixture tests do. Take its expected record from the body: the model, and the last value of each count.
+- **Impact if no action:** A difference between the published format and a real stream can give partial or wrong records that no test shows.
+- **Needs:** A Claude login, an OpenAI API key, and a ChatGPT sign-in on a trusted machine, outside any test. The unit tests must stay free of logins and network calls.
+- **Related:**
+  - `plans/follow-ups/live-sidecar-turns-unverified.md`: same needs. Both tasks need real logins on a trusted machine and a running `agent-runner-sidecar`, so one session can do both.
+  - `plans/follow-ups/usage-records-miss-price-inputs.md`: same reader and fixtures. After its option D or E, the fixtures also need answers that hold the new price inputs, such as a web search, and the tests need the new fields.
+  - `plans/follow-ups/cut-model-answers-undercount-usage.md`: same test file. This session holds real logins, so it is a chance to check whether OpenAI stops a cut stream. The answer sets the cost of option C of that item for Codex.
+- **Done when:** Each metered route has a recorded fixture with its own test, streamed, and the Claude and OpenAI API key routes also as JSON. Each test expects the record that its recorded body gives, and the usage tests pass.

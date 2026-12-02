@@ -1,15 +1,12 @@
 //! A pending credential save releases its rotation right on each terminal path.
 
-use std::fmt::Debug;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use runner_protocol::wire::Timestamp;
 use tokio::sync::oneshot;
-use tracing::field::{Field, Visit};
-use tracing::{Event, Level, Subscriber};
-use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
+use tracing::Level;
 use unimock::{MockFn as _, Unimock, matching};
 
 use crate::clock::ClockMock;
@@ -17,6 +14,7 @@ use crate::jobs::Jobs;
 use crate::logins::{
     LoginId, LoginStoreError, LoginStoreMock, ModelLogin, TokenLock, TokenLockMock, Tokens,
 };
+use crate::tracing_capture::{Capture, Fields};
 
 use super::provider::RefreshMock;
 use super::rotation_tests::{login, tokens};
@@ -25,11 +23,10 @@ use super::{OAuth, SelectError};
 #[tokio::test(start_paused = true)]
 async fn a_failed_final_save_warns_once_and_releases_the_rotation_right() {
     let capture = Capture::default();
-    let _subscriber =
-        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let _subscriber = capture.install();
     let mut retry = Retry::new(LoginStoreError::Unavailable);
     retry.fail_first_save().await;
-    capture.0.lock().unwrap().clear();
+    capture.events().clear();
 
     let finished = tokio::time::timeout(Duration::from_secs(10), retry.jobs.finish()).await;
     assert!(
@@ -39,7 +36,7 @@ async fn a_failed_final_save_warns_once_and_releases_the_rotation_right() {
     assert_eq!(retry.attempts.load(Ordering::Relaxed), 2);
     assert_eq!(retry.released.try_recv(), Ok(()));
 
-    let warnings = capture.0.lock().unwrap();
+    let warnings = capture.events();
     assert_eq!(
         warnings.as_slice(),
         [(
@@ -190,28 +187,5 @@ impl Drop for WatchedLock {
         if let Some(release) = self.release.take() {
             let _ = release.send(());
         }
-    }
-}
-
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<(Level, Fields)>>>);
-
-impl<S: Subscriber> Layer<S> for Capture {
-    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-        let mut fields = Fields::default();
-        event.record(&mut fields);
-        self.0
-            .lock()
-            .unwrap()
-            .push((*event.metadata().level(), fields));
-    }
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Fields(Vec<(String, String)>);
-
-impl Visit for Fields {
-    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-        self.0.push((field.name().to_owned(), format!("{value:?}")));
     }
 }

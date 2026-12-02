@@ -67,6 +67,14 @@ impl Route {
         matches!(self, Self::OpenAiResponses | Self::ChatGptResponses)
     }
 
+    /// Whether a successful answer from this route reports model usage.
+    pub(crate) fn metered(self) -> bool {
+        matches!(
+            self,
+            Self::ClaudeMessages | Self::OpenAiResponses | Self::ChatGptResponses
+        )
+    }
+
     pub(crate) fn upstream_path(self) -> &'static str {
         match self {
             Self::ClaudeMessages => "/v1/messages",

@@ -22,12 +22,15 @@ use crate::revocation::{self, RevocationStore, VerifiedToken};
 use crate::route::Route;
 use crate::token::{Keyring, contains_token_marker};
 use crate::upload;
+use crate::usage::UsageSink;
 
 pub(crate) struct State {
     pub(crate) keys: Keyring,
     pub(crate) http: Arc<dyn ModelHttp>,
     pub(crate) oauth: Arc<OAuth>,
     pub(crate) revocations: Arc<dyn RevocationStore>,
+    /// The optional sink for metered answers.
+    pub(crate) usage: Option<Arc<dyn UsageSink>>,
     pub(crate) jobs: Jobs,
 }
 
@@ -224,7 +227,7 @@ async fn handle(state: &State, request: Request) -> Result<Response, Refusal> {
         .await?;
     proxy::forward(
         state,
-        &verified.claims().login_id,
+        verified.claims(),
         login,
         route,
         parts.uri.query(),

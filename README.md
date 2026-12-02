@@ -93,6 +93,8 @@ Windows is not supported.
   gateway routes, and the accepted risks.
 - [Sidecar stores](docs/sidecar-stores.md): the logins, turn revocation,
   and the login and revocation stores.
+- [Model usage](docs/model-usage.md): the usage sink, the usage records of
+  the gateway, the token counts, and the metered routes.
 - [Secrets](docs/secrets.md): the request, the approval, the run, backend
   tools, and the output filter.
 - [Files and stats](docs/files-and-stats.md): the roots, the reports, the

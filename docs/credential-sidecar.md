@@ -5,8 +5,9 @@ credential sidecar and the gateway that it serves. It covers the sidecar,
 the turn credential, the turn token, the gateway routes, the runner side,
 GitHub credentials, and the accepted risks.
 [Sidecar stores](sidecar-stores.md) covers the logins, their refresh,
-turn revocation, and the stores that keep them. The terms are those of
-the [architecture doc](architecture.md#terms).
+turn revocation, and the stores that keep them.
+[Model usage](model-usage.md) covers the usage records of the gateway.
+The terms are those of the [architecture doc](architecture.md#terms).
 
 The runner takes a gateway URL and a turn token for each turn. The
 sidecar holds the real logins, refreshes their OAuth tokens, and swaps the
@@ -180,8 +181,9 @@ The sidecar forwards only these routes relative to those bases:
 - The sidecar adds no model filter, no rate limit, and no limit on an
   answer. Reason: subagents send requests in parallel, and agents choose
   their own models.
-- The sidecar keeps no copy of a request or an answer. It writes no body
-  and no header value to a log.
+- The sidecar keeps no copy of a request or an answer, beyond the small
+  state of the [usage reader](model-usage.md#the-usage-reader). It
+  writes no body and no header value to a log.
 
 ## The runner side
 

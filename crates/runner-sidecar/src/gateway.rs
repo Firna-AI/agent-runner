@@ -21,6 +21,7 @@ use crate::revocation::{DenyList, RevocationStore};
 use crate::server::State;
 use crate::settings;
 use crate::token::Keyring;
+use crate::usage::UsageSink;
 
 /// Settings supplied by an embedding server.
 pub struct GatewaySettings {
@@ -30,6 +31,8 @@ pub struct GatewaySettings {
     pub logins: Arc<dyn LoginStore>,
     /// The store that decides whether a verified turn can start a request.
     pub revocations: Arc<dyn RevocationStore>,
+    /// The optional destination for usage from successful model answers.
+    pub usage: Option<Arc<dyn UsageSink>>,
 }
 
 /// The model and Git credential gateway.
@@ -46,6 +49,7 @@ impl Gateway {
             Keyring::new(settings.keys)?,
             settings.logins,
             settings.revocations,
+            settings.usage,
         )
     }
 
@@ -58,7 +62,13 @@ impl Gateway {
             revocations.retention,
         )
         .await?;
-        Self::build(Some(listen), keys, Arc::new(logins), Arc::new(revocations))
+        Self::build(
+            Some(listen),
+            keys,
+            Arc::new(logins),
+            Arc::new(revocations),
+            None,
+        )
     }
 
     fn build(
@@ -66,6 +76,7 @@ impl Gateway {
         keys: Keyring,
         logins: Arc<dyn LoginStore>,
         revocations: Arc<dyn RevocationStore>,
+        usage: Option<Arc<dyn UsageSink>>,
     ) -> Result<Self, Error> {
         let client = http::client()?;
         let clock: Arc<dyn Clock> = Arc::new(WallClock);
@@ -76,6 +87,7 @@ impl Gateway {
             http: Arc::new(client),
             oauth: Arc::new(OAuth::new(clock, refresher, logins, jobs.clone())),
             revocations,
+            usage,
             jobs,
         });
         Ok(Self { listen, state })
@@ -96,13 +108,13 @@ impl Gateway {
         self.state.oauth.renew().await;
     }
 
-    /// Drain rotations and revocations after stopping the server and renewal loop.
+    /// Drain rotations, revocations, and usage reports after stopping the server and renewal loop.
     /// Pending rotation saves make a final attempt before the gateway finishes.
     pub async fn finish(&self) {
         self.state.jobs.finish().await;
     }
 
-    /// Serve requests, renew idle logins, and finish rotations on shutdown.
+    /// Serve requests, renew idle logins, and drain gateway jobs on shutdown.
     pub async fn serve(
         self,
         listener: TcpListener,

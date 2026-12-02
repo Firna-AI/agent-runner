@@ -2,8 +2,9 @@
 
 This doc holds the requirements and the decisions in force for the logins,
 turn revocation, and the stores of the gateway. It extends the
-[credential sidecar doc](credential-sidecar.md). The terms are those of
-the [architecture doc](architecture.md#terms).
+[credential sidecar doc](credential-sidecar.md).
+[Model usage](model-usage.md) covers the usage records of the gateway.
+The terms are those of the [architecture doc](architecture.md#terms).
 
 ## The stores
 
@@ -135,15 +136,16 @@ gives the rotation right.
 ## Shutdown
 
 - Before the gateway stops, it waits for the refreshes, the retries of
-  failed saves, and the revocation saves that have started.
+  failed saves, the revocation saves, and the calls of the
+  [usage sink](model-usage.md#shutdown) that have started.
 - A failed save that waits for its retry gets one last attempt. When
   that attempt fails, the gateway drops the unsaved tokens and releases
   the right. It logs a warning with no login detail. When the provider
   already replaced the refresh token, the login then needs a new
   sign-in. A crash has the same result.
 - A backend that serves the gateway stops its requests and its renewal
-  before it stops the gateway. It keeps both stores usable until the
-  gateway has stopped.
+  before it stops the gateway. It keeps both stores and its usage sink
+  usable until the gateway has stopped.
 
 ## Guarantees of a store
 

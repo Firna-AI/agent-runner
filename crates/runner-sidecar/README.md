@@ -9,6 +9,8 @@ own server, with its own login store and revocation store.
 
 - Check Ed25519 turn tokens against configured public keys and login IDs.
 - Forward Claude and Codex requests using the provider login.
+- Report the provider usage of each successful model answer to an
+  optional usage sink of the backend.
 - Refresh and save OAuth credentials for Claude, ChatGPT, and GitHub. Each
   login has one refresh at a time across the gateways of a login store.
 - Ask the revocation store whether each turn token can start a request.
@@ -29,9 +31,10 @@ level, and no login detail. Under systemd, the journal keeps standard
 error.
 
 `Gateway::load` builds the gateway of the binary from its TOML settings,
-with file stores that stay private to this crate. `Gateway::new` builds
-a gateway from a `GatewaySettings`: the public keys by `kid`, a login
-store, and a revocation store. It refuses an empty key list, an empty
+with file stores that stay private to this crate. The gateway of the
+binary has no usage sink. `Gateway::new` builds a gateway from a
+`GatewaySettings`: the public keys by `kid`, a login store, a revocation
+store, and an optional usage sink. It refuses an empty key list, an empty
 `kid`, and a weak key. A gateway from `Gateway::new` has no listen
 address, so `Gateway::listen` returns `None`. The gateway reports its
 warnings through `tracing`, so an embedding server collects them with its
@@ -117,6 +120,43 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
 - `LoginStoreError` and `RevocationStoreError` carry no detail. Log the
   detail in the store, with no login, token, or secret.
 
+### Usage sink
+
+A backend implements `runner_sidecar::usage::UsageSink` with
+`#[async_trait::async_trait]` to receive the usage of each model answer.
+It sets the sink in `GatewaySettings::usage`. Without a sink, the gateway
+does not read the answers. The record uses `TurnId` and `Agent` from
+`runner-protocol`. The tests keep a [usage sink](tests/support/usage.rs)
+in memory. [Model usage](../../docs/model-usage.md) gives the
+requirements of the sink.
+
+- A `ModelUsage` holds the `turn_id`, `login_id`, and `agent` of the
+  verified turn token. It also holds the `model` that the answer names,
+  the counts in `tokens`, and the `partial` flag.
+- A `TokenUsage` holds `input`, `output`, `cache_read`, `cache_write`,
+  and `cache_write_1h`. Each count is the number that the provider
+  reports, or `None` when the answer does not report it.
+  [The token counts](../../docs/model-usage.md#the-token-counts) gives
+  the meaning of each count for Claude and for Codex.
+- `partial` is `true` for a
+  [partial answer](../../docs/model-usage.md#complete-and-partial-answers),
+  for example when the answer ended early or the agent closed the
+  connection. The counts then hold what the gateway could read.
+- The gateway calls `record` once for each successful answer of a
+  [metered route](../../docs/model-usage.md#metered-routes), when the
+  answer ends or the agent closes the connection. The call runs on a
+  background task that `Gateway::finish` waits for. The gateway never
+  delays the answer for the sink.
+- The gateway does not retry a failed call, so the sink keeps the
+  durability of its records. Return from each call, so that `finish` can
+  return.
+- `UsageSinkError` carries no detail. Log the detail in the sink, with no
+  login, token, or secret.
+- `ModelUsage` and `TokenUsage` are `#[non_exhaustive]`, so a new field
+  does not break a backend. A backend cannot build them with a struct
+  literal. In a test, call `ModelUsage::new` or `TokenUsage::default`,
+  then set the fields.
+
 ## Quick Start
 
 ### Run the sidecar
@@ -161,7 +201,8 @@ address. See the [provisioning instructions](../../docs/sidecar-stores.md#first-
 
 This backend serves the gateway under `/gateway` beside its own routes.
 It supplies a login store and a revocation store, as [Stores](#stores)
-says.
+says. Its `usage` argument is a [usage sink](#usage-sink), or `None` for
+no usage records.
 
 ```rust
 use std::collections::BTreeMap;
@@ -173,6 +214,7 @@ use axum::routing::get;
 use ed25519_dalek::VerifyingKey;
 use runner_sidecar::logins::LoginStore;
 use runner_sidecar::revocation::RevocationStore;
+use runner_sidecar::usage::UsageSink;
 use runner_sidecar::{Gateway, GatewaySettings};
 use tokio::net::TcpListener;
 
@@ -180,12 +222,14 @@ async fn serve(
     key: VerifyingKey,
     logins: Arc<dyn LoginStore>,
     revocations: Arc<dyn RevocationStore>,
+    usage: Option<Arc<dyn UsageSink>>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let gateway = Gateway::new(GatewaySettings {
         keys: BTreeMap::from([("2026-11".to_owned(), key)]),
         logins,
         revocations,
+        usage,
     })?;
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -197,7 +241,7 @@ async fn serve(
         served = server => served,
         () = gateway.renew_logins() => Ok(()),
     };
-    // The stores stay usable here, until `finish` returns.
+    // The stores and the sink stay usable here, until `finish` returns.
     gateway.finish().await;
     served?;
     Ok(())
@@ -214,9 +258,10 @@ idle logins until the caller drops it. Run it also when
 `renewable_logins` names no login, because each tick also forgets the
 rotation state of removed logins and expired rejection markers. Stop
 serving and drop `renew_logins` before you call `finish`. `finish` waits
-for the started refreshes, save retries, and revocation saves. It gives
-each failed save one last attempt. Keep both stores usable until
-`finish` returns. `Gateway::serve` does the same steps for one listener.
+for the started refreshes, save retries, revocation saves, and usage
+reports. It gives each failed save one last attempt. Keep both stores and
+the usage sink usable until `finish` returns. `Gateway::serve` does the
+same steps for one listener.
 
 ## Development
 
@@ -248,6 +293,11 @@ Clippy reads only the nearest file. Keep the two lists in step.
   `VerifiedToken`, and exposes the revoke client.
 - [Revocation file](src/revocation/file.rs) keeps the deny list of the
   binary.
+- [Usage](src/usage/mod.rs) defines `UsageSink`, `ModelUsage`,
+  `TokenUsage`, and `UsageSinkError`.
+- [Metered body](src/usage/body.rs) passes each frame of a successful
+  metered answer on unchanged, and reports its usage once on the gateway
+  task tracker.
 - [File logins](src/file_logins.rs) serves the logins and the credential
   files of the binary.
 - [Token](src/token.rs) defines the signed format and validates claims.
@@ -258,3 +308,4 @@ Clippy reads only the nearest file. Keep the two lists in step.
 - [Architecture](../../docs/architecture.md#crates)
 - [Credential sidecar](../../docs/credential-sidecar.md)
 - [Sidecar stores](../../docs/sidecar-stores.md)
+- [Model usage](../../docs/model-usage.md)

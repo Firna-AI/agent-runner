@@ -1,0 +1,75 @@
+//! Optional delivery of token usage reported by model providers.
+
+mod answer;
+mod body;
+mod fields;
+mod json;
+mod json_lex;
+mod sse;
+mod wire;
+
+use runner_protocol::ids::TurnId;
+use runner_protocol::turns::Agent;
+
+pub(crate) use self::body::MeteredBody;
+
+/// Receive the usage reported for each successful, metered model answer.
+#[cfg_attr(test, unimock::unimock(api = UsageSinkMock))]
+#[async_trait::async_trait]
+pub trait UsageSink: Send + Sync {
+    /// Record one answer's usage. The gateway calls this once on a background task.
+    async fn record(&self, usage: ModelUsage) -> Result<(), UsageSinkError>;
+}
+
+/// The provider usage observed for one upstream model answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModelUsage {
+    /// The turn ID in the verified turn token.
+    pub turn_id: TurnId,
+    /// The login ID in the verified turn token.
+    pub login_id: String,
+    /// The agent in the verified turn token.
+    pub agent: Agent,
+    /// The model name reported by the provider, when present.
+    pub model: Option<String>,
+    /// The token counts as reported by the provider.
+    pub tokens: TokenUsage,
+    /// Whether the gateway could only read an incomplete account of usage.
+    pub partial: bool,
+}
+
+impl ModelUsage {
+    /// Create a record with the turn identity, no model or counts, and a clear partial flag.
+    pub fn new(turn_id: TurnId, login_id: String, agent: Agent) -> Self {
+        Self {
+            turn_id,
+            login_id,
+            agent,
+            model: None,
+            tokens: TokenUsage::default(),
+            partial: false,
+        }
+    }
+}
+
+/// Provider token counts. An omitted count is unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TokenUsage {
+    /// Input tokens, including cached input when the provider counts it here.
+    pub input: Option<u64>,
+    /// Output tokens, including reasoning when the provider counts it here.
+    pub output: Option<u64>,
+    /// Input tokens read from the cache.
+    pub cache_read: Option<u64>,
+    /// Input tokens written to the cache.
+    pub cache_write: Option<u64>,
+    /// The portion of cache writes with a one-hour lifetime.
+    pub cache_write_1h: Option<u64>,
+}
+
+/// The sink could not record an answer's usage.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("[runner-sidecar/usage] usage sink unavailable")]
+pub struct UsageSinkError;

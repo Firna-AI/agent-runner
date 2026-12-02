@@ -23,5 +23,6 @@ mod settings;
 mod storage;
 pub mod token;
 mod upload;
+pub mod usage;
 
 pub use self::gateway::{Gateway, GatewaySettings};

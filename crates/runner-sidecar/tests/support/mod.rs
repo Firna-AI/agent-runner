@@ -1,6 +1,7 @@
 //! Loopback servers and private files for gateway tests.
 
 pub mod stores;
+pub mod usage;
 
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;

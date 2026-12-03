@@ -3,7 +3,7 @@
 - **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 2, outside the scope.
-- **Location:** `crates/runner-sidecar/src/usage/json.rs:234`, `JsonReader::open`, with the depth-limit branch at `:239` to `:243` that sets `self.capture = None` at `:241`. `crates/runner-sidecar/src/usage/json.rs:68`, `JsonReader::feed`, with the size-limit path at `:73` to `:78`. `crates/runner-sidecar/src/usage/json.rs:269`, `JsonReader::end_partial_capture`. `crates/runner-sidecar/src/usage/wire.rs:53`, `counts`. `docs/model-usage.md:188` to `:198`, "The usage reader". `crates/runner-sidecar/src/usage/_tests_/json_tests.rs`, the reader tests.
+- **Location:** `crates/runner-sidecar/src/usage/json.rs:234`, `JsonReader::open`, with the depth-limit branch at `:239` to `:243` that sets `self.capture = None` at `:241`. `crates/runner-sidecar/src/usage/json.rs:68`, `JsonReader::feed`, with the size-limit path at `:73` to `:78`. `crates/runner-sidecar/src/usage/json.rs:274`, `JsonReader::end_partial_capture`, which keeps only a `Path::Usage` capture at `:276`. `crates/runner-sidecar/src/usage/wire.rs:53`, `counts`. `docs/model-usage.md:240` to `:250`, "The usage reader". `crates/runner-sidecar/src/usage/_tests_/json_tests.rs`, the reader tests.
 - **Reason:** The code on `origin/main` has the same behaviour, and the branch that found the problem did not change the depth limit.
 
 - **Terms:**
@@ -20,6 +20,9 @@
   - For the size limit, the same section says that the reader "keeps the counts whose members ended before the limit".
   - "Complete and partial answers" of the same doc says: "A partial record holds the counts that the gateway could read."
   - "The raw usage" of the same doc says that a usage object that passes the 16 KiB limit adds no keys to the raw usage. A usage object with a too-deep value adds no keys today, and it adds none under either option.
+  - On 2026-12-03 the user chose that the record also carries the Codex `tool_usage` objects, in `provider_tool_usage`. The reader captures each one as `Path::ToolUsage`, with the 16 KiB cap of a usage capture.
+  - `end_partial_capture` keeps only a `Path::Usage` capture, at `json.rs:276`. `Value::capture` in `crates/runner-sidecar/src/usage/fields.rs:179` also ignores `Path::ToolUsage`, at line 233.
+  - So a `tool_usage` object that passes either limit adds no keys to `provider_tool_usage`. A does not change that.
   - Commit `4c49d16` of 2026-12-02 added the depth limit. Commit `ab7cb91` of 2026-12-02 made the size limit keep the counts that ended before the cut. The depth limit did not get that change, and the code on `origin/main` is the same.
   - Three tests put a deep value beside a usage object, never inside it. They are `reads_usage_after_deep_output_within_a_fixed_nesting_limit` in `answer_tests.rs`, and `ignores_brackets_inside_strings_when_skipping_a_deep_value` and `a_cut_inside_a_deep_value_keeps_usage_already_read` in `json_tests.rs`.
   - No provider documents a usage object with such deep nesting, so normal answers do not meet the case.
@@ -34,7 +37,5 @@
   - The counts either stay or go, so A and B are the only two answers.
 - **Wider fix:** A. After A, each path that ends a capture early goes through `end_partial_capture`, so both limits keep the same counts.
 - **Previous examples:** Commit `ab7cb91` of 2026-12-02 fixed the same class for the 16 KiB limit.
-- **Related:**
-  - `plans/follow-ups/codex-tool-usage-is-not-carried.md`: same code. Its option C adds a capture of `tool_usage` to the same reader, and A changes how the depth limit ends a capture. The fixes do not conflict.
 - **Recommendation:** A. It applies the stated rule that a partial record holds the counts that the gateway could read, with a one-line change.
 - **Action:** fix after merge, apply A, because the doc already states the rule that A applies, and the bug is Rare.

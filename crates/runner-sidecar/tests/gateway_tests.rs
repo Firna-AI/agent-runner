@@ -29,8 +29,12 @@ mod store_revocation_tests;
 #[path = "gateway/stream_tests.rs"]
 mod stream_tests;
 mod support;
+#[path = "gateway/usage_login_tests.rs"]
+mod usage_login_tests;
 #[path = "gateway/usage_tests.rs"]
 mod usage_tests;
+#[path = "gateway/usage_tool_tests.rs"]
+mod usage_tool_tests;
 
 use axum::Router;
 use axum::body::to_bytes;

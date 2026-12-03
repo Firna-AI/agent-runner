@@ -9,6 +9,8 @@ disallowed-methods = [
     { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_hostnames", reason = "TLS clients must verify server hostnames" },
     { path = "tokio::spawn", reason = "run detached gateway work on the gateway task tracker so that Gateway::finish drains it" },
     { path = "tokio::task::spawn", reason = "run detached gateway work on the gateway task tracker so that Gateway::finish drains it" },
+    { path = "tokio::runtime::Handle::spawn", reason = "run detached gateway work on the gateway task tracker so that Gateway::finish drains it" },
+    { path = "tokio::runtime::Handle::spawn_blocking", reason = "run detached gateway work on the gateway task tracker so that Gateway::finish drains it" },
 ]
 disallowed-macros = [
     { path = "tracing::trace", reason = "log through the gateway warning helper, which takes a fixed text and no value" },

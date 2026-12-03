@@ -128,7 +128,8 @@ These rules hold at the boundaries:
    real login from the login store, adds it, and streams the answer back.
    When a backend that serves the gateway gives it a usage sink, the
    gateway reports the provider usage of the answers of the
-   [metered routes](model-usage.md#metered-routes) to that sink.
+   [metered routes](model-usage.md#metered-routes) to that sink, for the
+   logins that the sink meters.
 3. **Secret runs and backend tools.** The agent calls a tool of the
    `agent-runner mcp` server. The server asks the runner over a private
    socket. The runner sends `secret.request` or `tool.call` to the

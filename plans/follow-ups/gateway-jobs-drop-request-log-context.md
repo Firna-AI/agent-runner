@@ -10,10 +10,13 @@
   - **Embedding server:** a backend that builds the gateway with `Gateway::new` and serves its router, in place of the `agent-runner-sidecar` binary.
   - **Gateway job:** work that must finish after its request ends, which runs on the task tracker of `Jobs` so that `Gateway::finish` waits for it.
   - **Request log context:** the `tracing` subscriber and the current span of one request, for example a subscriber set with `with_subscriber` or the span of a `tower-http` `TraceLayer`.
-  - **Usage sink:** `runner_sidecar::usage::UsageSink`, the optional trait of a backend that gets one `ModelUsage` record for each successful answer of a metered route.
-  - **Left answer:** a successful model answer that the agent stops reading before its end, which the gateway then reads to its end in a job.
+  - **Usage sink:** `runner_sidecar::usage::UsageSink`, the optional backend trait that gets one `ModelUsage` record for each successful answer of a metered route, when `UsageSink::meters` returns `true` for its login.
+  - **Left answer:** a successful answer in `MeteredBody` that the agent stops reading before its end, which the gateway then reads to its end in a job.
 - **Background:**
-  - Gateway jobs run on the `TaskTracker` of `Jobs` in `crates/runner-sidecar/src/jobs.rs`. `crates/runner-sidecar/clippy.toml` bans `tokio::spawn`, so detached gateway work uses this tracker.
+  - Gateway jobs run on the `TaskTracker` of `Jobs` in `crates/runner-sidecar/src/jobs.rs`. `crates/runner-sidecar/clippy.toml` bans `tokio::spawn` and `tokio::task::spawn`, so detached gateway work uses this tracker.
+  - On 2026-12-03 the user chose to ban `tokio::runtime::Handle::spawn` and `Handle::spawn_blocking` there too, at `clippy.toml:12` to `:13`. The lint allows `TaskTracker::spawn_on`, so the one `Jobs` spawn method of option D does not conflict with it.
+  - On 2026-12-03 the user chose that the usage sink names the logins that it meters. The gateway wraps a successful answer of a metered route in `MeteredBody` only when `UsageSink::meters` returns `true` for the login of the request. The check is at `crates/runner-sidecar/src/proxy.rs:149` to `:152`.
+  - For another login, the gateway reads no usage and starts no metering job. It cancels the upstream request when the agent closes its connection.
   - A job is a new tokio task. It does not inherit the subscriber that `WithSubscriber` set on the request future, or the span that the request entered. Each event of a job goes to the default subscriber of its runtime thread, without the request span.
   - These jobs log a gateway warning or run code of the embedding server:
     - The sink call, which `MeteredBody::report` spawns. A failed call logs "Could not record the usage of a model answer".
@@ -21,9 +24,9 @@
     - The rotation job, which `OAuth::select` spawns at `crates/runner-sidecar/src/oauth/rotation.rs:147` to `:152`. A failed save logs "Could not save rotated OAuth credentials" at `:210`.
     - The revocation save, which `handle` spawns at `crates/runner-sidecar/src/server.rs:200` to `:206`. The gateway logs no warning there, but the `RevocationStore::revoke` code of the embedding server runs there.
     - The save retry, which `OAuth::start_retry` spawns at `crates/runner-sidecar/src/oauth/retry.rs:16` to `:21`. It logs the two shutdown warnings at `:47` and `:53`, and it can run until shutdown.
-  - On `origin/main`, the sink-failure warning and the rotation-save warning already ran in tracker tasks. The partial warning ran in the poll of the body, or in its drop.
-  - `Report::finish` in `crates/runner-sidecar/src/usage/body.rs` logs the partial warning in its caller, then returns the sink call for the job. So an attached answer logs its partial warning in the poll of the body, as on `origin/main`. The test `partial_usage_warns_in_the_poll_subscriber` at `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:155` checks it inside `with_subscriber`.
-  - The partial warning of a left answer still comes from the job that reads the answer. On `origin/main`, the drop of the body logged it in the context of the code that dropped the body.
+  - Before commit `3f95c1f` of 2026-12-02, the sink-failure warning and the rotation-save warning already ran in tracker tasks. The partial warning ran in the poll of the body, or in its drop.
+  - `Report::finish` in `crates/runner-sidecar/src/usage/body.rs` logs the partial warning in its caller, then returns the sink call for the job. So an attached answer logs its partial warning in the poll of the body, as before commit `3f95c1f`. The test `partial_usage_warns_in_the_poll_subscriber` at `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:155` checks it inside `with_subscriber`.
+  - The partial warning of a left answer still comes from the job that reads the answer. Before commit `3f95c1f`, the drop of the body logged it in the context of the code that dropped the body.
   - The body jobs spawn with `TaskTracker::spawn_on` and the runtime handle that `MeteredBody` keeps. A body can end or drop on a thread outside the runtime. The test `reports_usage_once_when_the_body_is_dropped_outside_tokio` at `body_tests.rs:129` covers that case.
   - The crate README says that an embedding server collects the warnings with its own subscriber. `docs/model-usage.md` requires one warning for each partial record and for each failed sink call.
 - **Problem:**
@@ -45,6 +48,7 @@
     - Add a unit test that calls `MeteredBody::wrap` and polls the body inside one future with `with_subscriber` and `instrument`. Give the body `recording_sink(Err(UsageSinkError))` of `body_tests.rs`. Assert the partial warning and the sink warning, each with the span.
     - The helper `wrap` at `body_tests.rs:232` and the poll test at `:158` wrap the body outside the scope. Under D the context comes from `wrap`, so the new test must wrap the body inside the scope.
     - Add a unit test of the drain job. Wrap the body inside the scope, and read one frame. Drop the body outside the scope before its end. Then fail the upstream, as the test at `body_tests.rs:105` does. Assert both warnings with the span.
+    - That test fails the upstream after a whole JSON value with its usage. On 2026-12-03 the user chose that such an answer gives a partial record, as `docs/model-usage.md:180` to `:185` says. So the drain job logs the partial warning.
     - `Capture` in `crates/runner-sidecar/src/_tests_/tracing_capture.rs` keeps only the level and the fields of each event. Extend it to keep the span of each event, for example with `Context::event_span` of `tracing-subscriber`.
     - `clippy.toml` bans the span macros, so build the span another way. For example, use `tracing::Span::new` with a static callsite, as `Warning::log` builds its event.
 - **Left out:**
@@ -58,7 +62,6 @@
 - **Related:**
   - `plans/follow-ups/shared-warning-callsite-caches-never.md`: linked cause and same code. A job runs without the subscriber of the request, so a job is a likely first warning on a thread without a subscriber. With only thread-scoped subscribers, that first warning can mute all eight gateway warnings until that item is fixed. The fixes do not conflict.
   - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same code. Both items can change `OAuth::select` in `crates/runner-sidecar/src/oauth/rotation.rs`. Idle renewal calls `OAuth::select`, so under D a rotation that renewal starts takes the context of the renewal loop. The fixes do not conflict.
-  - `plans/follow-ups/failed-body-after-final-event-is-ambiguous.md`: same code. Its option B changes what `Report::read_to_end` gives back, and D changes how the `Drop` implementation of `MeteredBody` spawns that read. The fixes do not conflict.
-  - `plans/follow-ups/handle-spawn-escapes-the-tracker-ban.md`: shared fix. Its option C is D here, one `Jobs` spawn method with a private tracker. D alone does not stop a direct `Handle::spawn`, so that item recommends a lint. The fixes do not conflict.
+  - `plans/follow-ups/usage-reader-sees-the-body-ending.md`: same code. Both items name `Report::finish` at `crates/runner-sidecar/src/usage/body.rs:151` and the tests in `body_tests.rs`. Its option B adds one line to `Report::finish` and relies on two of those tests. D changes only how the body jobs spawn, and it adds tests there. The fixes do not conflict.
 - **Recommendation:** D. It carries both the subscriber and the span through one method that each job uses, and it reaches the rotation and revocation jobs too.
 - **Action:** fix after merge, apply D, because it reaches the rotation and revocation jobs outside the diff of the branch that found it.

@@ -4,7 +4,7 @@ use runner_protocol::turns::Agent;
 
 use super::fields::{Format, Value};
 use super::json::JsonReader;
-use super::provider::ProviderUsage;
+use super::provider::UsageObjects;
 
 const DATA: &[u8] = b"data";
 
@@ -53,10 +53,10 @@ impl SseReader {
         }
     }
 
-    /// Return the merged usage and any event still waiting for its blank line.
-    pub(super) fn finish(self) -> (Option<Value>, ProviderUsage) {
-        let (value, usage) = self.json.finish();
-        (self.has_data.then_some(value), usage)
+    /// Return the merged usage objects and any event still waiting for its blank line.
+    pub(super) fn finish(self) -> (Option<Value>, UsageObjects) {
+        let (value, objects) = self.json.finish();
+        (self.has_data.then_some(value), objects)
     }
 
     fn read_byte(&mut self, byte: u8) {

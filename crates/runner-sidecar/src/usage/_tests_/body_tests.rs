@@ -273,6 +273,7 @@ fn expected(partial: bool) -> ModelUsage {
             ..TokenUsage::default()
         },
         provider_usage: Some(RawUsage(r#"{"input_tokens":7}"#.to_owned())),
+        provider_tool_usage: None,
         service_tier: None,
         web_searches: None,
         partial,

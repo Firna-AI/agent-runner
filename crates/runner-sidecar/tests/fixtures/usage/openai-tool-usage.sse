@@ -1,0 +1,9 @@
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"search"}}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"search"}}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"model":"gpt-5.4","usage":{"input_tokens":13,"output_tokens":8,"total_tokens":21},"tool_usage":{"image_gen":{"input_tokens":15,"input_tokens_details":{"image_tokens":9,"text_tokens":6},"output_tokens":17,"total_tokens":32},"web_search":{"num_requests":1}}}}
+

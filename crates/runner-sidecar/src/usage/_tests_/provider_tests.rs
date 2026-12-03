@@ -131,7 +131,7 @@ data: {"type":"response.completed","response":{"service_tier":"priority","output
 }
 
 #[test]
-fn codex_partial_stream_keeps_service_tier_and_finished_searches() {
+fn codex_partial_stream_keeps_price_inputs_after_body_error() {
     let headers = HeaderMap::from_iter([(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/event-stream"),
@@ -143,7 +143,7 @@ fn codex_partial_stream_keeps_service_tier_and_finished_searches() {
         Agent::Codex,
     );
     answer.observe(
-        br#"data: {"type":"response.in_progress","response":{"service_tier":"priority"}}
+        br#"data: {"type":"response.in_progress","response":{"service_tier":"priority","tool_usage":{"web_search":{"num_requests":0}}}}
 
 data: {"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"search"}}}
 
@@ -154,9 +154,15 @@ data: {"type":"response.output_item.done","item":{"type":"web_search_call","acti
         (
             result.service_tier.as_deref(),
             result.web_searches,
-            result.partial
+            result.provider_tool_usage.as_ref().map(RawUsage::as_str),
+            result.partial,
         ),
-        (Some("priority"), Some(1), true),
+        (
+            Some("priority"),
+            Some(1),
+            Some(r#"{"web_search":{"num_requests":0}}"#),
+            true,
+        ),
     );
 }
 

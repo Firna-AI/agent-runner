@@ -84,26 +84,28 @@ impl Answer {
     /// Add the collected values to the record, including the completeness of the body.
     pub(super) fn finish(mut self, record: &mut ModelUsage, ended: bool) {
         let readable = !matches!(self.reader, Reader::Unreadable);
-        record.provider_usage = match self.reader {
-            Reader::Unreadable => None,
+        let objects = match self.reader {
+            Reader::Unreadable => Default::default(),
             Reader::Json(reader) => {
-                let (value, usage) = reader.finish();
+                let (value, objects) = reader.finish();
                 self.summary.finished = value.valid;
                 self.summary.malformed = value.over_limit || value.root.bad_usage;
                 self.summary.tokens = value.root.usage;
                 self.summary.model = value.root.model;
                 self.summary.service_tier = value.root.service_tier;
                 self.summary.web_searches = value.web_searches;
-                usage.into_raw()
+                objects
             }
             Reader::Events(reader) => {
-                let (last, usage) = reader.finish();
+                let (last, objects) = reader.finish();
                 if let Some(value) = last {
                     self.summary.event(self.agent, value, false);
                 }
-                usage.into_raw()
+                objects
             }
         };
+        record.provider_usage = objects.usage.into_raw();
+        record.provider_tool_usage = objects.tool_usage.into_raw();
         record.model = self.summary.model;
         record.tokens = self.summary.tokens.unwrap_or_default();
         record.service_tier = self.summary.service_tier;
@@ -176,3 +178,7 @@ mod json_answer_tests;
 #[cfg(test)]
 #[path = "_tests_/provider_tests.rs"]
 mod provider_tests;
+
+#[cfg(test)]
+#[path = "_tests_/tool_usage_tests.rs"]
+mod tool_usage_tests;

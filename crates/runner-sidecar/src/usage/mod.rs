@@ -30,6 +30,15 @@ impl RawUsage {
 #[cfg_attr(test, unimock::unimock(api = UsageSinkMock))]
 #[async_trait::async_trait]
 pub trait UsageSink: Send + Sync {
+    /// Select whether to meter this login. Return at once.
+    /// The gateway asks once for each successful answer of a metered route,
+    /// before it passes the answer on.
+    /// If this returns `false`, the gateway skips usage reading and reporting.
+    /// It cancels the upstream request when the agent closes its connection.
+    fn meters(&self, _login_id: &str) -> bool {
+        true
+    }
+
     /// Record one answer's usage. The gateway calls this once on a background task.
     async fn record(&self, usage: ModelUsage) -> Result<(), UsageSinkError>;
 }
@@ -51,6 +60,10 @@ pub struct ModelUsage {
     /// Complete provider usage objects merged by top-level key, up to 16 KiB of JSON.
     /// Later values replace earlier values for the same key.
     pub provider_usage: Option<RawUsage>,
+    /// Complete Codex tool usage objects merged by top-level key, up to 16 KiB of JSON.
+    /// Later values replace earlier values for the same key.
+    /// `None` if the answer has no complete tool usage object.
+    pub provider_tool_usage: Option<RawUsage>,
     /// The last service tier reported by Codex, when present.
     pub service_tier: Option<String>,
     /// The completed Codex web searches that the gateway read, including zero.
@@ -70,6 +83,7 @@ impl ModelUsage {
             model: None,
             tokens: TokenUsage::default(),
             provider_usage: None,
+            provider_tool_usage: None,
             service_tier: None,
             web_searches: None,
             partial: false,

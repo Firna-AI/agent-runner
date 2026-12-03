@@ -33,7 +33,7 @@ pub(super) struct Payload {
     pub(super) service_tier: Option<String>,
     /// The counts, if a usage object parsed.
     pub(super) usage: Option<TokenUsage>,
-    /// Whether a usage value at this path failed to parse or merge.
+    /// Whether a usage or tool usage value at this path failed to parse or merge.
     pub(super) bad_usage: bool,
 }
 
@@ -104,6 +104,8 @@ pub(super) enum Path {
     ServiceTier(PayloadScope),
     /// The usage within a selected object.
     Usage(PayloadScope),
+    /// The tool usage within a Codex response.
+    ToolUsage(PayloadScope),
     /// The type of an output item.
     ItemType,
     /// The type of an output item's action.
@@ -138,6 +140,11 @@ impl Scope {
                 if agent == Agent::Codex && format.response_scope() == scope =>
             {
                 Path::ServiceTier(scope)
+            }
+            (Self::Payload(scope), Ok("tool_usage"))
+                if agent == Agent::Codex && format.response_scope() == scope =>
+            {
+                Path::ToolUsage(scope)
             }
             (Self::Payload(scope), Ok("model")) => Path::Model(scope),
             (Self::Payload(scope), Ok("usage")) => Path::Usage(scope),
@@ -223,11 +230,11 @@ impl Value {
                     self.usage.get_or_insert_default().update(counts);
                 }
             }
-            Path::Skip | Path::Object(_) | Path::Array(_) => {}
+            Path::Skip | Path::Object(_) | Path::Array(_) | Path::ToolUsage(_) => {}
         }
     }
 
-    /// Mark a usage field whose value has the wrong shape.
+    /// Mark a usage field with an invalid value or merge result.
     pub(super) fn bad_usage(&mut self, scope: PayloadScope) {
         self.payload(scope).bad_usage = true;
     }

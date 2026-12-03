@@ -9,6 +9,9 @@ authors.workspace = true
 name = "agent-runner-sidecar"
 path = "src/main.rs"
 
+[features]
+test-support = []
+
 [dependencies]
 aho-corasick = "1.1.5"
 async-trait = "0.1.92"
@@ -34,5 +37,6 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 url = "2.5.9"
 
 [dev-dependencies]
+runner-sidecar = { workspace = true, features = ["test-support"] }
 tokio = { version = "1.54.1", features = ["test-util"] }
 unimock = "0.6.8"

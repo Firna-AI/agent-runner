@@ -13,7 +13,7 @@ use runner_sidecar::usage::{ModelUsage, TokenUsage};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::error::TryRecvError;
 
-use super::support::usage::{Endpoint, MeteredGateway, guarded};
+use super::support::usage::{Endpoint, MeteredGateway, assert_forwarded, guarded, upstream};
 
 #[path = "usage_disconnect_tests.rs"]
 mod disconnect_tests;
@@ -169,6 +169,7 @@ async fn empty_successful_answer_reports_one_partial_record() {
         "fixture-login".to_owned(),
         Agent::Codex,
     );
+    usage.provider_tool_usage = None;
     usage.partial = true;
     assert_eq!(fixture.finish().await, [usage]);
 }
@@ -208,6 +209,7 @@ fn expected(
     );
     record.model = Some(model.to_owned());
     record.tokens = tokens;
+    record.provider_tool_usage = None;
     record.web_searches = (agent == Agent::Codex).then_some(0);
     record.partial = partial;
     ExpectedUsage {
@@ -268,10 +270,6 @@ fn counts(
     counts
 }
 
-fn upstream(media: &'static str, bytes: &'static str) -> Router {
-    Router::new().fallback(move || async move { ([("content-type", media)], bytes) })
-}
-
 async fn assert_answer(
     endpoint: Endpoint,
     media: &'static str,
@@ -289,10 +287,4 @@ fn assert_usage(mut actual: ModelUsage, expected: &ExpectedUsage) {
     let parsed: Value = serde_json::from_str(raw.as_str()).unwrap();
     assert_eq!(actual, expected.record);
     assert_eq!(parsed, expected.provider_usage);
-}
-
-async fn assert_forwarded(fixture: &MeteredGateway, endpoint: Endpoint, bytes: &str) {
-    let reply = guarded(fixture.request(endpoint).send()).await.unwrap();
-    assert_eq!(reply.status(), StatusCode::OK);
-    assert_eq!(guarded(reply.bytes()).await.unwrap(), bytes.as_bytes());
 }

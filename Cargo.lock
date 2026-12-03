@@ -1574,6 +1574,7 @@ dependencies = [
  "http-body-util",
  "reqwest",
  "runner-protocol",
+ "runner-sidecar",
  "serde",
  "serde_json",
  "sha2",

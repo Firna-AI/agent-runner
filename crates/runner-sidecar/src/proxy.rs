@@ -146,7 +146,10 @@ impl Proxy<'_> {
         let downstream = headers::downstream(&parts.headers, route.chatgpt(), &mask);
         let body = if !success {
             mask.body(body)
-        } else if let Some(sink) = self.state.usage.as_ref().filter(|_| route.metered()) {
+        } else if let Some(sink) = &self.state.usage
+            && route.metered()
+            && sink.meters(&self.claims.login_id)
+        {
             MeteredBody::wrap(
                 body,
                 &parts.headers,

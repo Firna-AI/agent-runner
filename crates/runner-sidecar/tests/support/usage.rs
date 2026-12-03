@@ -1,27 +1,34 @@
-//! A channel-backed usage sink and the embedded gateway that calls it.
+//! A channel-backed usage sink and a gateway with file stores.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::body::{Body, Bytes};
+use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
+use futures_util::{StreamExt as _, stream};
 use runner_protocol::credentials::LoginKind;
-use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
-use runner_protocol::wire::Timestamp;
 use runner_sidecar::Gateway;
-use runner_sidecar::logins::{ModelCredential, Tokens};
 use runner_sidecar::usage::{ModelUsage, UsageSink, UsageSinkError};
 use serde_json::json;
+use tempfile::TempDir;
 use tokio::sync::{mpsc, oneshot};
 
-use super::stores::{MemoryLogins, MemoryRevocations, api_login, embedded_with_usage, turn};
-use super::{CLAUDE_KEY, FUTURE, Server, client};
+use crate::oauth_tests::seed;
+
+use super::stores::{LOGIN, turn};
+use super::{CLAUDE_KEY, FUTURE, OPENAI_KEY, Server, client, gateway_settings, private_file};
+
+const ACCOUNT_ID: &str = "account-1";
 
 /// The sink records each call before performing its configured action.
 pub struct MemoryUsage {
     records: mpsc::UnboundedSender<ModelUsage>,
+    metered_logins: Option<BTreeSet<String>>,
     next: Mutex<Option<NextCall>>,
 }
 
@@ -31,10 +38,12 @@ enum NextCall {
 }
 
 impl MemoryUsage {
-    fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<ModelUsage>) {
+    fn new(metered_logins: Option<&[&str]>) -> (Arc<Self>, mpsc::UnboundedReceiver<ModelUsage>) {
         let (records, received) = mpsc::unbounded_channel();
         let sink = Self {
             records,
+            metered_logins: metered_logins
+                .map(|ids| ids.iter().copied().map(str::to_owned).collect()),
             next: Mutex::new(None),
         };
         (Arc::new(sink), received)
@@ -55,6 +64,12 @@ impl MemoryUsage {
 
 #[async_trait::async_trait]
 impl UsageSink for MemoryUsage {
+    fn meters(&self, login_id: &str) -> bool {
+        self.metered_logins
+            .as_ref()
+            .is_none_or(|ids| ids.contains(login_id))
+    }
+
     async fn record(&self, usage: ModelUsage) -> Result<(), UsageSinkError> {
         let next = self.next.lock().unwrap().take();
         self.records.send(usage).or(Err(UsageSinkError))?;
@@ -79,28 +94,69 @@ pub enum Endpoint {
     ChatGpt,
 }
 
+impl Endpoint {
+    fn login_settings(self, dir: &TempDir, upstream: &str) -> String {
+        let (agent, credential) = match self {
+            Self::Claude | Self::ClaudeCount => (
+                "claude",
+                format!("kind = 'api-key'\napi_key = '{CLAUDE_KEY}'"),
+            ),
+            Self::OpenAi => (
+                "codex",
+                format!("kind = 'api-key'\napi_key = '{OPENAI_KEY}'"),
+            ),
+            Self::ChatGpt => {
+                let token_file = "codex.json";
+                private_file(
+                    &dir.path().join(token_file),
+                    seed("fixture-access", "fixture-refresh", FUTURE).to_string(),
+                );
+                (
+                    "codex",
+                    format!(
+                        "kind = 'token'\naccount_id = '{ACCOUNT_ID}'\ntoken_file = '{token_file}'"
+                    ),
+                )
+            }
+        };
+        format!(
+            "[[logins]]\nid = '{LOGIN}'\nagent = '{agent}'\nupstream = '{upstream}'\n{credential}"
+        )
+    }
+}
+
 /// A gateway and its test servers and sink.
 pub struct MeteredGateway {
     _upstream: Server,
     /// The loopback server for the gateway's router.
     pub sidecar: Server,
-    /// The embedded gateway.
+    /// The gateway with file stores.
     pub gateway: Gateway,
     /// The sink that observes the report calls.
     pub sink: Arc<MemoryUsage>,
     /// The reports delivered so far.
     pub records: mpsc::UnboundedReceiver<ModelUsage>,
+    _dir: TempDir,
 }
 
 impl MeteredGateway {
     /// Start a gateway with a fixture login and upstream.
     pub async fn start(endpoint: Endpoint, upstream: Router) -> Self {
+        Self::start_with_metered_logins(endpoint, upstream, None).await
+    }
+
+    /// Start with a sink that can restrict metering to the given login IDs.
+    pub async fn start_with_metered_logins(
+        endpoint: Endpoint,
+        upstream: Router,
+        metered_logins: Option<&[&str]>,
+    ) -> Self {
         let upstream = match endpoint {
             Endpoint::ChatGpt => upstream.route(
                 "/backend-api/wham/accounts/check",
                 get(|| async {
                     Json(json!({"accounts": [{
-                        "id": "account-1",
+                        "id": ACCOUNT_ID,
                         "workspace_backend_origin": "NO_CONSTRAINT",
                         "account_routing_override": "NO_CONSTRAINT"
                     }]}))
@@ -109,34 +165,12 @@ impl MeteredGateway {
             _ => upstream,
         };
         let upstream = guarded(Server::start(upstream)).await;
-        let logins = Arc::new(MemoryLogins::default());
-        let mut login = api_login(&upstream);
-        match endpoint {
-            Endpoint::Claude | Endpoint::ClaudeCount => {
-                login.agent = Agent::Claude;
-                login.credential = ModelCredential::ApiKey(SensitiveString::new(CLAUDE_KEY));
-            }
-            Endpoint::OpenAi => {}
-            Endpoint::ChatGpt => {
-                login.credential = ModelCredential::OAuth {
-                    tokens: Tokens {
-                        access_token: SensitiveString::new("fixture-access"),
-                        refresh_token: SensitiveString::new("fixture-refresh"),
-                        expires_at: Timestamp::from_millis(FUTURE).unwrap(),
-                    },
-                    account_id: Some("account-1".to_owned()),
-                    refresh_url: None,
-                    client_id: None,
-                };
-            }
-        }
-        logins.insert(login);
-        let (sink, records) = MemoryUsage::new();
-        let gateway = embedded_with_usage(
-            logins,
-            Arc::new(MemoryRevocations::default()),
-            Some(sink.clone()),
-        );
+        let dir = TempDir::new().unwrap();
+        let path = gateway_settings(&dir, &endpoint.login_settings(&dir, &upstream.url()));
+        let (sink, records) = MemoryUsage::new(metered_logins);
+        let gateway = guarded(Gateway::load_with_usage(&path, sink.clone()))
+            .await
+            .unwrap();
         let sidecar = guarded(Server::start(gateway.router())).await;
         Self {
             _upstream: upstream,
@@ -144,6 +178,7 @@ impl MeteredGateway {
             gateway,
             sink,
             records,
+            _dir: dir,
         }
     }
 
@@ -177,6 +212,18 @@ impl MeteredGateway {
         }
     }
 
+    /// Check the forwarded prefix, then disconnect from the rest of the answer.
+    pub async fn disconnect_after_prefix(&self, endpoint: Endpoint, prefix: &str) {
+        let mut reply = guarded(self.request(endpoint).send()).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let mut seen = Vec::new();
+        while seen.len() < prefix.len() {
+            let bytes = guarded(reply.chunk()).await.unwrap().unwrap();
+            seen.extend_from_slice(&bytes);
+        }
+        assert_eq!(seen, prefix.as_bytes());
+    }
+
     /// Stop serving and retrieve every report sent before shutdown finished.
     pub async fn finish(mut self) -> Vec<ModelUsage> {
         guarded(self.sidecar.stop()).await;
@@ -187,6 +234,37 @@ impl MeteredGateway {
         }
         records
     }
+}
+
+/// Serve a fixed answer for each request.
+pub fn upstream(media: &'static str, bytes: &'static str) -> Router {
+    Router::new().fallback(move || async move { ([("content-type", media)], bytes) })
+}
+
+/// Serve a prefix, then wait for a tail or release the receiver when the body drops.
+pub fn paused_after_start(start: &'static str) -> (Router, oneshot::Sender<&'static [u8]>) {
+    let (send_tail, tail) = oneshot::channel();
+    let tail = Arc::new(Mutex::new(Some(tail)));
+    let app = Router::new().fallback(move || {
+        let tail = tail.lock().unwrap().take().unwrap();
+        async move {
+            let first = Ok(Bytes::from_static(start.as_bytes()));
+            let rest = stream::once(async move { tail.await.map(Bytes::from_static) });
+            let events = stream::iter([first]).chain(rest);
+            (
+                [("content-type", "text/event-stream")],
+                Body::from_stream(events),
+            )
+        }
+    });
+    (app, send_tail)
+}
+
+/// Check the status and every byte of a complete answer.
+pub async fn assert_forwarded(fixture: &MeteredGateway, endpoint: Endpoint, bytes: &str) {
+    let reply = guarded(fixture.request(endpoint).send()).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    assert_eq!(guarded(reply.bytes()).await.unwrap(), bytes.as_bytes());
 }
 
 /// Bound an asynchronous wait without testing wall-clock runtime.

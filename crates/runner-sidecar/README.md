@@ -11,7 +11,8 @@ own server, with its own login store and revocation store.
 - Forward Claude and Codex requests using the provider login.
 - Report the provider usage of the answers of the
   [metered routes](../../docs/model-usage.md#metered-routes) to an
-  optional usage sink of the backend.
+  optional usage sink of the backend, for the logins that the sink
+  meters.
 - Refresh and save OAuth credentials for Claude, ChatGPT, and GitHub. Each
   login has one refresh at a time across the gateways of a login store.
 - Ask the revocation store whether each turn token can start a request.
@@ -137,7 +138,8 @@ sink.
 - A `ModelUsage` holds the `turn_id`, `login_id`, and `agent` of the
   verified turn token. It also holds the `model` that the answer names,
   the counts in `tokens`, the price inputs `provider_usage`,
-  `service_tier`, and `web_searches`, and the `partial` flag.
+  `provider_tool_usage`, `service_tier`, and `web_searches`, and the
+  `partial` flag.
 - A `TokenUsage` holds `input`, `output`, `cache_read`, `cache_write`,
   and `cache_write_1h`. Each count is the number that the provider
   reports, or `None` when the answer does not report it.
@@ -150,15 +152,34 @@ sink.
   inside `usage`, such as the Claude web searches.
   [The raw usage](../../docs/model-usage.md#the-raw-usage) gives the
   merge and the limit.
+- `provider_tool_usage` is a `RawUsage` of the `tool_usage` objects of a
+  Codex answer, merged and limited as `provider_usage` is. It carries the
+  price inputs of the hosted tools, such as the image generation tokens.
+  It is `None` for Claude, and when the answer has no complete
+  `tool_usage` object.
+  [The raw tool usage](../../docs/model-usage.md#the-raw-tool-usage)
+  gives the rules.
 - `service_tier` and `web_searches` hold the Codex service tier and the
-  number of Codex web searches. Both are `None` for Claude.
+  number of Codex web searches. Both are `None` for Claude. When
+  `provider_tool_usage` holds `web_search.num_requests`, a backend can
+  use that count of billable searches in place of `web_searches`.
   [The Codex price inputs](../../docs/model-usage.md#the-codex-price-inputs)
   says how the gateway reads them.
 - `partial` is `true` for a
   [partial answer](../../docs/model-usage.md#complete-and-partial-answers),
   for example when the answer ended early or `Gateway::finish` stopped
   its read. The fields then hold what the gateway could read.
-- The gateway calls `record` once for each successful answer of a
+- `UsageSink::meters(&self, login_id: &str) -> bool` names the logins
+  that the sink meters. It returns `true` by default, so a sink that
+  does not override it meters each login. The gateway calls it once for
+  each successful answer of a metered route, with the `login_id` of the
+  verified turn token, before the answer passes on. It must return at
+  once, because the answer waits for it. For a login where it returns
+  `false`, the gateway does not read the answer and calls no `record`.
+  It cancels the upstream request when the agent closes the connection,
+  as without a sink.
+- For a login that the sink meters, the gateway calls `record` once for
+  each successful answer of a
   [metered route](../../docs/model-usage.md#metered-routes), when the
   answer ends. When the agent closes the connection first, the gateway
   reads and drops the rest of the answer. It calls `record` at the end
@@ -288,10 +309,21 @@ one listener.
 cargo test --locked -p runner-sidecar
 ```
 
-The crate's `clippy.toml` forbids `tokio::spawn` and `tokio::task::spawn`.
-Run detached gateway work on the gateway task tracker, so that
-`Gateway::finish` waits for it. A test that needs a bare task marks it
-with `#[expect(clippy::disallowed_methods, reason = "...")]`.
+The Cargo feature `test-support` adds
+`Gateway::load_with_usage(path, usage)`, for tests only. It loads the
+TOML settings and the file stores as `Gateway::load` does, and sets the
+usage sink `usage`. The crate's integration tests turn the feature on.
+The metering tests use it with the recording
+[usage sink](tests/support/usage.rs) of the tests. The sidecar binary
+has no usage sink and no setting for one.
+
+The crate's `clippy.toml` forbids `tokio::spawn`, `tokio::task::spawn`,
+`tokio::runtime::Handle::spawn`, and
+`tokio::runtime::Handle::spawn_blocking`. Run detached gateway work on
+the gateway task tracker, so that `Gateway::finish` waits for it. The
+file allows `tokio::task::spawn_blocking` for a task that its caller
+awaits in place. A test that needs a bare task marks it with
+`#[expect(clippy::disallowed_methods, reason = "...")]`.
 
 The file also forbids the `tracing` event and span macros. Log each
 gateway warning through `Warning::log`, which logs a fixed text with no
@@ -303,7 +335,8 @@ the workspace file.
 ### Key Code
 
 - [Gateway](src/gateway.rs) builds the gateway from `GatewaySettings` or
-  the TOML settings, and serves its router.
+  the TOML settings, gives the tests a TOML gateway with a usage sink,
+  and serves its router.
 - [Logins](src/logins.rs) defines the login records, `LoginStore`, and
   `TokenLock`.
 - [Login checks](src/login_record.rs) checks each login that a store

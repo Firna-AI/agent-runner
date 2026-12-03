@@ -11,7 +11,16 @@ use super::RawUsage;
 /// Maximum bytes of JSON text in one capture or the merged usage.
 pub(super) const USAGE_CAP: usize = 16_384;
 
-/// The complete usage objects accepted for one answer so far.
+/// The merged provider objects for one answer.
+#[derive(Default)]
+pub(super) struct UsageObjects {
+    /// The merged `usage` object.
+    pub(super) usage: ProviderUsage,
+    /// The merged `tool_usage` object.
+    pub(super) tool_usage: ProviderUsage,
+}
+
+/// The complete objects accepted for one usage field so far.
 #[derive(Default)]
 pub(super) struct ProviderUsage(Option<BTreeMap<String, Box<RawValue>>>);
 

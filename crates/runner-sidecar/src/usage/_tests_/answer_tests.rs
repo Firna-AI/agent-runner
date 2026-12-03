@@ -55,6 +55,7 @@ fn unreadable_content_reports_an_empty_partial_record() {
             "{media}, {encoding}"
         );
         assert_eq!(result.provider_usage, None);
+        assert_eq!(result.provider_tool_usage, None);
         assert_eq!(result.service_tier, None);
         assert_eq!(result.web_searches, None);
     }

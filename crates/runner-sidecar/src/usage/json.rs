@@ -5,7 +5,7 @@ use runner_protocol::turns::Agent;
 use super::fields::{Format, OutputItem, Path, PayloadScope, Scope, Value};
 use super::json_capture::Capture;
 use super::json_lex::{DeepValue, Scan, Token};
-use super::provider::ProviderUsage;
+use super::provider::UsageObjects;
 
 const MAX_DEPTH: usize = 64;
 /// The longest selected key can use six-byte escapes, plus the quotes.
@@ -24,7 +24,7 @@ pub(super) struct JsonReader {
     capture: Option<Capture>,
     selected: Value,
     item: OutputItem,
-    provider_usage: ProviderUsage,
+    usage_objects: UsageObjects,
     invalid: bool,
 }
 
@@ -59,7 +59,7 @@ impl JsonReader {
             capture: None,
             selected: Value::default(),
             item: OutputItem::default(),
-            provider_usage: ProviderUsage::default(),
+            usage_objects: UsageObjects::default(),
             invalid: false,
         }
     }
@@ -81,19 +81,19 @@ impl JsonReader {
     }
 
     /// Return complete captures and delimited counts from any cut usage object.
-    pub(super) fn finish(mut self) -> (Value, ProviderUsage) {
+    pub(super) fn finish(mut self) -> (Value, UsageObjects) {
         self.selected.valid = !self.invalid
             && self.depth == 0
             && matches!(self.position, Position::AfterValue)
             && self.token.as_ref().is_none_or(Token::complete_at_end);
         self.end_partial_capture();
-        (self.selected, self.provider_usage)
+        (self.selected, self.usage_objects)
     }
 
-    /// Finish one event and reset the reader while keeping the answer's provider usage.
+    /// Finish one event and reset the reader while keeping the merged usage objects.
     pub(super) fn end_event(&mut self) -> Value {
         let next = Self {
-            provider_usage: std::mem::take(&mut self.provider_usage),
+            usage_objects: std::mem::take(&mut self.usage_objects),
             ..Self::new(self.agent, self.format)
         };
         std::mem::replace(self, next).finish().0
@@ -246,7 +246,7 @@ impl JsonReader {
     fn start_capture(&mut self, path: Path, byte: u8) {
         if let Some(capture) = Capture::start(path, self.depth, byte) {
             self.capture = Some(capture);
-        } else if let Path::Usage(scope) = path
+        } else if let Path::Usage(scope) | Path::ToolUsage(scope) = path
             && byte != b'n'
         {
             self.selected.bad_usage(scope);
@@ -257,7 +257,12 @@ impl JsonReader {
         if let Some(capture) = self.capture.take_if(|capture| capture.depth == self.depth) {
             if let Path::Usage(scope) = capture.path
                 && (self.format == Format::Event || scope == PayloadScope::Root)
-                && !self.provider_usage.merge(&capture.bytes)
+                && !self.usage_objects.usage.merge(&capture.bytes)
+            {
+                self.selected.bad_usage(scope);
+            }
+            if let Path::ToolUsage(scope) = capture.path
+                && !self.usage_objects.tool_usage.merge(&capture.bytes)
             {
                 self.selected.bad_usage(scope);
             }

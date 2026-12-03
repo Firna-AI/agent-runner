@@ -103,37 +103,38 @@ Depends on: none
 The docs state the requirements of the five decisions. The names of the
 public API come from the design above.
 
-- [ ] `docs/model-usage.md`: the tool usage, the metered logins in the
+- [x] `docs/model-usage.md`: the tool usage, the metered logins in the
       record count and in "Answers that the agent leaves", the definition
       of a complete answer, and "The usage reader".
-- [ ] `docs/credential-sidecar.md`: the cancel rule names the metered
+- [x] `docs/credential-sidecar.md`: the cancel rule names the metered
       logins.
-- [ ] `docs/sidecar-stores.md`: check it, and change it only where it
+- [x] `docs/sidecar-stores.md`: check it, and change it only where it
       states a rule that changes.
-- [ ] `crates/runner-sidecar/README.md`: "Usage sink" and "Development".
+- [x] `crates/runner-sidecar/README.md`: "Usage sink" and "Development".
 
 ## Milestone 2: Code and tests
 
 Depends on: none. The design fixes the public names, so it runs beside
 Milestone 1.
 
-- [ ] Ban `Handle::spawn` and `Handle::spawn_blocking` in
+- [x] Ban `Handle::spawn` and `Handle::spawn_blocking` in
       `crates/runner-sidecar/clippy.toml`, and prove that Clippy reports a
       call of each.
-- [ ] Add the `test-support` feature and `Gateway::load_with_usage`, and
+- [x] Add the `test-support` feature and `Gateway::load_with_usage`, and
       move the metering tests to the file stores.
-- [ ] Add `UsageSink::meters`, and wrap an answer only for a metered
+- [x] Add `UsageSink::meters`, and wrap an answer only for a metered
       login, with a gateway test of a cut answer and of a complete answer
       on a login that the sink does not meter.
-- [ ] Carry `tool_usage` as `provider_tool_usage`, with reader tests for
+- [x] Carry `tool_usage` as `provider_tool_usage`, with reader tests for
       a stream and a JSON answer and one gateway test.
 
 ## Milestone 3: Verification, commit, review, and pull request
 
 Depends on: 1, 2
 
-- [ ] Run the targeted tests and `cargo xtask check`.
-- [ ] Commit with Conventional Commits and push the branch.
+- [x] Run the targeted tests and `cargo xtask check`.
+      Logs: `.context/usage-sink-answers-of-2026-12-03/gate-*.log`.
+- [x] Commit with Conventional Commits and push the branch.
 - [ ] Review the complete local diff against `origin/main` with the
       `implementation-review` skill after the push. Report the findings,
       then apply the fix rule: fix the `fix now` findings, record

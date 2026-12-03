@@ -28,7 +28,7 @@ impl Capture {
                 | Path::ActionType,
                 b'"',
             ) => STRING_CAP,
-            (Path::Usage(_), b'{') => USAGE_CAP,
+            (Path::Usage(_) | Path::ToolUsage(_), b'{') => USAGE_CAP,
             _ => return None,
         };
         Some(Self {

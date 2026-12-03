@@ -55,6 +55,19 @@ impl Gateway {
 
     /// Load the sidecar's private TOML settings and file stores.
     pub async fn load(path: &Path) -> Result<Self, Error> {
+        Self::load_file_stores(path, None).await
+    }
+
+    /// Load the sidecar's private TOML settings and file stores with a usage sink for tests.
+    #[cfg(feature = "test-support")]
+    pub async fn load_with_usage(path: &Path, usage: Arc<dyn UsageSink>) -> Result<Self, Error> {
+        Self::load_file_stores(path, Some(usage)).await
+    }
+
+    async fn load_file_stores(
+        path: &Path,
+        usage: Option<Arc<dyn UsageSink>>,
+    ) -> Result<Self, Error> {
         let (listen, keys, logins, revocations) = settings::load(path).await?;
         let revocations = DenyList::open(
             revocations.path,
@@ -67,7 +80,7 @@ impl Gateway {
             keys,
             Arc::new(logins),
             Arc::new(revocations),
-            None,
+            usage,
         )
     }
 

@@ -21,8 +21,9 @@ routes. The terms are those of the
   logins. By default, a sink meters each login.
 - The gateway asks the sink whether it meters the login of the turn
   token, once for each 2xx answer of a [metered route](#metered-routes).
-  It asks before it passes the answer on. The sink replies at once,
-  because the gateway never delays the answer for the sink.
+  It asks before it passes the answer on, so the answer waits for the
+  reply. The sink replies at once, with no input or output. Reason: the
+  gateway must know the choice before the agent can leave the answer.
 - For a login that the sink does not meter, the gateway acts as without
   a sink. It does not read the answer and gives no record. It cancels
   the upstream request when the agent closes its connection.
@@ -255,7 +256,8 @@ These rules apply to the metered routes for a metered login.
 
 - The gateway gives each record to the sink after the answer ends, or
   when shutdown stops the read of an answer that the agent left.
-- The gateway never delays the answer for the sink.
+- The gateway never delays the answer for a sink call that records
+  usage.
 - The gateway calls the sink once for each record. It does not retry a
   failed call. Reason: the sink owns the durability of its records, as a
   [store](sidecar-stores.md#guarantees-of-a-store) does.

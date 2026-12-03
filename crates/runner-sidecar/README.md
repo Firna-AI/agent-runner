@@ -173,8 +173,8 @@ sink.
   that the sink meters. It returns `true` by default, so a sink that
   does not override it meters each login. The gateway calls it once for
   each successful answer of a metered route, with the `login_id` of the
-  verified turn token, before the answer passes on. It must return at
-  once, because the answer waits for it. For a login where it returns
+  verified turn token, before the answer passes on. The answer waits
+  for it, so it must return at once, with no input or output. For a login where it returns
   `false`, the gateway does not read the answer and calls no `record`.
   It cancels the upstream request when the agent closes the connection,
   as without a sink.
@@ -184,8 +184,8 @@ sink.
   answer ends. When the agent closes the connection first, the gateway
   reads and drops the rest of the answer. It calls `record` at the end
   of the answer, or when `Gateway::finish` stops the read. The call runs
-  on a background task that `Gateway::finish` waits for. The gateway
-  never delays the answer for the sink.
+  on a background task that `Gateway::finish` waits for. The answer
+  never waits for `record`.
 - The gateway does not retry a failed call, so the sink keeps the
   durability of its records. Return from each call, so that `finish` can
   return.

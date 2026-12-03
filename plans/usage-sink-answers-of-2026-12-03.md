@@ -63,8 +63,14 @@ Each item is my call of 2026-12-03 unless it names a decision.
   `fn meters(&self, login_id: &str) -> bool`, which returns `true` by
   default.
   - It is synchronous. Reason: the gateway asks it before it passes on
-    the answer, and "Delivery" in `docs/model-usage.md` says that the
-    gateway never delays the answer for the sink.
+    the answer, so the answer waits for the reply, and a synchronous
+    method that does no input or output keeps that wait short. The gateway
+    must know the choice before the agent can leave the answer. Review
+    finding 114 of 2026-12-03 narrowed the no-delay rule of "Delivery" in
+    `docs/model-usage.md` to the sink calls that record usage. Not
+    chosen: a set of metered logins that the backend gives in advance,
+    which needs no call while the answer waits but replaces this public
+    method and can lag the logins of the backend.
   - The default keeps the behaviour on `origin/main` for a sink that does
     not override it, and a sink that forgets it still meters each answer.
   - The gateway asks once for each 2xx answer of a metered route, with

@@ -1,6 +1,5 @@
 //! A channel-backed usage sink and a gateway with file stores.
 
-use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,7 +27,6 @@ const ACCOUNT_ID: &str = "account-1";
 /// The sink records each call before performing its configured action.
 pub struct MemoryUsage {
     records: mpsc::UnboundedSender<ModelUsage>,
-    metered_logins: Option<BTreeSet<String>>,
     next: Mutex<Option<NextCall>>,
 }
 
@@ -38,12 +36,10 @@ enum NextCall {
 }
 
 impl MemoryUsage {
-    fn new(metered_logins: Option<&[&str]>) -> (Arc<Self>, mpsc::UnboundedReceiver<ModelUsage>) {
+    fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<ModelUsage>) {
         let (records, received) = mpsc::unbounded_channel();
         let sink = Self {
             records,
-            metered_logins: metered_logins
-                .map(|ids| ids.iter().copied().map(str::to_owned).collect()),
             next: Mutex::new(None),
         };
         (Arc::new(sink), received)
@@ -64,12 +60,6 @@ impl MemoryUsage {
 
 #[async_trait::async_trait]
 impl UsageSink for MemoryUsage {
-    fn meters(&self, login_id: &str) -> bool {
-        self.metered_logins
-            .as_ref()
-            .is_none_or(|ids| ids.contains(login_id))
-    }
-
     async fn record(&self, usage: ModelUsage) -> Result<(), UsageSinkError> {
         let next = self.next.lock().unwrap().take();
         self.records.send(usage).or(Err(UsageSinkError))?;
@@ -142,14 +132,14 @@ pub struct MeteredGateway {
 impl MeteredGateway {
     /// Start a gateway with a fixture login and upstream.
     pub async fn start(endpoint: Endpoint, upstream: Router) -> Self {
-        Self::start_with_metered_logins(endpoint, upstream, None).await
+        Self::start_with_usage(endpoint, upstream, |sink| sink).await
     }
 
-    /// Start with a sink that can restrict metering to the given login IDs.
-    pub async fn start_with_metered_logins(
+    /// Start a gateway with a wrapper around the recording sink.
+    pub async fn start_with_usage(
         endpoint: Endpoint,
         upstream: Router,
-        metered_logins: Option<&[&str]>,
+        wrap: impl FnOnce(Arc<MemoryUsage>) -> Arc<dyn UsageSink>,
     ) -> Self {
         let upstream = match endpoint {
             Endpoint::ChatGpt => upstream.route(
@@ -167,8 +157,8 @@ impl MeteredGateway {
         let upstream = guarded(Server::start(upstream)).await;
         let dir = TempDir::new().unwrap();
         let path = gateway_settings(&dir, &endpoint.login_settings(&dir, &upstream.url()));
-        let (sink, records) = MemoryUsage::new(metered_logins);
-        let gateway = guarded(Gateway::load_with_usage(&path, sink.clone()))
+        let (sink, records) = MemoryUsage::new();
+        let gateway = guarded(Gateway::load_with_usage(&path, wrap(sink.clone())))
             .await
             .unwrap();
         let sidecar = guarded(Server::start(gateway.router())).await;

@@ -51,6 +51,23 @@ fn codex_json_reads_tool_usage_only_at_the_root() {
 }
 
 #[test]
+fn codex_keeps_both_raw_usage_objects_with_independent_limits() {
+    let model_usage = format!(r#"{{"input_tokens":7,"padding":"{}"}}"#, "a".repeat(9_000));
+    let tool_usage_json = format!(
+        r#"{{"web_search":{{"num_requests":1,"padding":"{}"}}}}"#,
+        "b".repeat(9_000),
+    );
+    let answer = format!(r#"{{"usage":{model_usage},"tool_usage":{tool_usage_json}}}"#);
+    let record = read_codex_json(&answer);
+    assert_eq!(
+        record.provider_usage.as_ref().map(RawUsage::as_str),
+        Some(model_usage.as_str()),
+    );
+    assert_eq!(tool_usage(&record), Some(tool_usage_json.as_str()));
+    assert!(!record.partial);
+}
+
+#[test]
 fn cut_tool_usage_keeps_prior_complete_objects() {
     let record = read_codex_stream(
         r#"data: {"type":"response.in_progress","response":{"usage":{"input_tokens":7},"tool_usage":{"web_search":{"num_requests":1}}}}

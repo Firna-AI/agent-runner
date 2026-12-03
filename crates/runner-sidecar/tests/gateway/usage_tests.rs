@@ -169,7 +169,6 @@ async fn empty_successful_answer_reports_one_partial_record() {
         "fixture-login".to_owned(),
         Agent::Codex,
     );
-    usage.provider_tool_usage = None;
     usage.partial = true;
     assert_eq!(fixture.finish().await, [usage]);
 }
@@ -209,7 +208,6 @@ fn expected(
     );
     record.model = Some(model.to_owned());
     record.tokens = tokens;
-    record.provider_tool_usage = None;
     record.web_searches = (agent == Agent::Codex).then_some(0);
     record.partial = partial;
     ExpectedUsage {

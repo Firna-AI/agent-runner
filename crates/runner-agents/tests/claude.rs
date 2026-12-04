@@ -6,8 +6,9 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 
-use runner_agents::Driver;
+use runner_agents::{CLAUDE_VERSION, Driver};
 use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::handshake::AgentOffer;
 use runner_core::protocol::ids::NoticeId;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::tool_details::ToolState;
@@ -41,12 +42,12 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
     settings.agents.mcp_entries = vec!["host".into(), "broken".into()];
     let driver = bounded(Driver::discover(&settings)).await.unwrap();
     assert_eq!(
-        driver
-            .offers()
-            .iter()
-            .map(|offer| offer.agent)
-            .collect::<Vec<_>>(),
-        [Agent::Claude]
+        driver.offers(),
+        [AgentOffer {
+            agent: Agent::Claude,
+            version: CLAUDE_VERSION.into(),
+            login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+        }]
     );
     let mut request = request(&settings, Agent::Claude, LoginKind::Token);
     request.commit_author = Some(CommitAuthor {

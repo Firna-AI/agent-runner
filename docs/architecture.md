@@ -72,7 +72,7 @@ transport.
 | `runner-update` | Release manifest, download, staging, apply, rollback, and idle swap. |
 | `runner-receiver` | The backend library: handshake, confirms, deduplication, cursor storage trait, typed events, commands, secret approvals. |
 | `runner-sidecar` | The credential sidecar library and binary. |
-| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`, `git-credential`. |
+| `runner-cli` | The library that composes the standard runner for a host program, and the `agent-runner` binary: `run`, `mcp`, `update`, `measure`, `git-credential`. |
 | `xtask` | The gate: format, lint, tests, file length, smoke test. |
 
 The dependency direction:
@@ -81,8 +81,9 @@ The dependency direction:
 - `runner-receiver -> runner-transport -> runner-protocol`.
 - The receiver never depends on `runner-core`.
 - `runner-agents`, `runner-files`, `runner-stats`, and `runner-update`
-  implement traits of `runner-core`. `runner-cli` composes them with a
-  transport.
+  implement traits of `runner-core`. `runner-cli` composes them. Its
+  library takes the backend connection from a host program. Its binary
+  adds the configured transport and the updater.
 - `runner-sidecar` depends only on `runner-protocol` among the workspace
   crates, for the turn token format. So a backend that signs turn tokens
   and a sidecar that checks them share one implementation.
@@ -131,9 +132,9 @@ These rules hold at the boundaries:
    [metered routes](model-usage.md#metered-routes) to that sink, for the
    logins that the sink meters.
 3. **Secret runs and backend tools.** The agent calls a tool of the
-   `agent-runner mcp` server. The server asks the runner over a private
-   socket. The runner sends `secret.request` or `tool.call` to the
-   backend, and gets `secret.grant`, `secret.deny`, or `tool.result`.
+   runner server. The server asks the runner over a private socket. The
+   runner sends `secret.request` or `tool.call` to the backend, and gets
+   `secret.grant`, `secret.deny`, or `tool.result`.
 4. **Git credentials.** Git in the agent process asks the runner for a
    GitHub token. The runner asks the sidecar with the turn token.
 5. **Updates.** On Linux, the runner reads the signed manifest of its
@@ -226,8 +227,10 @@ The runner supports Linux first, and macOS for the core (Decision 8).
 - **Sidecar:** the credential sidecar. It holds the real logins.
 - **Gateway:** the HTTP routes that take model requests with a turn
   token. The sidecar serves them, and a backend can serve them too.
-- **Runner server:** the `agent-runner mcp` server of each agent process.
-  It serves secret runs and backend tools.
+- **Runner server:** the MCP server that the runner adds to each agent
+  process. It serves secret runs and backend tools. For the
+  `agent-runner` binary, its command is `agent-runner mcp`. A host program
+  that embeds the runner names its own program and arguments for it.
 - **Login:** a real credential: a Claude subscription token, an API key, a
   ChatGPT sign-in, or a GitHub login.
 - **Login kind:** `token` for a subscription or a sign-in, or `api-key`.

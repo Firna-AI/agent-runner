@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, option B of review finding 540 of round 4, the wider fix split off the direct fix. The round 4 check replaced the first option A of that finding with the direct fix that A holds here, and commit `55f4627` applied it. Option C here is the first text of option A.
-- **Location:** `crates/runner-core/src/secrets/service.rs:80`, `Shared::secret`, with the wait at `:117` to `:128` and the timer at `:127`. `crates/runner-core/src/secrets/pending.rs:58`, `Pending::answer`, with the expiry check at `:70` to `:74`. `crates/runner-core/src/secrets/pending.rs:80`, the `Drop` of `Wait`. `crates/runner-core/src/secrets/registry.rs:32` and `:33`, `Tools::approvals` and `Tools::calls`. `crates/runner-core/src/secrets/service.rs:237`, `Shared::publish`, with its deadline check. `crates/runner-core/tests/scenarios/secrets/publication.rs:199`, `an_on_time_approval_answer_wins_when_its_deadline_is_also_ready`. `crates/runner-core/src/_tests_/approval_tests.rs:19`, `ignores_an_answer_at_the_deadline_before_the_timer_is_polled`. `docs/secrets.md:74` to `:81`.
+- **Location:** `crates/runner-core/src/secrets/service.rs:82`, `Shared::secret`, with the wait at `:119` to `:130` and the timer at `:129`. `crates/runner-core/src/secrets/pending.rs:58`, `Pending::answer`, with the expiry check at `:70` to `:74`. `crates/runner-core/src/secrets/pending.rs:80`, the `Drop` of `Wait`. `crates/runner-core/src/secrets/registry.rs:33` and `:34`, `Tools::approvals` and `Tools::calls`. `crates/runner-core/src/secrets/service.rs:248`, `Shared::publish`, with its deadline check. `crates/runner-core/tests/scenarios/secrets/publication.rs:199`, `an_on_time_approval_answer_wins_when_its_deadline_is_also_ready`. `crates/runner-core/src/_tests_/approval_tests.rs:19`, `ignores_an_answer_at_the_deadline_before_the_timer_is_polled`. [The request](../../docs/secrets.md#the-request).
 - **Reason:** The direct fix makes an answer that is ready win over the timer, and the shared approval state changes the registry and the wait together.
 
 - **Terms:**
@@ -11,7 +11,7 @@
   - **Approval request:** the `secret.request` event that asks the backend to allow one command with named secret values.
   - **Work guard:** the read lock on `Session::work` in `crates/runner-core/src/secrets/registry.rs`, which each socket request of the runner server holds for its whole request.
 - **Background:**
-  - `docs/secrets.md:74` to `:76` say that the runner sets `expiresAt` to 90 seconds after the request, and that the call waits for the answer, the expiry, or the end of its turn, whichever comes first. `:80` to `:81` say that an answer after the expiry changes nothing.
+  - [The request](../../docs/secrets.md#the-request) says that the runner sets `expiresAt` to 90 seconds after the request, and that the call waits for the answer, the expiry, or the end of its turn, whichever comes first. The same section says that an answer after the expiry changes nothing.
   - `Pending::answer` accepts a `secret.grant` or a `secret.deny` only while the session runs and the clock is before the deadline. It then sends the answer on the reply channel of the wait.
   - When a wait ends, the `Drop` of `Wait` removes its entry from the registry. A later answer then finds no entry and changes nothing.
   - `Shared::secret` waits in a biased `select!` for three branches: the end of the turn, the publication and the answer, and a timer of the time left until the deadline.
@@ -25,7 +25,7 @@
   - **A.** Keep the answer branch before the timer, with the fake-clock test. Commit `55f4627` applied this direct fix, so A changes nothing more. The outcome still depends on the order of the branches. Effort: Small.
   - **B.** Let the approval registry settle the answer and the expiry as one outcome. The wait then gets either the accepted answer or `expired` from the registry, with no timer of its own. Keep publication under the same deadline, keep the removal of an ended wait, and keep the check of the end of the turn before a command runs. The change of `Pending` also reaches the backend tool calls, which have no deadline. Keep both approval tests. Effort: Medium.
   - **C.** On a timeout, check for an answer that the registry already accepted, before the call returns `expired`. Keep the check of the end of the turn, and keep the fake-clock test. The two places still decide apart. Effort: Small.
-- **Left out:** A longer deadline changes the approval contract of `docs/secrets.md:74`. An answer that skips the time check of the registry lets a late answer run a command.
+- **Left out:** A longer deadline changes the approval contract of [The request](../../docs/secrets.md#the-request). An answer that skips the time check of the registry lets a late answer run a command.
 - **Wider fix:** B. One outcome cannot let the timer replace an answer that the registry accepted.
 - **Previous examples:** Commit `7753c68` put the handling of the answer ahead of the timer. Commit `61f4e77` moved the timer ahead of the answer, and commit `55f4627` restored the order.
 - **Related:**

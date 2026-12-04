@@ -6,7 +6,7 @@ use runner_core::git_credentials::socket;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_sidecar::git::{self, IoError};
 
-pub(crate) struct Gateway(pub(crate) runner_sidecar::git::client::Client);
+pub(super) struct Gateway(pub(super) git::client::Client);
 
 #[runner_core::async_trait]
 impl runner_core::git_credentials::Gateway for Gateway {
@@ -28,6 +28,7 @@ impl git::Runner for Socket {
     }
 }
 
-pub(crate) async fn run(operation: &str) -> Result<(), IoError> {
+/// Execute one Git credential helper operation over standard input and output.
+pub async fn git_credential(operation: &str) -> Result<(), IoError> {
     git::execute(operation, stdin().lock(), stdout().lock(), &Socket).await
 }

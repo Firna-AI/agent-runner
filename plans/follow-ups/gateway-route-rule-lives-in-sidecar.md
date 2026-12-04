@@ -3,14 +3,21 @@
 - **Severity:** Medium. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review findings 940 option D and 1041 option C.
-- **Location:** `crates/runner-sidecar/src/revocation/client.rs:30`, `crates/runner-cli/src/revoke_turn.rs:12`, `crates/runner-core/src/runtime/prepare.rs:60`, `crates/runner-protocol/src/credentials.rs:71`, [Gateway routes](../../docs/credential-sidecar.md#gateway-routes).
+- **Location:** `crates/runner-sidecar/src/revocation/client.rs:30`, `Client::revocation_url`, the sidecar builder. `crates/runner-cli/src/revoke_turn.rs:12`, `Gateway::revocation_url`, the CLI adapter. `crates/runner-core/src/runtime/prepare.rs:189` to `:194`, the gateway URL check of `Shared::valid_gateway`, which calls `Revoker::revocation_url`. `crates/runner-protocol/src/credentials.rs:71`, `parse_gateway_url`. [Gateway routes](../../docs/credential-sidecar.md#gateway-routes).
 - **Reason:** Moving the route rule into the protocol requires deciding whether all core embedders must use the binary's model gateway paths.
 
 - **Terms:**
   - **Model gateway URL:** The base address for an agent's model requests.
   - **Revoke route:** The gateway endpoint that disables a turn token.
-- **Background:** The binary requires `gatewayUrl` to end with `/v1/model/claude` or `/v1/model/codex`, allowing trailing slashes. The CLI adapter calls the sidecar builder to check the suffix and replace it with `/v1/turn/revoke`. The builder keeps the preceding path prefix. The core validates the HTTP target and calls `Revoker::revocation_url` when `Services::turn_revoker` is set. That optional service defaults to `None`.
-- **Problem:** The sidecar owns the route rule, so core admission relies on the embedding application to connect it. The CLI and builder tests cover the shipped path. A core embedding can omit that validation or implement a different rule.
+- **Background:**
+  - The binary requires `gatewayUrl` to end with `/v1/model/claude` or `/v1/model/codex`, allowing trailing slashes.
+  - Since 2026-12-04, a host program that embeds the runner through the `runner-cli` library has the same requirement. `Composition` in `crates/runner-cli/src/composition.rs` adds the same turn revoker.
+  - [Gateway routes](../../docs/credential-sidecar.md#gateway-routes) states the requirement for the binary and for a host program that embeds the same runner.
+  - A host that composes `runner-core` directly still chooses its own revoker.
+  - The CLI adapter calls the sidecar builder to check the suffix and replace it with `/v1/turn/revoke`. The builder keeps the path prefix before the suffix.
+  - The core validates the HTTP target with `parse_gateway_url`. It calls `Revoker::revocation_url` only when `Services::turn_revoker` is set.
+  - That optional service defaults to `None`.
+- **Problem:** The sidecar owns the route rule, so core admission relies on the embedding application to connect it. Tests check the rule only on the shipped path: `a_turn_with_an_unsupported_gateway_path_fails_as_invalid_command` in `crates/runner-cli/tests/revocation_admission.rs`, and `revocation_url_preserves_the_prefix_of_a_plain_http_gateway` and `revocation_url_refuses_targets_the_http_client_cannot_send` in `crates/runner-sidecar/src/revocation/_tests_/client_tests.rs`. A core embedding can omit that validation or implement a different rule.
 - **Impact if no action:** New embeddings or client code can accept a gateway path with no supported revoke route.
 - **Root question:** Which callers should enforce the model gateway path rule before allowing a turn to start?
 - **Options:**
@@ -20,6 +27,11 @@
 - **Left out:** Copying the suffix check into the core creates two implementations that can disagree.
 - **Wider fix:** D. One protocol rule can serve admission and revocation for all callers.
 - **Previous examples:** Commit `6d719f8` moved common gateway URL parsing into `runner-protocol` for admission, drivers, and sidecar clients. Commit `1c05862` covers refusal through the production builder and CLI.
-- **Related:** `plans/follow-ups/refused-turn-revocation-delays-other-threads.md` covers the timing of the revocation call after validating the route.
+- **Related:**
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same code, the revocation path of a turn. This item decides where to check the route, and that item covers the timing of the revocation call after the check.
+  - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: a similar cause. The binary applies a rule that the libraries leave to each embedder, and only the binary's tests cover it.
+  - `plans/follow-ups/stop-admission-refusal-precedence.md`: same code. Its option D moves the gateway URL check of admission after the Stop signal, and option D here changes what that check requires.
+  - `plans/follow-ups/queued-stop-skips-pending-token-revocation.md`: same code. Its option A checks that the model gateway URL is usable before a queued Stop revokes, which is the check that option D here changes.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Option D here updates the credential contract in `docs/credential-sidecar.md`, which option A there splits, so the later of the two branches updates the other.
 - **Recommendation:** D. It would give core embedders and the shipped sidecar the same route contract.
 - **Action:** ask the user, because applying the binary's route rule in the core would change the credential contract for its embedders.

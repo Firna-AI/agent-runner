@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::error::Error;
 use crate::filter::OutputFilter;
 
-use super::config::{AgentEnvironment, RunnerMcp};
+use super::config::{AgentEnvironment, HelperCommands, RunnerMcp};
 use super::pending::Pending;
 #[cfg(target_os = "linux")]
 use super::process::{CommandRunner, Shell};
@@ -27,7 +27,7 @@ pub(super) enum Decision {
 }
 
 pub(crate) struct Tools {
-    program: PathBuf,
+    helpers: HelperCommands,
     socket: PathBuf,
     sessions: Arc<Sessions>,
     pub(super) approvals: Pending<RequestId, Decision>,
@@ -64,9 +64,9 @@ pub(super) struct Session {
 }
 
 impl Tools {
-    pub(crate) fn new(program: PathBuf, socket: PathBuf) -> Self {
+    pub(crate) fn new(helpers: HelperCommands, socket: PathBuf) -> Self {
         Self {
-            program,
+            helpers,
             socket,
             sessions: Arc::default(),
             approvals: Pending::default(),
@@ -77,7 +77,7 @@ impl Tools {
     }
 
     pub(crate) fn config(&self) -> RunnerMcp {
-        RunnerMcp::new(self.program.clone(), self.socket.clone())
+        RunnerMcp::with_helpers(self.helpers.clone(), self.socket.clone())
     }
 
     pub(crate) fn activate(

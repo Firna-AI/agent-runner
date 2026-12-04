@@ -35,5 +35,6 @@
 - **Related:**
   - [Command budget](../../docs/protocol.md#command-budget) defines the ordinary slot that a report repair reserves.
   - [Stop admission](../../docs/protocol.md#stop-admission) also uses the receiver store for a check before budget reservation.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `### Command budget` and `### Stop admission` of `docs/protocol.md`, which this item cites and links, so the later of the two branches updates the other.
 - **Recommendation:** A. It closes the race for the initial list and for repairs queued later, with the store interface that exists now. E is the small option that also removes the extra scan of ordinary reconnects.
 - **Action:** fix after merge, apply A, because the race needs overlapping connections, and the extra refresh leaves the stored report intact.

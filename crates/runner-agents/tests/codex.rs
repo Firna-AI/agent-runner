@@ -13,9 +13,10 @@ mod support;
 use std::fs;
 use std::path::PathBuf;
 
-use runner_agents::Driver;
+use runner_agents::{CODEX_VERSION, Driver};
 use runner_core::file_service::CodexSkillInput;
 use runner_core::protocol::credentials::{AccountClaims, LoginKind};
+use runner_core::protocol::handshake::AgentOffer;
 use runner_core::protocol::ids::{AccountId, CommandId, MessageId, NoticeId};
 use runner_core::protocol::turns::{Agent, Notice, UserMessage};
 use runner_core::{
@@ -33,12 +34,12 @@ async fn configured(dir: &tempfile::TempDir) -> (Driver, Settings) {
     ));
     let driver = bounded(Driver::discover(&settings)).await.unwrap();
     assert_eq!(
-        driver
-            .offers()
-            .iter()
-            .map(|offer| offer.agent)
-            .collect::<Vec<_>>(),
-        [Agent::Codex]
+        driver.offers(),
+        [AgentOffer {
+            agent: Agent::Codex,
+            version: CODEX_VERSION.into(),
+            login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+        }]
     );
     (driver, settings)
 }

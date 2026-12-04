@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use unimock::{MockFn, Unimock, matching};
 
 use crate::git_credentials::GatewayMock;
-use crate::secrets::Tools;
+use crate::secrets::{HelperCommands, Tools};
 use crate::services::Services;
 
 #[tokio::test]
@@ -37,7 +37,7 @@ async fn turn_close_discards_a_blocked_git_credential_reply() {
         thread_id: ThreadId::new("thread").unwrap(),
         turn_id: TurnId::new("git").unwrap(),
     };
-    let tools = Tools::new(Default::default(), Default::default());
+    let tools = Tools::new(HelperCommands::new(Default::default()), Default::default());
     let config = tools.config();
     let (_stop, stop) = watch::channel(false);
     let process = tools

@@ -11,6 +11,12 @@ use crate::program::Program;
 use crate::storage::Storage;
 use crate::{claude, codex};
 
+/// The Claude version the driver checks with `--version` and offers in `hello`.
+pub const CLAUDE_VERSION: &str = "2.1.318";
+
+/// The Codex version the driver checks with `--version` and offers in `hello`.
+pub const CODEX_VERSION: &str = "0.170.0";
+
 /// The process driver for the configured agent programs.
 pub struct Driver {
     claude: Option<Program>,
@@ -32,12 +38,12 @@ impl Driver {
             Program::probe(
                 Agent::Claude,
                 settings.agents.claude.path.as_ref(),
-                claude::VERSION
+                CLAUDE_VERSION
             ),
             Program::probe(
                 Agent::Codex,
                 settings.agents.codex.path.as_ref(),
-                codex::VERSION
+                CODEX_VERSION
             ),
         );
         let enabled = claude.is_some() || codex.is_some();

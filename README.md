@@ -32,7 +32,8 @@ The runner:
 
 The work is in progress. `runner-protocol`, `runner-transport`, and
 `runner-receiver` are built. `agent-runner run` uses `runner-core` and
-`runner-agents` to run Claude and Codex. `agent-runner mcp` serves
+`runner-agents` to run Claude and Codex. A host program can embed the
+same runner through the `runner-cli` library. `agent-runner mcp` serves
 approved secret runs and backend tools. `runner-sidecar` serves the
 credential gateway for Claude, Codex, and GitHub. `runner-files` supplies
 file and optional reports, with restore-aware watches in `boat` builds.
@@ -53,7 +54,7 @@ times the first reply after a host resume in `live` builds.
 | `runner-update` | Release manifest, download, staging, apply, rollback, and idle swap. |
 | `runner-receiver` | The backend library: handshake, confirms, deduplication, cursor storage trait, typed events, commands, secret approvals. |
 | `runner-sidecar` | The credential sidecar library and binary. |
-| `runner-cli` | The `agent-runner` binary: `run`, `mcp`, `update`, `measure`, `git-credential`. |
+| `runner-cli` | The library that composes the standard runner for a host program, and the `agent-runner` binary: `run`, `mcp`, `update`, `measure`, `git-credential`. |
 | `xtask` | The gate: format, lint, tests, file length, smoke test. |
 
 A backend depends on `runner-receiver`, which needs only the protocol and
@@ -64,8 +65,8 @@ the transport. It never depends on `runner-core`.
 | Command | Purpose |
 | --- | --- |
 | `agent-runner run --config <file>` | Runs the runner with the settings of a TOML file. |
-| `agent-runner mcp` | The stdio MCP server that each agent process starts. It serves secret runs and backend tools. |
-| `agent-runner git-credential` | The Git credential helper of each agent process. |
+| `agent-runner mcp` | The stdio MCP server that `agent-runner run` adds to each agent process. It serves secret runs and backend tools. |
+| `agent-runner git-credential` | The Git credential helper that `agent-runner run` gives each agent process. |
 | `agent-runner update check --config <file>`, `agent-runner update apply --config <file>` | Stage a newer signed release, and make it active. |
 | `agent-runner measure` | Times the first agent start after a host resume. See [first-start measurement](crates/runner-cli/README.md#first-start-measurement). |
 | `agent-runner-sidecar` | Runs the credential sidecar. |

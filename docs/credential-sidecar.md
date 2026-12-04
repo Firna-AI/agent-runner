@@ -131,6 +131,7 @@ connection to the backend for each request.
 The `agent-runner` binary requires the path of `gatewayUrl` to end in
 `/v1/model/claude` or `/v1/model/codex`, with optional trailing slashes.
 It uses that suffix to build the revoke URL before it starts an agent.
+A host program that embeds the same runner has the same requirement.
 The sidecar forwards only these routes relative to those bases:
 
 | Agent and login | Method and route | Upstream base |
@@ -223,7 +224,12 @@ The sidecar forwards only these routes relative to those bases:
 - The login store of the sidecar holds the GitHub logins. The sidecar
   refreshes them as [Refresh](sidecar-stores.md#refresh) says.
 - With `gitCredentialUrl`, Git in each agent process of the turn gets the
-  credential helper `agent-runner git-credential` for `https://github.com`.
+  credential helper of the runner for `https://github.com`.
+- For the `agent-runner` binary, the command of the helper is
+  `agent-runner git-credential`. A host program that embeds the runner
+  names the program and the arguments of the command, as for
+  [the runner server](secrets.md#the-runner-server). Git adds its
+  operation, such as `get`, after those arguments.
 - The helper asks the runner over the private socket of
   [the runner server](secrets.md#the-runner-server). The runner calls
   `gitCredentialUrl` with the turn token.
@@ -234,8 +240,8 @@ The sidecar forwards only these routes relative to those bases:
   HTTP 204.
 - Without `gitCredentialUrl`, and after the end of the turn, the helper
   gives Git no credential.
-- `agent-runner git-credential token` prints only the token, for the
-  GitHub CLI.
+- The `token` operation of the helper prints only the token, for the
+  GitHub CLI, as in `agent-runner git-credential token`.
 
 ## Accepted risks
 

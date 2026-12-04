@@ -9,6 +9,6 @@ mod output;
 mod session;
 mod wire;
 
+pub(crate) use self::launch::start;
 #[cfg(feature = "live")]
 pub(crate) use self::launch::start_measurement;
-pub(crate) use self::launch::{VERSION, start};

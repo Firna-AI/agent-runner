@@ -61,7 +61,7 @@ async fn only_a_live_process_key_can_request_the_signed_turns_github_credential(
             ("credential.https://github.com.helper", "".into()),
             (
                 "credential.https://github.com.helper",
-                "!'agent-runner' git-credential".into(),
+                "!'agent-runner' 'git-credential'".into(),
             ),
         ]
     );

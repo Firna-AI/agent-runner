@@ -1,26 +1,26 @@
 //! Compose Linux release updates and expose the check and apply commands.
 
-use std::path::PathBuf;
-
-use clap::{Args, Subcommand};
-use runner_update::Error;
-
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::process::Command;
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 
+use clap::{Args, Subcommand};
+#[cfg(target_os = "linux")]
+use runner_cli::release;
 #[cfg(target_os = "linux")]
 use runner_core::protocol::handshake::Release;
 #[cfg(target_os = "linux")]
-use runner_core::{Services, Settings, Updater};
+use runner_core::{Settings, Updater};
+use runner_update::Error;
 #[cfg(target_os = "linux")]
 use runner_update::{ApplyMode, ApplyStatus, CheckStatus, ReleaseUpdater};
 
 #[cfg(target_os = "linux")]
-use crate::{load_settings, release};
+use crate::load_settings;
 
 #[derive(Args)]
 pub(crate) struct UpdateArgs {
@@ -52,20 +52,18 @@ pub(crate) fn configure(
     settings: &mut Settings,
     release: Release,
     config: PathBuf,
-    services: &mut Services,
-) -> Result<(), runner_core::Error> {
+) -> Result<Option<Arc<dyn Updater>>, runner_core::Error> {
     if settings.agents.claude.path.is_none() || settings.agents.codex.path.is_none() {
         let (claude, codex) = ReleaseUpdater::bundled_programs(&settings.update, &release)
             .or(Err(runner_core::Error::Settings("update.root")))?;
         settings.agents.claude.path = settings.agents.claude.path.take().or(claude);
         settings.agents.codex.path = settings.agents.codex.path.take().or(codex);
     }
-    if let Some(updater) = ReleaseUpdater::configured(&settings.update, release, config)
-        .or(Err(runner_core::Error::Settings("update")))?
-    {
-        services.updater = Arc::new(updater);
-    }
-    Ok(())
+    Ok(
+        ReleaseUpdater::configured(&settings.update, release, config)
+            .or(Err(runner_core::Error::Settings("update")))?
+            .map(|updater| -> Arc<dyn Updater> { Arc::new(updater) }),
+    )
 }
 
 #[cfg(target_os = "linux")]

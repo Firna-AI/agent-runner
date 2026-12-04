@@ -28,5 +28,6 @@
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md` changes the same `Shared::finish` path and proposes one finalization path for its callers.
   - `plans/follow-ups/stop-drops-detached-turn-saves.md` also proposes one finalizer for running turns, as in C.
   - `plans/follow-ups/stop-admission-refusal-precedence.md` covers which end to publish when admission also refuses the turn.
+  - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same code. Option A here checks that the model gateway URL is usable before it revokes, and that item decides which route rule that check applies.
 - **Recommendation:** B. One owner keeps the credential available and orders revocation before the single end.
 - **Action:** fix after merge, apply B, because the missed revocation predates this change and the token never reached an agent.

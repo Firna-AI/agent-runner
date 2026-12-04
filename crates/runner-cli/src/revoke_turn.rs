@@ -5,7 +5,7 @@ use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::revocation::{Revoker, Unavailable};
 use runner_sidecar::revocation::Client;
 
-pub(crate) struct Gateway(pub(crate) Client);
+pub(super) struct Gateway(pub(super) Client);
 
 #[async_trait]
 impl Revoker for Gateway {

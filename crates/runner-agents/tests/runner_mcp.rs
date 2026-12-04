@@ -14,7 +14,7 @@ use runner_agents::Driver;
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{Agent, McpServer};
-use runner_core::{AgentDriver, AgentError, AgentEvent, RunnerMcp, Settings};
+use runner_core::{AgentDriver, AgentError, AgentEvent, HelperCommands, RunnerMcp, Settings};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -122,6 +122,14 @@ async fn assert_registration(agent: Agent, dir: &TempDir) {
     let driver = bounded(Driver::discover(&settings)).await.unwrap();
     let mut request = request(&settings, agent, LoginKind::ApiKey);
     request.choice.model = "mcp-registration".into();
+    request.runner_mcp = RunnerMcp::with_helpers(
+        HelperCommands::new(request.runner_mcp.command().to_owned()).with_mcp_args([
+            "agent",
+            "--runner-helper",
+            "mcp",
+        ]),
+        request.runner_mcp.socket_path().to_owned(),
+    );
     let mcp = request.runner_mcp.clone();
     let expected_env = mcp.env();
     let session = bounded(driver.start(request)).await.unwrap();
@@ -136,14 +144,15 @@ async fn assert_registration(agent: Agent, dir: &TempDir) {
             env: BTreeMap::new(),
         })
     );
+    let McpServer::Stdio { command, args, env } = &config.mcp_servers[RunnerMcp::NAME] else {
+        panic!("expected a stdio server");
+    };
+    assert_eq!(command, mcp.command().to_str().unwrap());
     assert_eq!(
-        config.mcp_servers.get(RunnerMcp::NAME),
-        Some(&McpServer::Stdio {
-            command: mcp.command().to_str().unwrap().into(),
-            args: vec![SensitiveString::new("mcp")],
-            env: expected_env.clone(),
-        })
+        args.iter().map(SensitiveString::expose).collect::<Vec<_>>(),
+        ["agent", "--runner-helper", "mcp"]
     );
+    assert_eq!(env, &expected_env);
     assert_eq!(read_mcp_environment(root), expected_env);
     assert_eq!(
         mcp.set_agent_environment(BTreeMap::new()),
@@ -172,7 +181,7 @@ async fn assert_git_registration(agent: Agent) {
     let driver = bounded(Driver::discover(&settings)).await.unwrap();
     let key = "credential.https://github.com.helper";
     let helper = format!(
-        "!'{}'\\''s ! executable' git-credential",
+        "!'{}'\\''s ! executable' 'agent' '--runner-helper' 'git-credential'",
         root.join("runner").display()
     );
     let reset = format!("{key}\n\0{key}\n{helper}\0");
@@ -195,8 +204,12 @@ async fn assert_git_registration(agent: Agent) {
         let mut request = request(&settings, agent, LoginKind::ApiKey);
         request.choice.model = "git-credentials".into();
         request.credential.git_credential_url = route.map(str::to_owned);
-        request.runner_mcp = RunnerMcp::new(
-            root.join("runner's ! executable"),
+        request.runner_mcp = RunnerMcp::with_helpers(
+            HelperCommands::new(root.join("runner's ! executable")).with_git_credential_args([
+                "agent",
+                "--runner-helper",
+                "git-credential",
+            ]),
             request.runner_mcp.socket_path().to_owned(),
         );
         let mcp = request.runner_mcp.clone();

@@ -1,0 +1,34 @@
+# Follow-up items cite docs by line
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-04, from pull request #21 (the embedding change), review finding 216. It is the wider fix that the change split off that finding.
+- **Location:** The items under `plans/follow-ups/` that cite a doc by line, which `grep -rlE 'docs/[a-z-]+\.md:[0-9]+' plans/follow-ups --exclude=follow-ups-cite-docs-by-line.md` lists. Also the follow-up template of the shared `plans` skill, `skills/plans/templates/follow-up.md` in the shared skills repository `Firna-AI/skills` (`AGENTS.md` calls it `futex-ai/skills`), whose **Location** slot asks for "Each file path and line".
+- **Reason:** The conversion edits about 18 items outside the change that found the problem, and the template lives in `Firna-AI/skills`, outside this repository.
+
+- **Terms:**
+  - **Follow-up item:** a file under `plans/follow-ups/` that records work that waits until after a merge, with every fact that the work needs.
+  - **Section link:** a Markdown link to a heading of a doc, such as `[The request](../../docs/secrets.md#the-request)`. An edit inside or above the section does not move it.
+- **Background:**
+  - Follow-up items cite the protocol docs by line number, such as `docs/secrets.md:74` to `:81`.
+  - An edit above a cited line moves the citation onto other text.
+  - On `origin/main`, nine of the ten doc citations of `update-feed-repeats-the-tls-setup.md`, `mcp-urls-and-args-stay-unmasked.md`, and `approval-outcome-has-two-deciders.md` already pointed one line above their rules. Commit `f9104d3` of 2026-12-01 had added a line above seven of them in `docs/secrets.md`. Commit `dab30a8` of 2026-12-02 had added a line above two of them in `docs/architecture.md`.
+  - The tenth citation, in `mcp-urls-and-args-stay-unmasked.md`, pointed at the instructions rule above the MCP rule of `docs/turns-and-agents.md`.
+  - The embedding change of 2026-12-04 added four lines to `docs/secrets.md` and one line to `docs/architecture.md` above the cited rules. It moved eight of the ten citations further. It converted all ten to section links.
+  - Code line citations go stale in the same way. The embedding change also corrected stale code line citations, for example in `approval-outcome-has-two-deciders.md` and `mcp-urls-and-args-stay-unmasked.md`.
+  - The rule "Keeping an item current" of the `plans` skill finds the items to update by the path and the heading of each edited section, and some items already cite docs by section link only.
+- **Problem:** At the time of writing, `grep -rnoE 'docs/[a-z-]+\.md:[0-9]+' plans/follow-ups --exclude=follow-ups-cite-docs-by-line.md | wc -l` counts 47 doc line citations, and the command of **Location** lists 18 items. The regex misses a line number without its path, such as `:273` in "`docs/protocol.md:104` and `:273`", and a section start, such as "from `:226`", so 47 is a lower bound. Each doc edit can move some of them, and only a manual search finds them.
+- **Impact if no action:** A reader who follows a moved citation lands on another rule and must search for the evidence. Each new item with line citations adds to the work.
+- **Root question:** How do follow-up items keep pointing at the doc rules that they cite while the docs change?
+- **Options:**
+  - **A.** Convert each doc line citation in `plans/follow-ups/` to a section link in one branch, and keep the copied rule text of each item, so that the reader finds the rule inside its section. Correct each citation that already points at other text. Code citations keep their lines, because code has no headings. Code line citations also go stale, so A also corrects each stale code line citation that it finds. Effort: Medium.
+  - **B.** A, and change the follow-up template of the shared `plans` skill in `Firna-AI/skills`, so that an item cites a doc by a section link and code by path and line. The template lives outside this repository, so the owner of `Firna-AI/skills` decides on that part. Effort: Medium.
+  - **C.** Add a Markdown link and anchor check of `docs/` and `plans/` to `cargo xtask check`. With A, it catches a renamed heading, the one edit that still breaks a section link. It is a new gate, so only the user approves it. Effort: Medium.
+- **Left out:**
+  - A check of line citations in the gate. The `testing` skill gives plans no test.
+  - Explicit anchors for single rules inside the protocol docs. No doc uses them, and each later doc edit would have to keep hidden targets that only plan files use.
+- **Wider fix:** B. Its template change stops new doc line citations in each repository that uses the skill. That part lives in `Firna-AI/skills`, outside this repository, so this item cannot apply it. It waits for the owner of `Firna-AI/skills`.
+- **Previous examples:** The embedding change of 2026-12-04 moved eight doc citations in three items: `update-feed-repeats-the-tls-setup.md`, `mcp-urls-and-args-stay-unmasked.md`, and `approval-outcome-has-two-deciders.md`. Before it, commits `f9104d3` and `dab30a8` had moved nine citations of the same items by one line.
+- **Related:** `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its split moves doc sections and their anchors, so the later of the two branches updates the links of the other.
+- **Recommendation:** A. It removes the existing cases in this repository, and B waits for the owner of `Firna-AI/skills`.
+- **Action:** fix after merge, apply A, because it edits about 18 items outside the change that found the problem.

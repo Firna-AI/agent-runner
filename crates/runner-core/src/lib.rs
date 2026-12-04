@@ -33,7 +33,7 @@ pub use fake::FakeDriver;
 pub use filter::OutputFilter;
 pub use runtime::stats::StatsSettings;
 pub use runtime::{Runner, Runtime, Shutdown};
-pub use secrets::{McpError, McpServer, RunnerMcp, StdioMcp};
+pub use secrets::{HelperCommands, McpError, McpServer, RunnerMcp, StdioMcp};
 pub use services::{
     Clock, Connected, Connector, ExtensionStart, FileCheckpoint, FileReport, FileReporter,
     ReportRequest, Reporter, Services, StatsReader, SystemClock, TurnFiles,

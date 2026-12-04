@@ -1482,11 +1482,13 @@ dependencies = [
  "runner-stats",
  "runner-transport",
  "runner-update",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
  "toml",
+ "tracing",
  "tracing-subscriber",
 ]
 

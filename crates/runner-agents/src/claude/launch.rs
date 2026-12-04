@@ -23,8 +23,6 @@ use crate::storage::{self, Storage};
 
 use super::session::Claude;
 
-pub(crate) const VERSION: &str = "2.1.318";
-
 pub(crate) async fn start(
     program: &Program,
     directory: &Path,

@@ -37,5 +37,6 @@
   - The counts either stay or go, so A and B are the only two answers.
 - **Wider fix:** A. After A, each path that ends a capture early goes through `end_partial_capture`, so both limits keep the same counts.
 - **Previous examples:** Commit `ab7cb91` of 2026-12-02 fixed the same class for the 16 KiB limit.
+- **Related:** `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves two sections above "The usage reader" of `docs/model-usage.md`, which option B here edits, so the later of the two branches updates the line citations of the other.
 - **Recommendation:** A. It applies the stated rule that a partial record holds the counts that the gateway could read, with a one-line change.
 - **Action:** fix after merge, apply A, because the doc already states the rule that A applies, and the bug is Rare.

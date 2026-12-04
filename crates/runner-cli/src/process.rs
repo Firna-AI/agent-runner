@@ -18,6 +18,12 @@ pub fn release() -> Release {
 
 /// Register for SIGINT and SIGTERM and return a shutdown future.
 /// Call this from a Tokio runtime with I/O enabled.
+///
+/// Tokio keeps its handlers for both signals for the life of the process.
+/// After the returned future is dropped, the process no longer stops on
+/// SIGINT or SIGTERM by default. A host that runs the runner more than once,
+/// or keeps working after it, owns the signals itself and passes its own
+/// shutdown future to each run.
 pub fn shutdown_signal() -> Result<Shutdown, Error> {
     let mut interrupt = signal(SignalKind::interrupt()).or(Err(Error::Task))?;
     let mut terminate = signal(SignalKind::terminate()).or(Err(Error::Task))?;

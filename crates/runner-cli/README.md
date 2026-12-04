@@ -70,7 +70,12 @@ which `release()` also returns.
 `serve_mcp()` and `git_credential(operation)` run the two helpers, as
 `agent-runner mcp` and `agent-runner git-credential` do.
 `shutdown_signal()` returns a shutdown future that ends on SIGINT or
-SIGTERM. Call it in a Tokio runtime with I/O enabled.
+SIGTERM. Call it in a Tokio runtime with I/O enabled. Tokio keeps its
+handlers for these signals for the life of the process. After the
+future is dropped, the process no longer stops on SIGINT or SIGTERM by
+default. So a host that runs the runner more than once, or keeps working
+after it, owns the two signals itself and gives each run its own
+shutdown future.
 
 ## Quick Start
 
@@ -112,8 +117,8 @@ two helpers in a hidden `runner-helper` subcommand.
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
-use runner_cli::{Composition, shutdown_signal};
-use runner_core::{Connected, Connector, HelperCommands, Runner, Settings, async_trait};
+use runner_cli::Composition;
+use runner_core::{Connected, Connector, HelperCommands, Runner, Settings, Shutdown, async_trait};
 use runner_transport::stdio;
 use tokio::io::{DuplexStream, split};
 
@@ -146,14 +151,16 @@ impl Connector for HostConnector {
     }
 }
 
-async fn run_runner(backend: DuplexStream) -> Result<(), Box<dyn Error>> {
+/// Runs the runner on one pipe until the pipe closes or `shutdown` ends.
+/// The host owns SIGINT and SIGTERM and makes `shutdown` from them.
+async fn run_runner(backend: DuplexStream, shutdown: Shutdown) -> Result<(), Box<dyn Error>> {
     let settings: Settings = toml::from_str(SETTINGS)?;
     let helpers = HelperCommands::new(std::env::current_exe()?)
         .with_mcp_args(["runner-helper", "mcp"])
         .with_git_credential_args(["runner-helper", "git-credential"]);
     let connector = Arc::new(HostConnector(Mutex::new(Some(backend))));
     let composition = Composition::new(settings, connector, helpers);
-    Box::new(composition).run(shutdown_signal()?).await?;
+    Box::new(composition).run(shutdown).await?;
     Ok(())
 }
 ```

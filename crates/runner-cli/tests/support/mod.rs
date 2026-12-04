@@ -16,6 +16,7 @@ use runner_core::protocol::turns::Agent;
 use runner_core::protocol::wire::Count;
 use runner_transport::Transport;
 use serde::Deserialize;
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
@@ -30,6 +31,14 @@ struct Launch {
 
 impl ClaudeFixture {
     pub(crate) fn new() -> Self {
+        Self::configure(false)
+    }
+
+    pub(crate) fn with_git_credential_fill() -> Self {
+        Self::configure(true)
+    }
+
+    fn configure(fill_git_credential: bool) -> Self {
         let fixture = Self(tempfile::tempdir().unwrap());
         let root = fixture.0.path();
         let program =
@@ -37,7 +46,10 @@ impl ClaudeFixture {
         let environment = root.join("agent.env");
         fs::write(
             &environment,
-            "LC_ALL=C\nTZ=UTC\nGIT_CONFIG_COUNT=0\nGIT_CONFIG_PARAMETERS=\n",
+            format!(
+                "LC_ALL=C\nTZ=UTC\nGIT_CONFIG_COUNT=0\nGIT_CONFIG_PARAMETERS=\n\
+                 FIXTURE_GIT_CREDENTIAL_FILL={fill_git_credential}\n"
+            ),
         )
         .unwrap();
         fs::write(
@@ -65,6 +77,10 @@ impl ClaudeFixture {
 
     pub(crate) fn settings(&self) -> Settings {
         toml::from_str(&fs::read_to_string(self.config_path()).unwrap()).unwrap()
+    }
+
+    pub(crate) fn git_credential_output(&self) -> String {
+        fs::read_to_string(self.0.path().join("git-credential.txt")).unwrap()
     }
 
     pub(crate) fn assert_helpers(&self, command: &str, mcp_args: &[&str], git_helper: &str) {
@@ -122,7 +138,7 @@ pub(crate) async fn welcome_and_wait_ready(
     while event(transport).await != BuiltinEvent::RunnerReady {}
 }
 
-pub(crate) async fn run_turn(transport: &dyn Transport) {
+pub(crate) async fn run_turn(transport: &dyn Transport, git_credential_url: &str) {
     let hello = read_hello(transport).await;
     assert_eq!(
         hello.agents,
@@ -133,17 +149,17 @@ pub(crate) async fn run_turn(transport: &dyn Transport) {
         }]
     );
     welcome_and_wait_ready(transport, &hello, vec![hello.protocol_version]).await;
-    let turn = codec::decode(
-        br#"{
-        "type":"turn","commandId":"start","threadId":"thread","turnId":"helper-test",
-        "choice":{"agent":"claude","model":"fixture","effort":"low","fast":false},
-        "message":{"id":"message","text":"Test input"},
-        "credential":{"gatewayUrl":"http://127.0.0.1:9/v1/model/claude",
-            "gitCredentialUrl":"http://127.0.0.1:9/v1/git/credential",
-            "token":"fixture-turn-token","loginKind":"api-key"}
-    }"#,
-    )
-    .unwrap();
+    let turn = json!({
+        "type": "turn", "commandId": "start", "threadId": "thread", "turnId": "helper-test",
+        "choice": {"agent": "claude", "model": "fixture", "effort": "low", "fast": false},
+        "message": {"id": "message", "text": "Test input"},
+        "credential": {
+            "gatewayUrl": "http://127.0.0.1:9/v1/model/claude",
+            "gitCredentialUrl": git_credential_url,
+            "token": "fixture-turn-token", "loginKind": "api-key"
+        }
+    });
+    let turn = codec::decode(&serde_json::to_vec(&turn).unwrap()).unwrap();
     transport.send(&turn).await.unwrap();
     let end = loop {
         match event(transport).await {

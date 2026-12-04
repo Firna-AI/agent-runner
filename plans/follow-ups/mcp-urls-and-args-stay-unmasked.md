@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-11-30, from branch `calummoore/rust-agent-runner-normalization-93nr`, a problem outside the scope that the round 5 check of review finding 644 found. The registration skipped `url` and `args` already at commit `92ae25e`, before the reviewed range.
-- **Location:** `crates/runner-core/src/runtime/prepare.rs:228`, `Shared::register_turn_secrets`, with the `match` at `:237` to `:240` and the eight-scalar check at `:242`. `crates/runner-core/src/runtime/priority.rs:35`, the call in `Shared::receive_command`. `crates/runner-protocol/src/turns.rs:127`, `McpServer`, with `args` at `:133` and `url` at `:140`. `crates/runner-agents/src/claude/launch.rs:177`, `mcp_config`, and `crates/runner-agents/src/codex/config.rs:170`, `server_config`. `crates/runner-agents/src/environment.rs:199`, `servers`, which adds the host entries. `docs/secrets.md:131` to `:135`, the masked values, and `:168` to `:170`, the accepted risk of short values. `docs/turns-and-agents.md:172` to `:175`.
+- **Location:** `crates/runner-core/src/runtime/priority.rs:95`, `Shared::register_turn_secrets`, with the `match` at `:104` to `:107` and the eight-scalar check at `:109`. `crates/runner-core/src/runtime/priority.rs:58`, its call in `Shared::should_queue`, which `Link::receive_command` calls at `crates/runner-core/src/link/command.rs:193`. `crates/runner-protocol/src/turns.rs:127`, `McpServer`, with `args` at `:133` and `url` at `:140`. `crates/runner-agents/src/claude/launch.rs:176`, `mcp_config`, and `crates/runner-agents/src/codex/config.rs:163`, `server_config`. `crates/runner-agents/src/environment.rs:199`, `servers`, which adds the host entries. [The output filter](../../docs/secrets.md#the-output-filter), the masked values, and [Accepted risks](../../docs/secrets.md#accepted-risks), the accepted risk of short values. [Instructions, MCP servers, and the commit author](../../docs/turns-and-agents.md#instructions-mcp-servers-and-the-commit-author), the rule for `mcpServers`.
 - **Reason:** The behaviour predates the reviewed milestone, and masking `args` or `url` changes the list of masked values in `docs/secrets.md`, which the user decides.
 
 - **Terms:**
@@ -13,7 +13,7 @@
 - **Background:**
   - A `turn` can carry `mcpServers`. A stdio server has `command`, `args`, and `env`. An HTTP server has `url` and `headers`.
   - `McpServer` types `args`, `env`, `url`, and `headers` as `SensitiveString`. Commit `83206bc` made `args` sensitive on 27 November 2026.
-  - On 30 November 2026 the user chose to register each MCP `env` or `headers` value of at least eight Unicode scalar values. That decision answered which `env` and `headers` values to mask. `docs/secrets.md:135` lists only those two fields.
+  - On 30 November 2026 the user chose to register each MCP `env` or `headers` value of at least eight Unicode scalar values. That decision answered which `env` and `headers` values to mask. [The output filter](../../docs/secrets.md#the-output-filter) lists only those two fields.
   - `Shared::register_turn_secrets` registers the turn token and each qualifying `env` or `headers` value when the `turn` arrives. It skips `args` and `url`.
   - Both drivers pass `args` and `url` unchanged into the MCP settings of the agent program.
   - At each agent start, the driver also adds the entries that `agents.mcp_entries` names from `agents.mcp_file`. Core never sees these entries, so the filter registers none of their values.
@@ -23,12 +23,12 @@
 - **Root question:** Which MCP values must the output filter mask, so that a credential in any field of an MCP server stays out of events and logs?
 - **Options:**
   - **A.** Keep the behaviour, and document it. `docs/secrets.md` then says that the filter masks no `args` or `url` value, and that a backend passes MCP credentials in `env` or `headers`. Add the accepted risk. Effort: Small.
-  - **B.** Register each `args` value and the `url` under the eight-scalar rule of `env` and `headers`, and update `docs/secrets.md:135`. Ordinary long arguments, such as a package name or a repository path, then become masked values until the runner process ends. Effort: Small.
+  - **B.** Register each `args` value and the `url` under the eight-scalar rule of `env` and `headers`, and update the list of masked values in [The output filter](../../docs/secrets.md#the-output-filter). Ordinary long arguments, such as a package name or a repository path, then become masked values until the runner process ends. Effort: Small.
   - **C.** Register the parts of the `url` that often carry credentials, under the eight-scalar rule: the user info, each path segment, and each query value. Document the rule of A for `args`. A credential in an argument then stays unmasked. Effort: Small.
   - **D.** Add an optional field to an MCP server entry that names its secret `args` entries and URL parts, and register only those values. This changes the `turn` command, and it gives the backend a new duty. Effort: Medium.
 - **Left out:** Registering only the arguments whose flag names look secret, such as `--token`, fails the goal, because a credential under another name stays unmasked. The options that the user answered on 30 November 2026 left out name matching for `env` and `headers` for the same reason.
 - **Wider fix:** D. The backend then marks each secret, so no ordinary value becomes a masked value, and no credential depends on the field that holds it.
-- **Previous examples:** Commit `195eee3` added the eight-scalar rule for `env` and `headers` on 30 November 2026. `docs/secrets.md:168` to `:170` accept that a short approved-run secret also masks each unrelated copy of the same text.
+- **Previous examples:** Commit `195eee3` added the eight-scalar rule for `env` and `headers` on 30 November 2026. [Accepted risks](../../docs/secrets.md#accepted-risks) accepts that a short approved-run secret also masks each unrelated copy of the same text.
 - **Related:**
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. B and C register more values, and the work of the matcher of that item grows with each registered value.
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. `Sanitizer::accept` keeps an entry when a reply ends with the start of any registered value, at `crates/runner-core/src/filter/streaming.rs:42` to `:53`. B and C register more values, so that leak grows with them.

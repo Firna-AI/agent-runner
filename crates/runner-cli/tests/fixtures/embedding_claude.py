@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 if sys.argv[1:] == ["--version"]:
@@ -31,5 +32,20 @@ git = [
 Path("helper-commands.json").write_text(json.dumps({
     "mcp_command": server["command"], "mcp_args": server["args"], "git": git,
 }))
+if os.environ.get("FIXTURE_GIT_CREDENTIAL_FILL") == "true":
+    credential = subprocess.run(
+        ["git", "credential", "fill"],
+        input=b"protocol=https\nhost=github.com\n\n",
+        env={
+            **os.environ,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_TERMINAL_PROMPT": "0",
+        },
+        stdout=subprocess.PIPE,
+        timeout=10,
+        check=False,
+    )
+    Path("git-credential.txt").write_bytes(credential.stdout)
 send("result", subtype="success", user_message_uuid=prompt["uuid"])
 sys.stdin.read()

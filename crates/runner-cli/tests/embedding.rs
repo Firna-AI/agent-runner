@@ -22,7 +22,8 @@ use runner_core::protocol::wire::PositiveCount;
 use runner_core::{CheckOutcome, Settings, UpdateError, Updater};
 use runner_core::{Connected, Connector, Error, HelperCommands, OutputFilter, Runner, async_trait};
 use runner_transport::{Transport, stdio};
-use tokio::io::{DuplexStream, duplex, split};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex, split};
+use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -72,7 +73,12 @@ async fn embedded_runner_uses_the_host_connector_and_helper_arguments() {
     let composition =
         Composition::new(fixture.settings(), connector, helpers).with_filter(filter.clone());
 
-    run_embedded(composition, &*transport, run_turn(&*transport)).await;
+    run_embedded(
+        composition,
+        &*transport,
+        run_turn(&*transport, "http://127.0.0.1:9/v1/git/credential"),
+    )
+    .await;
     fixture.assert_helpers(
         "/opt/host/bin/host",
         &["agent", "--runner-helper", "mcp"],
@@ -103,7 +109,9 @@ async fn run_embedded(
 
 #[tokio::test]
 async fn agent_runner_binary_uses_its_own_helper_subcommands() {
-    let fixture = ClaudeFixture::new();
+    let fixture = ClaudeFixture::with_git_credential_fill();
+    let gateway = bounded(TcpListener::bind("127.0.0.1:0")).await.unwrap();
+    let git_credential_url = format!("http://{}/v1/git/credential", gateway.local_addr().unwrap());
     let executable = fs::canonicalize(env!("CARGO_BIN_EXE_agent-runner")).unwrap();
     let (backend, child_socket) = UnixStream::pair().unwrap();
     let closer = backend.try_clone().unwrap();
@@ -128,10 +136,18 @@ async fn agent_runner_binary_uses_its_own_helper_subcommands() {
         .spawn()
         .unwrap();
     let output = bounded(async {
-        run_turn(&*transport).await;
-        closer.shutdown(Shutdown::Write).unwrap();
-        drain(&*transport).await;
-        child.wait_with_output().await.unwrap()
+        let ((), output) = tokio::join!(serve_git_credential(gateway), async {
+            run_turn(&*transport, &git_credential_url).await;
+            let credential = fixture.git_credential_output();
+            assert_eq!(
+                credential,
+                "protocol=https\nhost=github.com\nusername=x-access-token\npassword=fixture-github-token\n"
+            );
+            closer.shutdown(Shutdown::Write).unwrap();
+            drain(&*transport).await;
+            child.wait_with_output().await.unwrap()
+        });
+        output
     })
     .await;
     assert_eq!(
@@ -146,6 +162,37 @@ async fn agent_runner_binary_uses_its_own_helper_subcommands() {
         &["mcp"],
         &format!("!'{}' 'git-credential'", program.replace('\'', "'\\''")),
     );
+}
+
+async fn serve_git_credential(listener: TcpListener) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut lines = BufReader::new(&mut stream).lines();
+    let request = lines.next_line().await.unwrap();
+    assert_eq!(request.as_deref(), Some("POST /v1/git/credential HTTP/1.1"));
+
+    let mut authorization = Vec::new();
+    loop {
+        let line = lines
+            .next_line()
+            .await
+            .unwrap()
+            .expect("incomplete HTTP headers");
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').expect("expected an HTTP header");
+        if name.eq_ignore_ascii_case("authorization") {
+            authorization.push(value.trim().to_owned());
+        }
+    }
+    assert_eq!(authorization, ["Bearer fixture-turn-token"]);
+
+    let body = r#"{"token":"fixture-github-token"}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(response.as_bytes()).await.unwrap();
 }
 
 #[cfg(target_os = "linux")]

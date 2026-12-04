@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, a new problem that the round 3 check of review findings 137 to 140 and 142 to 144 found.
-- **Location:** `crates/runner-update/src/feed.rs:27` to `:33`, the `rustls` setup in `Feed::new`, with the `reqwest` client at `:34`. `crates/runner-transport/src/tls.rs:14` to `:27`, `connector`. `crates/runner-transport/src/lib.rs:12`, the private `tls` module. `crates/runner-core/src/lib.rs:23`, the re-export `runner_core::transport`. `crates/runner-update/Cargo.toml:12` to `:26`, the Linux dependencies of the feed. `crates/runner-update/src/check.rs:30`, the call of `Feed::new` in each check. `crates/runner-sidecar/src/http.rs:16`, the `reqwest` client of the sidecar crate, which `crates/runner-cli/src/composition.rs:79` and `:85` use through the sidecar Git credential and revocation clients.
+- **Location:** `crates/runner-update/src/feed.rs:27` to `:33`, the `rustls` setup in `Feed::new`, with the `reqwest` client at `:34`. `crates/runner-transport/src/tls.rs:14` to `:27`, `connector`. `crates/runner-transport/src/lib.rs:12`, the private `tls` module. `crates/runner-core/src/lib.rs:24`, the re-export `runner_core::transport`. `crates/runner-update/Cargo.toml:12` to `:26`, the Linux dependencies of the feed. `crates/runner-update/src/check.rs:30`, the call of `Feed::new` in each check. `crates/runner-sidecar/src/http.rs:16`, the `reqwest` client of the sidecar crate, which `crates/runner-cli/src/composition.rs:79` and `:85` use through the sidecar Git credential and revocation clients.
 - **Reason:** The two setups agree except for the check of an empty root store, and the shared helper adds a public function to `runner-transport`.
 
 - **Terms:**
@@ -17,8 +17,9 @@
   - `runner-update` depends on `runner-core`, and `runner-core` re-exports `runner-transport` as `runner_core::transport`. So the feed can call a helper of `runner-transport` with no new dependency.
   - The `tls` module of `runner-transport` is private.
   - Both crates use `tokio-rustls` 0.26.6 with `rustls` 0.23.46, so one `ClientConfig` type serves both.
-  - The runner process has a third TLS client, which it does not build by hand. It is `http::client` of `runner-sidecar`, and the runner uses it for the Git credential gateway. That client uses the default `rustls` setup of `reqwest`, with the `aws-lc-rs` provider and `rustls-platform-verifier`.
-  - `docs/architecture.md:85` says that `runner-sidecar` depends only on `runner-protocol` of the workspace crates. So the sidecar client cannot call a helper of `runner-transport`.
+  - The runner process has a third TLS client, which it does not build by hand. It is `http::client` of `runner-sidecar`. The runner uses it for the Git credential gateway and for the revocation client. That client uses the default `rustls` setup of `reqwest`, with the `aws-lc-rs` provider and `rustls-platform-verifier`.
+  - [Crates](../../docs/architecture.md#crates) says that `runner-sidecar` depends only on `runner-protocol` of the workspace crates. So the sidecar client cannot call a helper of `runner-transport`.
+  - `clippy.toml` disallows the methods that bypass certificate and hostname verification across the workspace.
 - **Problem:** The hand-built TLS client setup exists twice, and the two copies already differ. On a host with no trust roots, each feed request fails as `Error::Download`, where the `wss` client fails at once with a configuration error.
 - **Impact if no action:** A later change of trust roots, provider, or protocol versions can reach one hand-built client and miss the other. An operator also gets a misleading download error for a missing trust store.
 - **Root question:** How can the two hand-built `rustls` setups of the runner get their trust and protocol settings from one place?
@@ -27,13 +28,11 @@
   - **B.** Build the `ClientConfig` once in `runner-cli` with the function of A, and pass it to the updater and to the transport. The setup then runs once for each process, not once for each check. This changes the constructors of both crates. Effort: Medium.
 - **Left out:**
   - A test that compares the two copies still keeps two definitions.
-  - A new crate for TLS adds a crate for one function, and `runner-protocol` holds no IO, as `docs/architecture.md:65` says.
-  - A move of the sidecar client onto the same setup changes the provider and the verifier of the Git credential client. That is a choice about the trust policy of `runner-sidecar`, which this copy does not need.
+  - A new crate for TLS adds a crate for one function, and `runner-protocol` holds no IO, as [Crates](../../docs/architecture.md#crates) says.
+  - A move of the sidecar client onto the same setup changes the provider and the verifier of the Git credential client and the revocation client. That is a choice about the trust policy of `runner-sidecar`, which this copy does not need.
   - So two approaches remain: share the function, or also share the built value.
 - **Wider fix:** A. Each hand-built client then calls one function, so a later change of the setup reaches both.
 - **Previous examples:** Commit `e1a3ada` made the CLI reuse the token loader of the transport. Commit `0e30b63` moved the separate stdio writer of the CLI to the shared transport.
-- **Related:**
-  - `clippy.toml` disallows the methods that bypass certificate and hostname verification across the workspace.
-  - `plans/follow-ups/wss-dialer-has-no-certificate-test.md`: same code. With the shared function, the test of the `wss` dialer also covers the trust roots of the feed.
+- **Related:** `plans/follow-ups/wss-dialer-has-no-certificate-test.md`: same code. With the shared function, the test of the `wss` dialer also covers the trust roots of the feed.
 - **Recommendation:** A. It removes the second copy with one public function and no change of the constructors.
 - **Action:** fix after merge, apply A, because both copies give the same trust roots today, and the fix adds a public function to `runner-transport`.

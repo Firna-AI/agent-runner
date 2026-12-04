@@ -24,5 +24,6 @@
 - **Related:**
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md` covers revocation before a terminal event. Options D and E would make the same call while ending pending turns.
   - `plans/follow-ups/stop-cancel-waits-for-store.md` also proposes a change to the Stop admission contract. Its early-send option and E both affect when a pending turn can end.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `### Stop admission` of `docs/protocol.md` to a new page, and option E here changes that rule, so the later of the two branches updates the other.
 - **Recommendation:** D. It uses the existing turn tracker and finalization path for graceful exits. C would also cover crashes and needs a decision on when to commit admission.
 - **Action:** ask the user, because D would give a stopped end to turns received before the shutdown requirement currently applies to them.

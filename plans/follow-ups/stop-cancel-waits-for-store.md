@@ -22,5 +22,6 @@
 - **Related:**
   - `plans/follow-ups/peers-duplicate-command-budget-negotiation.md` shares the Stop routing path. The classifier needs to keep priority cancellation free of command credit.
   - `plans/follow-ups/received-turns-lost-at-shutdown.md` also proposes a Stop admission change. Its option E would finalize pending turns as soon as they receive a priority Stop.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `### Stop admission` of `docs/protocol.md` to a new page, and option D here changes that rule, so the later of the two branches updates the other.
 - **Recommendation:** D. It removes the target's own store read from the priority signal path.
 - **Action:** ask the user, because D can send `stop.cancel` before the receiver verifies the rule that the backend has yet to store the turn's end.

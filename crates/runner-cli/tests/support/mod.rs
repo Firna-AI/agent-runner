@@ -10,7 +10,7 @@ use runner_core::Settings;
 use runner_core::protocol::codec::{self, Message};
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::events::{BuiltinEvent, Event};
-use runner_core::protocol::handshake::{AgentOffer, Welcome};
+use runner_core::protocol::handshake::{AgentOffer, Hello, ProtocolVersion, Welcome};
 use runner_core::protocol::turn_events::TurnEndState;
 use runner_core::protocol::turns::Agent;
 use runner_core::protocol::wire::Count;
@@ -92,23 +92,23 @@ pub(crate) async fn bounded<T>(future: impl Future<Output = T>) -> T {
         .expect("runner stdio exchange stalled")
 }
 
-pub(crate) async fn run_turn(transport: &dyn Transport) {
+pub(crate) async fn read_hello(transport: &dyn Transport) -> Hello {
     let Message::Hello(hello) = read(transport).await else {
         panic!("expected hello");
     };
-    assert_eq!(
-        hello.agents,
-        [AgentOffer {
-            agent: Agent::Claude,
-            version: CLAUDE_VERSION.into(),
-            login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
-        }]
-    );
+    hello
+}
+
+pub(crate) async fn welcome_and_wait_ready(
+    transport: &dyn Transport,
+    hello: &Hello,
+    accepted_protocol_versions: Vec<ProtocolVersion>,
+) {
     transport
         .send(&Message::Welcome(Welcome {
             protocol_version: hello.protocol_version,
-            accepted_protocol_versions: vec![hello.protocol_version],
-            stream_id: hello.stream_id,
+            accepted_protocol_versions,
+            stream_id: hello.stream_id.clone(),
             confirmed_through: Count::ZERO,
             capabilities: Vec::new(),
             extensions: Vec::new(),
@@ -120,7 +120,19 @@ pub(crate) async fn run_turn(transport: &dyn Transport) {
         .await
         .unwrap();
     while event(transport).await != BuiltinEvent::RunnerReady {}
+}
 
+pub(crate) async fn run_turn(transport: &dyn Transport) {
+    let hello = read_hello(transport).await;
+    assert_eq!(
+        hello.agents,
+        [AgentOffer {
+            agent: Agent::Claude,
+            version: CLAUDE_VERSION.into(),
+            login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+        }]
+    );
+    welcome_and_wait_ready(transport, &hello, vec![hello.protocol_version]).await;
     let turn = codec::decode(
         br#"{
         "type":"turn","commandId":"start","threadId":"thread","turnId":"helper-test",

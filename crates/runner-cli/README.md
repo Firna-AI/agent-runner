@@ -61,7 +61,9 @@ the `connection` settings. The binary can take the agent programs from
 its release install, but the library cannot. So set each agent path in
 the settings. `with_filter` shares an output filter with the host.
 `with_updater` adds an updater. Without one, the runner does not
-update itself. `with_release` sets the release that `hello` offers. The
+update itself. The runner uses the updater only on Linux, and only when
+`update.enabled` is on. On macOS, an updater has no effect.
+`with_release` sets the release that `hello` offers. The
 default is the version, target, and features of this `runner-cli` build,
 which `release()` also returns.
 

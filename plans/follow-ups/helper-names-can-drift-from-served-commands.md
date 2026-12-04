@@ -1,0 +1,36 @@
+# Helper names can drift from served commands
+
+- **Severity:** Medium. **Effort:** Medium. **Confidence:** Medium. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-04, from branch `calummoore/mokly-connect-m3-agent-runner-embedding-jb7v`, review finding 212. It is the wider fix of that finding. It is blocked, because it adds public API, which only the user approves.
+- **Location:** `crates/runner-core/src/secrets/config.rs:20` to `:71` (`HelperCommands`, with `new` at `:28`). `crates/runner-cli/src/lib.rs:10` to `:11` (the exports `git_credential` and `serve_mcp`). `crates/runner-cli/src/main.rs:47` to `:52` (the `Mcp` and `GitCredential` subcommands) and `:76` to `:77` (their dispatch). `crates/runner-cli/README.md:104` to `:209` ("Embed the runner", with the host's hidden `runner-helper` subcommand). `crates/runner-core/README.md:60` to `:67` (`HelperCommands`) and `:86` to `:117` (a host that uses `runner-core` directly).
+- **Reason:** Every option that removes the drift adds public API to `runner-core` or `runner-cli`, and only the user approves new behaviour at the library boundary.
+
+- **Terms:**
+  - **Helper:** a process that an agent process starts from the runner. The runner server, an MCP server, is one. The Git credential helper is the other, for a turn with `gitCredentialUrl` only.
+  - **Host program:** a program that embeds the runner, through the `runner-cli` library or through `runner-core` directly, with its own executable for the helpers.
+- **Background:**
+  - The protocol docs require: "A host program that embeds the runner names the program and the arguments of the command. Reason: the host program then keeps its own command names." This is in `docs/secrets.md:19` to `:22`, and the same rule is in `docs/credential-sidecar.md:228` to `:232` and `docs/architecture.md:230` to `:233`. Every option keeps it.
+  - The runner registers the MCP server as the program and the MCP arguments of `runner_core::HelperCommands`. It installs the Git helper as `!'<program>' '<arg>' ...`, and Git appends its operation, such as `get`.
+  - `HelperCommands::new` gives `mcp` and `git-credential`, the subcommands of the `agent-runner` binary. A host program replaces them with `with_mcp_args` and `with_git_credential_args`.
+  - The program must serve the registered arguments: the binary with clap subcommands, a host program with its own parser that calls `runner_cli::serve_mcp()` or `runner_cli::git_credential(operation)`. The task of 2026-12-04 asked for these two public functions, for a hidden subcommand of the host.
+- **Problem:**
+  - The registered arguments and the parser that serves them are two separate definitions. Nothing in the libraries ties them together.
+  - For the binary, `crates/runner-cli/tests/mcp_helper.rs:17` starts `agent-runner` with the arguments of `HelperCommands::new`, so an MCP drift fails it. The binary's Git helper has no such test: `crates/runner-cli/tests/embedding.rs:105` checks the registered entry, and `crates/runner-cli/tests/git_credential.rs:13` starts the binary with the fixed text `git-credential`, so only the same text in two tests catches a drift.
+  - A host program has no check unless it writes one.
+- **Impact if no action:** A host program whose parser does not match one of its registered argument lists starts agents with no runner server or no Git credential. The agent shows only its own error for a failed MCP start. Each host program that copies the hidden subcommand of the README meanwhile must move to the dispatch later to get the protection.
+- **Root question:** How can a program that embeds the runner never register helper arguments that it does not serve?
+- **Options:**
+  - **A.** Change nothing in the libraries. Each host program tests that its executable serves its registered arguments, as `crates/runner-cli/tests/mcp_helper.rs` does for the binary. Also start the binary's Git helper in `crates/runner-cli/tests/git_credential.rs` with the arguments of `git_credential_args()`. Effort: Small for each host.
+  - **B.** Export one dispatch. For example, `HelperCommands::helper_for(&self, args)` returns the matched helper, `Mcp` or `GitCredential` with its operation, and `runner-cli` serves the match. The program builds its `HelperCommands` in one function, gives that value to the runner, and calls the dispatch with the same value first in `main`, before its own parser. The binary and both README examples use it. The host still names its arguments, so the requirement above holds. The current functions stay for a host that keeps its own parser. Effort: Medium.
+  - **C.** Export a clap command builder from `runner-cli`, built from `HelperCommands`, that a host program mounts as its hidden subcommand. Clap is already a dependency of the package, so the new cost is clap types in the public API of `runner-cli`, and a host that uses another parser gets nothing. Effort: Medium.
+  - **D.** Make the runner start each registered MCP command once at startup, send `initialize`, and warn when it fails. This detects the drift at run time and adds a startup step and a warning at the boundary. It cannot check the Git helper without a turn. Effort: Medium.
+- **Left out:**
+  - A library test for the class. The parser of a host program is outside the libraries.
+  - The library sets the helper arguments itself. It breaks the requirement that the host program names them.
+  - The host ships the `agent-runner` binary and points `HelperCommands::new` at it. It needs a second executable next to the host, which a host that embeds the runner avoids, and it is a choice of the host, not of the libraries.
+- **Wider fix:** B. It is structural for each host program that calls the dispatch with the value that it gives the runner: one value registers and serves the helpers, so the two cannot differ.
+- **Previous examples:** None found.
+- **Related:** `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: a similar cause. The binary applies a rule that the libraries leave to each embedder, and only the binary's tests cover it.
+- **Recommendation:** B. It removes the drift for the binary and for each host program that uses the dispatch, and it adds to the current API without a change to it.
+- **Action:** ask the user, because B adds public API at the library boundary that no requirement covers, and A keeps the public functions that the task of 2026-12-04 asked for.

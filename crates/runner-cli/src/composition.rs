@@ -21,7 +21,8 @@ pub struct Composition {
     connector: Arc<dyn Connector>,
     helpers: HelperCommands,
     release: Release,
-    services: Services,
+    filter: Arc<OutputFilter>,
+    updater: Option<Arc<dyn Updater>>,
 }
 
 impl Composition {
@@ -32,20 +33,21 @@ impl Composition {
             connector,
             helpers,
             release: release(),
-            services: Services::default(),
+            filter: Arc::default(),
+            updater: None,
         }
     }
 
     /// Share an output filter with the host or its connector.
     /// The default is a new filter.
     pub fn with_filter(mut self, filter: Arc<OutputFilter>) -> Self {
-        self.services.filter = filter;
+        self.filter = filter;
         self
     }
 
     /// Supply an updater. The default runner has no updater.
     pub fn with_updater(mut self, updater: Arc<dyn Updater>) -> Self {
-        self.services.updater = updater;
+        self.updater = Some(updater);
         self
     }
 
@@ -64,7 +66,8 @@ impl Runner for Composition {
             connector,
             helpers,
             release,
-            mut services,
+            filter,
+            updater,
         } = *self;
         settings.validate()?;
         if Driver::has_login_environment(&settings.agents).await {
@@ -72,23 +75,33 @@ impl Runner for Composition {
                 "[runner-cli] GitHub or provider login variables are set in the runner environment or agents.env_file"
             );
         }
-        services.git_credentials =
+        let git_credentials =
             git::client::Client::new()
                 .ok()
                 .map(|client| -> Arc<dyn git_credentials::Gateway> {
                     Arc::new(git_credential::Gateway(client))
                 });
-        services.turn_revoker = Some(Arc::new(revoke_turn::Gateway(
+        let turn_revoker = Arc::new(revoke_turn::Gateway(
             revocation::Client::new().or(Err(Error::Settings("revocation client")))?,
-        )));
-        services.stats = Arc::new(SystemStats::default());
+        ));
+        let stats = Arc::new(SystemStats::default());
         let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
-        services.files = Arc::new(Files::new(&settings));
-        services.driver = Arc::new(
-            Driver::discover(&settings)
-                .await
-                .or(Err(Error::Settings("agents")))?,
-        );
+        let mut services = Services {
+            git_credentials,
+            turn_revoker: Some(turn_revoker),
+            stats,
+            files: Arc::new(Files::new(&settings)),
+            driver: Arc::new(
+                Driver::discover(&settings)
+                    .await
+                    .or(Err(Error::Settings("agents")))?,
+            ),
+            filter,
+            ..Services::default()
+        };
+        if let Some(updater) = updater {
+            services.updater = updater;
+        }
         let runtime = Runtime::new(settings, release, Arc::new(disk), connector, services)?
             .with_helpers(helpers);
         Box::new(runtime).run(shutdown).await

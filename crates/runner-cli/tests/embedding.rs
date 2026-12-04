@@ -1,9 +1,10 @@
-//! Run a turn through the library and the shipped CLI over stdio.
+//! Check the library and the shipped CLI over stdio.
 
 mod support;
 
 use std::env;
 use std::fs;
+use std::future::Future;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -11,15 +12,36 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use runner_cli::Composition;
-use runner_core::{Connected, Connector, Error, HelperCommands, Runner, async_trait};
-use runner_transport::stdio;
+#[cfg(target_os = "linux")]
+use runner_core::protocol::handshake::{
+    Capability, KnownCapability, PROTOCOL_VERSION, ProtocolVersion, Release,
+};
+#[cfg(target_os = "linux")]
+use runner_core::protocol::wire::PositiveCount;
+#[cfg(target_os = "linux")]
+use runner_core::{CheckOutcome, Settings, UpdateError, Updater};
+use runner_core::{Connected, Connector, Error, HelperCommands, OutputFilter, Runner, async_trait};
+use runner_transport::{Transport, stdio};
 use tokio::io::{DuplexStream, duplex, split};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
 use support::{ClaudeFixture, bounded, drain, run_turn};
+#[cfg(target_os = "linux")]
+use support::{read_hello, welcome_and_wait_ready};
 
 struct HostConnector(Mutex<Option<DuplexStream>>);
+
+impl HostConnector {
+    fn pair() -> (Arc<Self>, Box<dyn Transport>) {
+        let (runner, backend) = duplex(65536);
+        let (input, output) = split(backend);
+        (
+            Arc::new(Self(Mutex::new(Some(runner)))),
+            stdio::attach(input, output),
+        )
+    }
+}
 
 #[async_trait]
 impl Connector for HostConnector {
@@ -42,39 +64,47 @@ impl Connector for HostConnector {
 #[tokio::test]
 async fn embedded_runner_uses_the_host_connector_and_helper_arguments() {
     let fixture = ClaudeFixture::new();
-    let (runner, backend) = duplex(65536);
-    let connector = Arc::new(HostConnector(Mutex::new(Some(runner))));
+    let (connector, transport) = HostConnector::pair();
     let helpers = HelperCommands::new("/opt/host/bin/host".into())
         .with_mcp_args(["agent", "--runner-helper", "mcp"])
         .with_git_credential_args(["agent", "--runner-helper", "git-credential"]);
-    let composition = Composition::new(fixture.settings(), connector, helpers);
+    let filter = Arc::new(OutputFilter::default());
+    let composition =
+        Composition::new(fixture.settings(), connector, helpers).with_filter(filter.clone());
 
-    let (input, output) = split(backend);
-    let transport = stdio::attach(input, output);
-    let (stop, shutdown) = oneshot::channel();
-    let (result, ()) = bounded(async {
-        tokio::join!(
-            Box::new(composition).run(Box::pin(async { shutdown.await.unwrap() })),
-            async {
-                run_turn(&*transport).await;
-                stop.send(()).unwrap();
-                drain(&*transport).await;
-            },
-        )
-    })
-    .await;
-    result.unwrap();
+    run_embedded(composition, &*transport, run_turn(&*transport)).await;
     fixture.assert_helpers(
         "/opt/host/bin/host",
         &["agent", "--runner-helper", "mcp"],
         "!'/opt/host/bin/host' 'agent' '--runner-helper' 'git-credential'",
     );
+    assert_eq!(filter.text("fixture-turn-token").unwrap(), "[redacted]");
+}
+
+async fn run_embedded(
+    composition: Composition,
+    transport: &dyn Transport,
+    exchange: impl Future<Output = ()>,
+) {
+    let (stop, shutdown) = oneshot::channel();
+    let (result, ()) = bounded(async {
+        tokio::join!(
+            Box::new(composition).run(Box::pin(async { shutdown.await.unwrap() })),
+            async {
+                exchange.await;
+                stop.send(()).unwrap();
+                drain(transport).await;
+            },
+        )
+    })
+    .await;
+    result.unwrap();
 }
 
 #[tokio::test]
 async fn agent_runner_binary_uses_its_own_helper_subcommands() {
     let fixture = ClaudeFixture::new();
-    let executable = env!("CARGO_BIN_EXE_agent-runner");
+    let executable = fs::canonicalize(env!("CARGO_BIN_EXE_agent-runner")).unwrap();
     let (backend, child_socket) = UnixStream::pair().unwrap();
     let closer = backend.try_clone().unwrap();
     backend.set_nonblocking(true).unwrap();
@@ -82,7 +112,7 @@ async fn agent_runner_binary_uses_its_own_helper_subcommands() {
         .unwrap()
         .into_split();
     let transport = stdio::attach(input, output);
-    let child = Command::new(executable)
+    let child = Command::new(&executable)
         .args(["run", "--config"])
         .arg(fixture.config_path())
         .env_clear()
@@ -110,11 +140,72 @@ async fn agent_runner_binary_uses_its_own_helper_subcommands() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let program = fs::canonicalize(executable).unwrap();
-    let program = program.to_str().unwrap();
+    let program = executable.to_str().unwrap();
     fixture.assert_helpers(
         program,
         &["mcp"],
         &format!("!'{}' 'git-credential'", program.replace('\'', "'\\''")),
     );
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct ObservedUpdater(Mutex<Vec<Vec<ProtocolVersion>>>);
+
+#[cfg(target_os = "linux")]
+#[async_trait]
+impl Updater for ObservedUpdater {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn check(&self) -> Result<CheckOutcome, UpdateError> {
+        Ok(CheckOutcome::Complete)
+    }
+
+    async fn welcome(&self, accepted: &[ProtocolVersion]) -> Result<(), UpdateError> {
+        self.0.lock().unwrap().push(accepted.to_vec());
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn embedded_runner_advertises_the_host_release_and_passes_welcome_to_its_updater() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let settings: Settings = toml::from_str(&format!(
+        "[runner]\nid = 'update-test'\nstate_file = {state}\n\
+         [update]\nenabled = true\n\
+         [[roots]]\nid = 'repo'\npath = {root}\n",
+        state = toml::Value::String(root.join("state.json").display().to_string()),
+        root = toml::Value::String(root.display().to_string()),
+    ))
+    .unwrap();
+    let release = Release {
+        version: "9.9.9".into(),
+        target: "host-target".into(),
+        features: vec!["host".into()],
+    };
+    let updater = Arc::new(ObservedUpdater::default());
+    let (connector, transport) = HostConnector::pair();
+    let composition = Composition::new(settings, connector, HelperCommands::new("host".into()))
+        .with_updater(updater.clone())
+        .with_release(release.clone());
+    let accepted = [
+        ProtocolVersion::new(PositiveCount::new(2).unwrap()),
+        PROTOCOL_VERSION,
+    ];
+
+    run_embedded(composition, &*transport, async {
+        let hello = read_hello(&*transport).await;
+        assert_eq!(hello.release, release);
+        assert_eq!(
+            hello.capabilities,
+            [Capability::Known(KnownCapability::Update)]
+        );
+        welcome_and_wait_ready(&*transport, &hello, accepted.to_vec()).await;
+        assert_eq!(*updater.0.lock().unwrap(), [accepted.to_vec()]);
+    })
+    .await;
 }

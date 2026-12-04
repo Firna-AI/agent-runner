@@ -15,6 +15,8 @@ own server, with its own login store and revocation store.
   meters.
 - Refresh and save OAuth credentials for Claude, ChatGPT, and GitHub. Each
   login has one refresh at a time across the gateways of a login store.
+- Report each [lasting refusal](../../docs/sidecar-stores.md#login-refusals)
+  of a login by its provider to the login store.
 - Ask the revocation store whether each turn token can start a request.
 - Keep the logins and the revocations of the binary in private files.
 
@@ -73,17 +75,25 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
   arrives, and while it holds a lock. Keep them available while a
   gateway holds a lock.
 - A `ModelLogin` holds an `agent`, an optional `upstream`, and a
-  `ModelCredential`. The credential is an `ApiKey`, or `OAuth` with
-  `tokens`, the `account_id` of a ChatGPT login, and an optional
-  `refresh_url` and `client_id`. A `GitHubLogin` holds `tokens`,
+  `ModelCredential`. The credential is an `ApiKey`, a `FixedToken`, or
+  `OAuth` with `tokens`, the `account_id` of a ChatGPT login, and an
+  optional `refresh_url` and `client_id`. A `GitHubLogin` holds `tokens`,
   `client_id`, `client_secret`, and an optional `refresh_url`. `None`
   takes the provider default, as in the TOML settings.
+- A `FixedToken` is a Claude subscription token with no refresh token,
+  such as the token that `claude setup-token` prints. Its turn tokens use
+  the prefix `sk-ant-oat01-`, as for each Claude subscription. The
+  gateway sends it in `Authorization: Bearer`, and keeps
+  `anthropic-beta` unchanged. It never refreshes or renews a
+  `FixedToken`, and never calls `lock_tokens` for it. A store does not
+  name it in `renewable_logins`. After an upstream 401, the gateway
+  answers HTTP 403 with `login_unavailable`.
 - The gateway checks each login as it checks the TOML settings. An
   endpoint uses HTTPS, or HTTP on a numeric loopback address, with no
   user information, query, or fragment. Each API key, token, client
   secret, and `account_id` is non-empty printable ASCII with no spaces. A
   `client_id` is not empty. A ChatGPT login needs an `account_id`, and a
-  Claude OAuth login has none.
+  Claude OAuth login has none. A `FixedToken` is valid for Claude only.
 - `lock_tokens` waits for the rotation right of one `LoginId` and returns
   a `TokenLock`. Each `LoginId` has its own right, so a model ID and a
   GitHub ID with the same text never share one. Dropping the lock
@@ -109,6 +119,19 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
   uses it. The default of `renewable_logins` names no login. The gateway
   still needs `renew_logins`, as [Embed the gateway](#embed-the-gateway)
   says.
+- The gateway calls `login_refused(id, refusal)` once for each
+  [lasting refusal](../../docs/sidecar-stores.md#login-refusals) of a
+  login, on a background task that `Gateway::finish` waits for. The
+  answer never waits for the call. The default records nothing. When the
+  login is gone, return `Ok` and not `Superseded`. When the call returns
+  an error, the gateway logs a fixed warning. Return from each call, so
+  that `finish` can return. The `LoginRefusal` gives the case:
+  - `Unauthorized`: the provider answered HTTP 401 to a model request
+    with an `ApiKey` or a `FixedToken`.
+  - `UnauthorizedAfterRefresh`: the provider answered HTTP 401 again in
+    the same request, after the gateway refreshed the `OAuth` login.
+  - `RefreshRefused`: the token endpoint refused to refresh an `OAuth`
+    login or a `GitHubLogin`, because its grant is bad.
 - `permits` and `revoke` get a `VerifiedToken`. Its `claims()` give the
   signed claims, with the `turn_id` and the `exp`. Its `digest()` gives
   the unpadded base64url SHA-256 digest of the token. Its `checked_at()`
@@ -231,6 +254,25 @@ For an OAuth login, set `kind = "token"` and `token_file` in place of
 Give the files mode 0600 and use paths relative to the settings file or
 absolute paths. The sidecar replaces these files as credentials rotate.
 
+For a Claude subscription token with no refresh token, such as the token
+that `claude setup-token` prints, set `fixed_token` in place of
+`api_key`:
+
+```toml
+[[logins]]
+id = "claude-subscription"
+agent = "claude"
+kind = "token"
+fixed_token = "<token from claude setup-token>"
+```
+
+`fixed_token` needs `agent = "claude"` and `kind = "token"`. It allows
+`upstream`. It excludes `api_key`, `token_file`, `account_id`,
+`refresh_url`, and `client_id`. Its value is non-empty printable ASCII
+with no spaces. The sidecar does not start when a login breaks one of
+these rules. A fixed token has no credential file. The sidecar reads its
+settings once, at start, so restart it after you replace the token.
+
 A login can override its model `upstream` or OAuth `refresh_url`.
 Model OAuth accepts a `client_id` override for the grant that it holds.
 Endpoints use HTTPS. Local fixtures can use HTTP on a numeric loopback
@@ -298,10 +340,10 @@ idle logins until the caller drops it. Run it also when
 rotation state of removed logins and expired rejection markers. Stop
 serving and drop `renew_logins` before you call `finish`. `finish` stops
 the reads of answers that the agent left. It waits for the started
-refreshes, save retries, revocation saves, and usage reports. It gives
-each failed save one last attempt. Keep both stores and the usage sink
-usable until `finish` returns. `Gateway::serve` does the same steps for
-one listener.
+refreshes, save retries, revocation saves, usage reports, and refusal
+reports. It gives each failed save one last attempt. Keep both stores
+and the usage sink usable until `finish` returns. `Gateway::serve` does
+the same steps for one listener.
 
 ## Development
 
@@ -337,14 +379,17 @@ the workspace file.
 - [Gateway](src/gateway.rs) builds the gateway from `GatewaySettings` or
   the TOML settings, gives the tests a TOML gateway with a usage sink,
   and serves its router.
-- [Logins](src/logins.rs) defines the login records, `LoginStore`, and
-  `TokenLock`.
+- [Logins](src/logins.rs) defines the login records, `LoginRefusal`,
+  `LoginStore`, and `TokenLock`.
 - [Login checks](src/login_record.rs) checks each login that a store
   returns.
 - [Rotation](src/oauth/rotation.rs) runs one refresh at a time for each
   login and saves it through the login store.
 - [Save retry](src/oauth/retry.rs) retries a failed save in the
   background, and makes the last attempt at shutdown.
+- [Refusal report](src/oauth/report.rs) sends each refusal report to the
+  login store in the background, and logs a warning when the report
+  fails.
 - [Jobs](src/jobs.rs) tracks the work that `Gateway::finish` waits for.
 - [Revocation](src/revocation/mod.rs) defines `RevocationStore` and
   `VerifiedToken`, and exposes the revoke client.

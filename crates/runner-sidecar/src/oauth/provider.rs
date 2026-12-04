@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use reqwest::{Client, Url};
+use reqwest::{Client, StatusCode, Url};
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
@@ -17,7 +17,7 @@ use crate::error::Error;
 use crate::login_record::valid_secret;
 use crate::logins::{GitHubLogin, Tokens};
 
-use super::LoginUnavailable;
+use super::grant_error::{bad_grant, bad_grant_from_error_body};
 
 const CLAUDE_REFRESH: &str = "https://platform.claude.com/v1/oauth/token";
 const CLAUDE_CLIENT: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -69,6 +69,17 @@ pub(crate) enum Format {
     GitHub,
 }
 
+/// A failed exchange at the token endpoint.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+pub enum RefreshError {
+    /// The provider refused the refresh grant.
+    #[error("[runner-sidecar/oauth] provider refused the refresh grant")]
+    Refused,
+    /// The exchange failed without a refusal of the grant.
+    #[error("[runner-sidecar/oauth] refresh unavailable")]
+    Unavailable,
+}
+
 #[cfg_attr(test, unimock::unimock(api = RefreshMock))]
 #[async_trait::async_trait]
 pub(crate) trait Refresh: Send + Sync {
@@ -76,7 +87,7 @@ pub(crate) trait Refresh: Send + Sync {
         &self,
         request: &RefreshRequest,
         previous: &Tokens,
-    ) -> Result<Tokens, LoginUnavailable>;
+    ) -> Result<Tokens, RefreshError>;
 }
 
 pub(crate) struct HttpRefresh(pub(crate) Client, pub(crate) Arc<dyn Clock>);
@@ -109,7 +120,7 @@ impl Refresh for HttpRefresh {
         &self,
         request: &RefreshRequest,
         previous: &Tokens,
-    ) -> Result<Tokens, LoginUnavailable> {
+    ) -> Result<Tokens, RefreshError> {
         let response = self
             .0
             .post(request.endpoint.clone())
@@ -123,11 +134,27 @@ impl Refresh for HttpRefresh {
             })
             .send()
             .await
-            .or(Err(LoginUnavailable))?;
-        if !response.status().is_success() {
-            return Err(LoginUnavailable);
+            .or(Err(RefreshError::Unavailable))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(RefreshError::Refused);
         }
-        let reply: GrantResponse = response.json().await.or(Err(LoginUnavailable))?;
+        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+            return Err(RefreshError::Unavailable);
+        }
+        if !status.is_success() {
+            return Err(if bad_grant_from_error_body(response).await {
+                RefreshError::Refused
+            } else {
+                RefreshError::Unavailable
+            });
+        }
+        let body = response.bytes().await.or(Err(RefreshError::Unavailable))?;
+        if bad_grant(&body) {
+            return Err(RefreshError::Refused);
+        }
+        let reply: GrantResponse =
+            serde_json::from_slice(&body).or(Err(RefreshError::Unavailable))?;
         reply.tokens(&request.format, previous, self.1.now())
     }
 }
@@ -138,7 +165,7 @@ impl GrantResponse {
         format: &Format,
         previous: &Tokens,
         now: Option<Timestamp>,
-    ) -> Result<Tokens, LoginUnavailable> {
+    ) -> Result<Tokens, RefreshError> {
         let (access, refresh) = match self {
             Self::Access {
                 access_token,
@@ -155,15 +182,15 @@ impl GrantResponse {
         };
         let refresh_token = refresh.unwrap_or_else(|| previous.refresh_token.clone());
         if !valid_secret(&refresh_token) {
-            return Err(LoginUnavailable);
+            return Err(RefreshError::Unavailable);
         }
         let (access_token, expires_at) = match access {
             Some(access) => access,
             None if refresh_token != previous.refresh_token => (
                 previous.access_token.clone(),
-                Timestamp::from_millis(0).or(Err(LoginUnavailable))?,
+                Timestamp::from_millis(0).or(Err(RefreshError::Unavailable))?,
             ),
-            None => return Err(LoginUnavailable),
+            None => return Err(RefreshError::Unavailable),
         };
         Ok(Tokens {
             access_token,

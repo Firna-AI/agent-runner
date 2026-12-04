@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use runner_sidecar::logins::{
-    GitHubLogin, LoginId, LoginStore, LoginStoreError, ModelLogin, TokenLock, Tokens,
+    GitHubLogin, LoginId, LoginRefusal, LoginStore, LoginStoreError, ModelLogin, TokenLock, Tokens,
 };
 use tokio::sync::{Barrier, Mutex as AsyncMutex, OwnedMutexGuard, oneshot};
 
@@ -20,9 +20,10 @@ pub struct MemoryLogins {
     records: Arc<Mutex<Records>>,
     rotations: Mutex<RotationLocks>,
     rendezvous: Option<Barrier>,
-    arrivals: AtomicUsize,
+    lock_calls: AtomicUsize,
     save_hooks: Arc<Mutex<SaveHooks>>,
     lock_hook: Mutex<Option<(LoginId, LockWait)>>,
+    reports: Mutex<Reports>,
     pub unavailable: AtomicBool,
 }
 
@@ -30,6 +31,13 @@ pub struct MemoryLogins {
 struct SaveHooks {
     fail: Option<LoginId>,
     gate: Option<(LoginId, Gate)>,
+}
+
+#[derive(Default)]
+struct Reports {
+    calls: Vec<(LoginId, LoginRefusal)>,
+    completed: usize,
+    gate: Option<Gate>,
 }
 
 impl MemoryLogins {
@@ -83,6 +91,30 @@ impl MemoryLogins {
         (started, release)
     }
 
+    pub fn hold_next_report(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (gate, started, release) = Gate::new();
+        self.reports.lock().unwrap().gate = Some(gate);
+        (started, release)
+    }
+
+    pub fn assert_refusals(&self, expected: &[(LoginId, LoginRefusal)], case: &str) {
+        let reports = self.reports.lock().unwrap();
+        assert_eq!(reports.calls.len(), expected.len(), "{case}: report count");
+        assert_eq!(
+            reports.completed,
+            expected.len(),
+            "{case}: completed reports"
+        );
+        for ((actual_id, actual_refusal), (id, refusal)) in reports.calls.iter().zip(expected) {
+            assert!(actual_id == id, "{case}: report login ID");
+            assert_eq!(actual_refusal, refusal, "{case}: refusal reason");
+        }
+    }
+
+    pub fn lock_calls(&self) -> usize {
+        self.lock_calls.load(Ordering::Relaxed)
+    }
+
     pub fn notify_next_lock(&self, id: LoginId) -> (oneshot::Receiver<()>, oneshot::Receiver<()>) {
         let (signal, entered) = oneshot::channel();
         let (ended, finished) = oneshot::channel();
@@ -111,8 +143,9 @@ impl LoginStore for MemoryLogins {
     }
 
     async fn lock_tokens(&self, id: &LoginId) -> Result<Box<dyn TokenLock>, LoginStoreError> {
+        let previous_calls = self.lock_calls.fetch_add(1, Ordering::Relaxed);
         if let Some(rendezvous) = &self.rendezvous
-            && self.arrivals.fetch_add(1, Ordering::Relaxed) < 2
+            && previous_calls < 2
         {
             rendezvous.wait().await;
         }
@@ -139,6 +172,23 @@ impl LoginStore for MemoryLogins {
             id: id.clone(),
             _rotation: rotation.lock_owned().await,
         }))
+    }
+
+    async fn login_refused(
+        &self,
+        id: &LoginId,
+        refusal: LoginRefusal,
+    ) -> Result<(), LoginStoreError> {
+        let gate = {
+            let mut reports = self.reports.lock().unwrap();
+            reports.calls.push((id.clone(), refusal));
+            reports.gate.take()
+        };
+        if let Some(gate) = gate {
+            gate.wait().await.or(Err(LoginStoreError::Unavailable))?;
+        }
+        self.reports.lock().unwrap().completed += 1;
+        Ok(())
     }
 }
 

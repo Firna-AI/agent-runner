@@ -9,11 +9,11 @@ use tokio::time::{Instant, timeout_at};
 use crate::clock::Clock;
 use crate::jobs::Jobs;
 use crate::login_record::store_result;
-use crate::logins::{GitHubLogin, LoginId, LoginStore, LoginStoreError, ModelLogin};
+use crate::logins::{GitHubLogin, LoginId, LoginRefusal, LoginStore, LoginStoreError, ModelLogin};
 use crate::warning::Warning;
 
 use super::LoginUnavailable;
-use super::provider::Refresh;
+use super::provider::{Refresh, RefreshError};
 use super::record::OAuthLogin;
 use super::rotation_state::{LockedRotation, PendingSave, Rotations};
 
@@ -89,8 +89,10 @@ impl OAuth {
     }
 
     pub(crate) async fn reject(&self, id: &str, login: &ModelLogin) {
+        let id = LoginId::Model(id.to_owned());
+        self.report_refusal(id.clone(), LoginRefusal::UnauthorizedAfterRefresh);
         if let Some(tokens) = login.oauth_tokens()
-            && let Ok(entry) = self.rotations.entry(LoginId::Model(id.to_owned()))
+            && let Ok(entry) = self.rotations.entry(id)
         {
             let mut rotation = entry.lock().await;
             if let Some(now) = self.clock.now() {
@@ -183,7 +185,14 @@ impl OAuth {
         }
 
         let request = login.refresh_request()?;
-        let tokens = self.refresher.refresh(&request, saved).await?;
+        let tokens = match self.refresher.refresh(&request, saved).await {
+            Ok(tokens) => tokens,
+            Err(RefreshError::Refused) => {
+                self.report_refusal(id.clone(), LoginRefusal::RefreshRefused);
+                return Err(SelectError::Unavailable);
+            }
+            Err(RefreshError::Unavailable) => return Err(SelectError::Unavailable),
+        };
         if !tokens.valid() {
             return Err(SelectError::Unavailable);
         }

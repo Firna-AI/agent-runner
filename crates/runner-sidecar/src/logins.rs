@@ -31,6 +31,9 @@ pub struct ModelLogin {
 pub enum ModelCredential {
     /// A static API key.
     ApiKey(SensitiveString),
+    /// A Claude subscription token with no refresh token, such as one from
+    /// `claude setup-token`. The gateway never refreshes or renews it.
+    FixedToken(SensitiveString),
     /// An OAuth grant that the gateway can rotate.
     OAuth {
         /// The latest saved grant.
@@ -79,6 +82,17 @@ pub enum LoginStoreError {
     Superseded,
 }
 
+/// A provider refusal that lasts until the owner of the login acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LoginRefusal {
+    /// The provider answered HTTP 401 to a model request with an API key or fixed token.
+    Unauthorized,
+    /// The provider answered HTTP 401 again in the same request after an OAuth refresh.
+    UnauthorizedAfterRefresh,
+    /// The token endpoint refused to refresh an OAuth or GitHub login because its grant is bad.
+    RefreshRefused,
+}
+
 /// Read the current records and coordinate OAuth rotation across gateways.
 #[cfg_attr(test, unimock::unimock(api = LoginStoreMock))]
 #[async_trait::async_trait]
@@ -98,6 +112,17 @@ pub trait LoginStore: Send + Sync {
     /// List the OAuth login IDs that the gateway should renew while idle.
     async fn renewable_logins(&self) -> Result<Vec<LoginId>, LoginStoreError> {
         Ok(Vec::new())
+    }
+
+    /// Record that the provider refused this login.
+    /// The gateway calls this once per refusal on a background task that
+    /// `Gateway::finish` waits for. The default records nothing.
+    async fn login_refused(
+        &self,
+        _id: &LoginId,
+        _refusal: LoginRefusal,
+    ) -> Result<(), LoginStoreError> {
+        Ok(())
     }
 }
 

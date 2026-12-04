@@ -1,10 +1,10 @@
 # Helper names can drift from served commands
 
 - **Severity:** Medium. **Effort:** Medium. **Confidence:** Medium. **Harder later:** Yes.
-- **Kind:** Needs decision.
+- **Kind:** Fix after merge.
 - **Added:** 2026-12-04, from pull request #21 (the embedding change), review finding 212. It is the wider fix of that finding. It is blocked, because it adds public API, which only the user approves.
 - **Location:** `crates/runner-core/src/secrets/config.rs:20` to `:71` (`HelperCommands`, with `new` at `:28`). `crates/runner-cli/src/lib.rs:10` to `:11` (the exports `git_credential` and `serve_mcp`). `crates/runner-cli/src/main.rs:47` to `:52` (the `Mcp` and `GitCredential` subcommands) and `:76` to `:77` (their dispatch). `crates/runner-cli/README.md:109` to `:216` ("Embed the runner", with the host's hidden `runner-helper` subcommand). `crates/runner-core/README.md:60` to `:67` (`HelperCommands`) and `:86` to `:117` (a host that uses `runner-core` directly).
-- **Reason:** Every option that removes the drift adds public API to `runner-core` or `runner-cli`, and only the user approves new behaviour at the library boundary.
+- **Reason:** Cal answered "follow up" on 2026-12-04: the item waits for a later branch, and he did not choose an option yet. Every option that removes the drift adds public API to `runner-core` or `runner-cli`.
 
 - **Terms:**
   - **Helper:** a process that an agent process starts from the runner. The runner server, an MCP server, is one. The Git credential helper is the other, for a turn with `gitCredentialUrl` only.
@@ -36,4 +36,4 @@
   - `plans/follow-ups/library-signal-function-changes-process-handling.md`: same files. Both items change `crates/runner-cli/src/lib.rs` and the text of `crates/runner-cli/README.md` that describes the public API of the library. One branch can apply both answers.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its option A moves `## GitHub credentials` of `docs/credential-sidecar.md` and `## Terms` of `docs/architecture.md`, so a branch that applies it updates the two links of **Background** here.
 - **Recommendation:** B. It removes the drift for the binary and for each host program that uses the dispatch, and it adds to the current API without a change to it.
-- **Action:** ask the user, because B adds public API at the library boundary that no requirement covers.
+- **Action:** fix after merge, apply B, because Cal answered "follow up" on 2026-12-04: the item waits for a later branch, and he did not choose an option yet. The later branch confirms B with Cal before it adds the public API.

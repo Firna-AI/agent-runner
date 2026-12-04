@@ -14,7 +14,7 @@ use unimock::{MockFn, Unimock, matching};
 
 use crate::disk::MemoryDisk;
 use crate::link::Negotiated;
-use crate::secrets::Tools;
+use crate::secrets::{HelperCommands, Tools};
 use crate::services::{Clock, ClockMock, Services};
 use crate::state::{GuardKey, Journal};
 
@@ -57,7 +57,7 @@ async fn admission_omits_a_note_confirmed_while_the_turn_is_queued() {
             .unwrap(),
         settings: Arc::new(settings),
         services,
-        tools: Tools::new("unused".into(), "unused".into()),
+        tools: Tools::new(HelperCommands::new("unused".into()), "unused".into()),
         turn_credentials: Default::default(),
         commands: Default::default(),
     };

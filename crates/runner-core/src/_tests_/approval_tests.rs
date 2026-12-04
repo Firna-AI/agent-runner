@@ -10,14 +10,14 @@ use tokio::sync::{oneshot, watch};
 use unimock::{MockFn, Unimock, matching};
 
 use crate::filter::OutputFilter;
-use crate::secrets::Tools;
+use crate::secrets::{HelperCommands, Tools};
 use crate::services::ClockMock;
 
 use super::super::registry::Decision;
 
 #[test]
 fn ignores_an_answer_at_the_deadline_before_the_timer_is_polled() {
-    let tools = Tools::new(PathBuf::new(), PathBuf::new());
+    let tools = Tools::new(HelperCommands::new(PathBuf::new()), PathBuf::new());
     let config = tools.config();
     let (_stop, cancellation) = watch::channel(false);
     let turn = TurnContext {

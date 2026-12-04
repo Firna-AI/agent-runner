@@ -1,0 +1,46 @@
+# Five docs pass the length target
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-04, from branch `calummoore/mokly-connect-m3-agent-runner-embedding-jb7v`. The docs work of that branch touched two of the docs and found the problem.
+- **Location:** `docs/protocol.md` (418 lines), `docs/model-usage.md` (276 lines), `docs/files-and-stats.md` (267 lines), `docs/credential-sidecar.md` (265 lines), and `docs/architecture.md` (258 lines).
+- **Reason:** The user limited the embedding branch of 2026-12-04 to the docs that its three changes need, and a split moves sections that many other docs and follow-up items cite.
+
+- **Terms:**
+  - **Protocol doc:** a doc under `docs/` that holds the requirements and the decisions in force of one area. `docs/architecture.md:6` to `:21` lists them.
+  - **Length target:** the rule of the shared `documentation` skill that keeps each protocol doc and the architecture doc at about 250 lines. A branch that touches a longer doc splits it into linked pages in the same change.
+- **Background:**
+  - The `documentation` skill also says to keep few architecture docs: one for the system, and one for a large area when the system doc passes the target.
+  - Commit `3fcbfc9` of 2026-12-01 split `docs/credential-sidecar.md` from 308 to 251 lines into `docs/sidecar-stores.md`.
+  - The embedding branch of 2026-12-04 touched `docs/architecture.md`, from 255 to 258 lines, and `docs/credential-sidecar.md`, from 259 to 265 lines, without a split.
+- **Problem:** `wc -l docs/*.md` gives five docs over 250 lines: `protocol.md` 418, `model-usage.md` 276, `files-and-stats.md` 267, `credential-sidecar.md` 265, and `architecture.md` 258. The rule of the skill did not stop the growth. The commits under **Previous examples** grew these docs past the target or further past it.
+- **Impact if no action:** The five docs keep growing, and each new link into them makes a later split cost more. A reader and an agent read more text for each page.
+- **Root question:** How do the protocol docs and the architecture doc stay near the length target?
+- **Options:**
+  - **A.** Split the five docs in one docs-only branch, and change no requirement. For each doc, move whole sections to new linked pages until the doc has about 250 lines. Effort: Medium. Candidates:
+    - `docs/protocol.md`, about 170 lines too long: `## Commands` from `:226`, with `### Command budget` and `### Stop admission`, `## Events` from `:335`, and `## Limits` from `:386`.
+    - `docs/model-usage.md`, about 26 lines too long: `## The Codex price inputs` from `:97` and `## The raw tool usage` from `:125`.
+    - `docs/files-and-stats.md`, about 17 lines too long: `## Attachments` from `:194`, or `## Stats` from `:237`.
+    - `docs/credential-sidecar.md`, about 15 lines too long: `## GitHub credentials` from `:222`, 24 lines. `## Accepted risks` covers the whole sidecar, so it stays.
+    - `docs/architecture.md`, about 8 lines too long: follow the rule for architecture docs above. One way is to move `## Terms`, `:208` to `:254`, to a terms page, and fix the opening paragraph at `:3` to `:5`.
+    - Then update each link to a moved anchor. For each doc, run `grep -rn --include=*.md '<doc>.md#' . | grep -v '^./target/'`. At the time of writing, this gives 22 lines for `architecture.md#`, 11 lines for `credential-sidecar.md#`, and 45 lines for the other three docs. Ten files link to `architecture.md#terms`.
+    - Also update the links inside each doc to its own moved anchors: 4 lines in `credential-sidecar.md`, 3 in `protocol.md`, 10 in `model-usage.md`, and 1 in `files-and-stats.md`.
+    - Also update each follow-up item that cites a moved section or a line of these docs, as "Keeping an item current" of the `plans` skill says. `grep -lE 'docs/(protocol|model-usage|files-and-stats|credential-sidecar|architecture)\.md' plans/follow-ups/*.md` lists them, 24 other items at the time of writing.
+  - **B.** Split each doc in the next branch that touches it, as the skill says, and keep this item until all five docs are short. Each such branch also moves the links and the citations into its doc. Effort: Medium, spread over several branches.
+  - **C.** Add a length check of `docs/*.md` to `cargo xtask check`, like `cargo xtask rust-file-length-lint` in `xtask/src/file_length.rs`. It needs A first. It is a new gate, so it is blocked until the user approves it. Effort: Small.
+- **Left out:**
+  - Cutting text to get under the target. The sections hold requirements and decisions that are in force.
+  - A split of the two touched docs in the embedding branch of 2026-12-04. The user limited that branch to the docs that its three changes need.
+- **Wider fix:** C, a detection fix. It is blocked, because a new gate needs the user's approval. No structural fix was found.
+- **Previous examples:**
+  - Commits `bd38a05` to `5a42fbc` took `docs/credential-sidecar.md` from 249 to 308 lines. Commit `3fcbfc9` split it to 251 lines. Commits `dab30a8`, `3f95c1f`, and `9309580` then took it to 259 lines.
+  - Commits `dab30a8`, `ab7cb91`, and `9309580` took `docs/architecture.md` from 250 to 255 lines.
+  - Commits from `790cc5d` to `a342ee1` took `docs/protocol.md` from 336 to 418 lines.
+  - Commits `9309580` and `07e75cd` took `docs/model-usage.md` from 222 to 276 lines.
+- **Related:**
+  - `plans/follow-ups/received-turns-lost-at-shutdown.md`: same file. Its option E changes `### Stop admission` of `docs/protocol.md`, which option A moves. The later of the two branches updates the references of the other.
+  - `plans/follow-ups/reconnects-resend-closed-repairs.md`: same file. Its option D edits `docs/protocol.md`, and it links `#command-budget` and `#stop-admission`.
+  - `plans/follow-ups/huge-bare-integers-round-silently.md`: same file. Its option A adds a rule to the wire format part of `docs/protocol.md`.
+  - `plans/follow-ups/deep-usage-value-drops-read-counts.md`: same file. Its option B edits "The usage reader" of `docs/model-usage.md`.
+- **Recommendation:** A. One docs-only branch moves the sections and fixes every link and citation at once, so no link points into a half-split doc.
+- **Action:** fix after merge, apply A, because the user limited the embedding branch to the docs that its three changes need, and the split reaches many docs and follow-up items outside that branch.

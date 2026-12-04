@@ -13,6 +13,7 @@ use runner_core::{AgentError, AgentInput, AgentSession};
 use rustix::io::{FdFlags, fcntl_dupfd_cloexec, fcntl_setfd};
 use tokio::process::Command;
 
+use crate::driver::{CLAUDE_VERSION, CODEX_VERSION};
 use crate::opening::Opening;
 use crate::program::Program;
 use crate::storage::Storage;
@@ -28,8 +29,8 @@ pub async fn start_measurement(
 ) -> Result<Box<dyn AgentSession>, AgentError> {
     let agent = choice.agent;
     let version = match (agent, kind) {
-        (Agent::Claude, _) => claude::VERSION,
-        (Agent::Codex, LoginKind::ApiKey) => codex::VERSION,
+        (Agent::Claude, _) => CLAUDE_VERSION,
+        (Agent::Codex, LoginKind::ApiKey) => CODEX_VERSION,
         (Agent::Codex, LoginKind::Token) => return Err(AgentError::Unavailable),
     };
     let program = Program::probe(agent, Some(&executable), version)

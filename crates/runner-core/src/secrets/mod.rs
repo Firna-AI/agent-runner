@@ -17,7 +17,7 @@ mod service;
 mod socket;
 mod wire;
 
-pub use self::config::RunnerMcp;
+pub use self::config::{HelperCommands, RunnerMcp};
 pub use self::mcp::{McpError, McpServer, StdioMcp};
 pub(crate) use self::registry::Tools;
 pub(crate) use self::socket::ToolSocket;

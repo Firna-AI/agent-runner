@@ -13,6 +13,6 @@ mod prompt;
 mod session;
 mod storage;
 
-pub use driver::Driver;
+pub use driver::{CLAUDE_VERSION, CODEX_VERSION, Driver};
 #[cfg(feature = "live")]
 pub use measure::start_measurement;

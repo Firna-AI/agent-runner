@@ -46,7 +46,7 @@ use uuid::Uuid;
 use crate::disk::Disk;
 use crate::error::Error;
 use crate::link::Link;
-use crate::secrets::{RunnerMcp, ToolSocket, Tools};
+use crate::secrets::{HelperCommands, RunnerMcp, ToolSocket, Tools};
 use crate::services::{Connector, Services};
 use crate::settings::Settings;
 use crate::state::{Change, Journal};
@@ -73,7 +73,7 @@ pub struct Runtime {
     disk: Arc<dyn Disk>,
     connector: Arc<dyn Connector>,
     services: Services,
-    mcp_program: PathBuf,
+    helpers: HelperCommands,
 }
 
 impl Runtime {
@@ -100,13 +100,19 @@ impl Runtime {
             disk,
             connector,
             services,
-            mcp_program: PathBuf::from(RunnerMcp::NAME),
+            helpers: HelperCommands::new(PathBuf::from(RunnerMcp::NAME)),
         })
     }
 
-    /// Set the executable used to launch `agent-runner mcp` for each turn.
+    /// Set the executable for both helpers and keep their arguments.
     pub fn with_mcp_program(mut self, program: PathBuf) -> Self {
-        self.mcp_program = program;
+        self.helpers.set_program(program);
+        self
+    }
+
+    /// Set the executable and arguments for the runner's helpers.
+    pub fn with_helpers(mut self, helpers: HelperCommands) -> Self {
+        self.helpers = helpers;
         self
     }
 }
@@ -131,7 +137,7 @@ impl Runner for Runtime {
             disk,
             connector,
             services,
-            mcp_program,
+            helpers,
         } = *self;
         let journal = Journal::open(disk, StreamId::new(Uuid::new_v4().to_string())?).await?;
         let socket = ToolSocket::bind()?;
@@ -142,7 +148,7 @@ impl Runner for Runtime {
             services,
             journal,
             commands: Commands::default(),
-            tools: Tools::new(mcp_program, socket.path().to_owned()),
+            tools: Tools::new(helpers, socket.path().to_owned()),
             turn_credentials: TurnCredentials::default(),
             offers,
             update,

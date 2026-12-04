@@ -13,11 +13,15 @@ and Codex. Embed it in a runner that has the agent programs installed.
 ## What This Crate Does
 
 `Driver::discover` reads the program paths from `runner_core::Settings`.
-It offers each configured program whose version matches the pin. Set
-`agents.claude.path` to Claude Code 2.1.318 and `agents.codex.path` to Codex
-0.170.0. Omit a path to disable that agent. The first runner root is the
-working directory. Private conversation data and temporary process files
-live beside the state file, in a directory with an `.agents` suffix.
+It runs each configured program with `--version`. It offers the program
+in `hello` only when that version equals the pin. The public constants
+`CLAUDE_VERSION` and `CODEX_VERSION` hold the pins: Claude Code 2.1.318
+and Codex 0.170.0. A host program can log them, or check its installed
+programs against them. Set `agents.claude.path` and `agents.codex.path`
+to programs of these versions. Omit a path to disable that agent. The
+first runner root is the working directory. Private conversation data
+and temporary process files live beside the state file, in a directory
+with an `.agents` suffix.
 
 The driver supplies each turn token through a private Claude profile, a
 Codex App Server API-key login, or a private Codex ChatGPT login file.
@@ -60,7 +64,9 @@ cargo test --locked -p runner-agents
 ```
 
 Assign `Arc::new(Driver::discover(&settings).await?)` to
-`runner_core::Services::driver` before constructing the runtime.
+`runner_core::Services::driver` before constructing the runtime. The
+[`runner-cli` library](../runner-cli/README.md#embed-the-runner) does
+this for a host program.
 
 ## Development
 
@@ -69,8 +75,10 @@ The process fixtures and the schema generator use Python 3.
 ### Checking a new agent program version
 
 1. Download the candidate Claude Agent SDK or Codex npm package to a
-   temporary directory. Run the platform binary's `--version` and update
-   the corresponding pin in the driver.
+   temporary directory. Run the platform binary's `--version`. Set the
+   public pin, `CLAUDE_VERSION` or `CODEX_VERSION` in the driver, to that
+   version. Set the same version in the `--version` output of the process
+   fixtures under `tests/fixtures/` of this crate and of `runner-cli`.
 2. For Claude, compare the candidate SDK declarations and stream-json
    implementation to the initialize, input, settings, and Stop-hook
    frames. Check UUID echoes, text block boundaries, and task notices.
@@ -99,7 +107,8 @@ cargo test --locked -p runner-agents --features live -- --ignored
 
 ### Key Code
 
-- [Driver](src/driver.rs) checks version pins and selects the program.
+- [Driver](src/driver.rs) defines the public pins `CLAUDE_VERSION` and
+  `CODEX_VERSION`, checks them, and selects the program.
 - [Claude](src/claude/) handles stream-json and the Claude profile.
 - [Codex](src/codex/) handles App Server traffic, logins, and thread forks.
 - [Session](src/session.rs) serializes provider I/O and closes the process.

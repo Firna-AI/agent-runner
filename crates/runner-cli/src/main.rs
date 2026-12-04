@@ -1,10 +1,8 @@
 //! Command-line entry point for the agent runner.
 
 mod connection;
-mod git_credential;
 #[cfg(feature = "live")]
 mod measure;
-mod revoke_turn;
 mod update;
 
 use std::env;
@@ -15,15 +13,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use runner_agents::Driver;
-use runner_core::protocol::handshake::Release;
-use runner_core::{
-    Error, FileDisk, McpServer, Runner, Runtime, Services, Settings, Shutdown, StdioMcp,
-};
-use runner_files::Files;
-use runner_stats::SystemStats;
-use tokio::io::{BufReader, stdin, stdout};
-use tokio::signal::unix::{SignalKind, signal};
+use runner_cli::{Composition, git_credential, release, serve_mcp, shutdown_signal};
+use runner_core::{Error, HelperCommands, OutputFilter, Runner, Settings};
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::connection::ConfiguredConnector;
@@ -82,10 +73,8 @@ fn main() -> ExitCode {
             Err(Error::RestartRequired) => ExitCode::from(RESTART_REQUIRED),
             result => exit(result),
         },
-        Command::Mcp => exit(runtime.block_on(mcp())),
-        Command::GitCredential { operation } => {
-            exit(runtime.block_on(git_credential::run(&operation)))
-        }
+        Command::Mcp => exit(runtime.block_on(serve_mcp())),
+        Command::GitCredential { operation } => exit(runtime.block_on(git_credential(&operation))),
         Command::Update(args) => exit(runtime.block_on(update::execute(args))),
         #[cfg(feature = "live")]
         Command::Measure(args) => exit(runtime.block_on(measure::execute(args, started))),
@@ -118,79 +107,27 @@ async fn run(path: PathBuf) -> Result<(), Error> {
         .init();
     let settings = load_settings(&path).await?;
     settings.validate()?;
-    if Driver::has_login_environment(&settings.agents).await {
-        eprintln!(
-            "[runner-cli] warning: GitHub or provider login variables are set in the runner environment or agents.env_file"
-        );
-    }
-    let shutdown = shutdown()?;
-    let git_credentials = runner_sidecar::git::client::Client::new()
-        .ok()
-        .map(|client| Arc::new(git_credential::Gateway(client)) as _);
-    let services = Services {
-        git_credentials,
-        turn_revoker: Some(Arc::new(revoke_turn::Gateway(
-            runner_sidecar::revocation::Client::new()
-                .or(Err(Error::Settings("revocation client")))?,
-        ))),
-        stats: Arc::new(SystemStats::default()),
-        ..Services::default()
-    };
+    let shutdown = shutdown_signal()?;
     let release = release();
+    let filter = Arc::new(OutputFilter::default());
     #[cfg(target_os = "linux")]
-    let (settings, services) = {
+    let (settings, updater) = {
         let mut settings = settings;
-        let mut services = services;
-        update::configure(&mut settings, release.clone(), path, &mut services)?;
-        (settings, services)
+        let updater = update::configure(&mut settings, release.clone(), path)?;
+        (settings, updater)
     };
-    let connector = ConfiguredConnector::new(settings.connection.clone(), services.filter.clone())?;
-    let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
-    let services = Services {
-        files: Arc::new(Files::new(&settings)),
-        driver: Arc::new(
-            Driver::discover(&settings)
-                .await
-                .or(Err(Error::Settings("agents")))?,
-        ),
-        ..services
-    };
+    let connector = Arc::new(ConfiguredConnector::new(
+        settings.connection.clone(),
+        filter.clone(),
+    )?);
     let program = env::current_exe().or(Err(Error::Settings("MCP executable")))?;
-    let runner = Runtime::new(
-        settings,
-        release,
-        Arc::new(disk),
-        Arc::new(connector),
-        services,
-    )?
-    .with_mcp_program(program);
-    let runner: Box<dyn Runner> = Box::new(runner);
-    runner.run(shutdown).await
-}
-
-async fn mcp() -> Result<(), Error> {
-    let server = StdioMcp::from_env()?;
-    let server: &dyn McpServer = &server;
-    Ok(server
-        .serve(&mut BufReader::new(stdin()), &mut stdout())
-        .await?)
-}
-
-pub(crate) fn release() -> Release {
-    Release {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        target: env!("RUNNER_BUILD_TARGET").to_owned(),
-        features: env!("RUNNER_BUILD_FEATURES")
-            .split_terminator(',')
-            .map(str::to_owned)
-            .collect(),
-    }
-}
-
-fn shutdown() -> Result<Shutdown, Error> {
-    let mut interrupt = signal(SignalKind::interrupt()).or(Err(Error::Task))?;
-    let mut terminate = signal(SignalKind::terminate()).or(Err(Error::Task))?;
-    Ok(Box::pin(async move {
-        tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
-    }))
+    let composition = Composition::new(settings, connector, HelperCommands::new(program))
+        .with_filter(filter)
+        .with_release(release);
+    #[cfg(target_os = "linux")]
+    let composition = match updater {
+        Some(updater) => composition.with_updater(updater),
+        None => composition,
+    };
+    Box::new(composition).run(shutdown).await
 }

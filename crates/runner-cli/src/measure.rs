@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use clap::builder::NonEmptyStringValueParser;
 use clap::{Args, ValueEnum};
+use runner_cli::shutdown_signal;
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{Agent, AgentChoice, Effort};
@@ -16,7 +17,7 @@ use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncReadExt, stdin};
 use tokio::time::timeout_at;
 
-use crate::{load_settings, shutdown};
+use crate::load_settings;
 
 const MAX_LOGIN_BYTES: u64 = 16 * 1024;
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -99,7 +100,7 @@ pub(crate) async fn execute(args: MeasureArgs, started: Instant) -> Result<(), E
         MeasureLogin::Token => return Err(Error::LoginKind),
     };
     let deadline = tokio::time::Instant::from_std(started + SAMPLE_TIMEOUT);
-    let mut stopping = shutdown().or(Err(Error::Signals))?;
+    let mut stopping = shutdown_signal().or(Err(Error::Signals))?;
     let start = async {
         let settings = load_settings(&args.config).await.or(Err(Error::Settings))?;
         let program = match agent {

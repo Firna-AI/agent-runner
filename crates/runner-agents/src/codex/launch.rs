@@ -22,8 +22,6 @@ use crate::storage::{self, Storage};
 use super::config::Login;
 use super::session::Codex;
 
-pub(crate) const VERSION: &str = "0.170.0";
-
 #[derive(Clone, Copy, Serialize)]
 struct ProjectTrust {
     trust_level: &'static str,

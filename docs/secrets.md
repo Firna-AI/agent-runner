@@ -14,8 +14,12 @@ normal use.
 
 ## The runner server
 
-- `agent-runner mcp` is a stdio MCP server. The runner adds it to each
+- The runner server is a stdio MCP server. The runner adds it to each
   agent process, with the name `agent-runner`.
+- For the `agent-runner` binary, the command of the server is
+  `agent-runner mcp`. A host program that embeds the runner names the
+  program and the arguments of the command. Reason: the host program then
+  keeps its own command names.
 - The server talks to the runner over a private Unix socket. Only the
   runner user can open the socket.
 - Each agent process gets the socket path in `AGENT_RUNNER_SOCKET` and a

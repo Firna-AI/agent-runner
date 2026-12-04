@@ -232,7 +232,8 @@ pub(crate) async fn servers(
             command: command.to_owned(),
             args: runner
                 .args()
-                .into_iter()
+                .iter()
+                .cloned()
                 .map(SensitiveString::new)
                 .collect(),
             env: runner.env(),
@@ -281,20 +282,5 @@ fn read_mcp(entry: &Value) -> Option<McpServer> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{OsStr, allowed, assignments, file_environment};
-
-    #[test]
-    fn excludes_github_logins_from_inherited_and_file_environment() {
-        let source = "export GH_TOKEN=fixture\nGITHUB_TOKEN='fixture'\n\
-                      GH_ENTERPRISE_TOKEN=fixture\nGITHUB_ENTERPRISE_TOKEN=fixture\n\
-                      FIXTURE_FLAG=kept\n";
-        for (name, _) in assignments(source).take(4) {
-            assert!(!allowed(OsStr::new(name)), "{name}");
-        }
-        assert_eq!(
-            file_environment(source).collect::<Vec<_>>(),
-            [("FIXTURE_FLAG", "kept")]
-        );
-    }
-}
+#[path = "_tests_/environment_tests.rs"]
+mod environment_tests;

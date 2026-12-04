@@ -1,7 +1,8 @@
 # runner-core
 
 Hosts embed this crate to run threads and turns with their chosen agent
-drivers.
+drivers. The [`runner-cli`](../runner-cli/README.md) library composes
+it with the standard drivers and services.
 
 ## Responsibilities
 
@@ -47,20 +48,32 @@ the agent-start hook. `OutputFilter` retains registered tokens and secret
 values in memory for the life of the run.
 
 Register `AgentStart::runner_mcp` under `RunnerMcp::NAME` when starting an
-agent. Launch the MCP server using `command()` and `args()`. Export the
-variables from `env()` to the agent process and its MCP subprocess. Keep
-the process key in the environment. Pass the agent's final environment to
-`set_agent_environment()` before spawning. The runner uses that snapshot
-for approved commands on Linux hosts with cgroup delegation. Use
-`socket_path()` when a driver needs to mount or forward the private socket.
-Embedders can set the MCP executable with `Runtime::with_mcp_program`.
+agent. Launch the MCP server with the program from `command()` and the
+arguments from `args()`. Export the variables from `env()` to the agent
+process and its MCP subprocess. Keep the process key in the environment.
+Pass the agent's final environment to `set_agent_environment()` before
+spawning. The runner uses that snapshot for approved commands on Linux
+hosts with cgroup delegation. Use `socket_path()` when a driver needs to
+mount or forward the private socket. Driver tests can build a
+`RunnerMcp` with `RunnerMcp::new` or `RunnerMcp::with_helpers`.
+
+`HelperCommands` holds the program and the arguments that start the
+runner's two helpers: the MCP server and the Git credential helper.
+`HelperCommands::new(program)` uses the `mcp` and `git-credential`
+arguments of the `agent-runner` binary. A host program that serves the
+helpers in its own subcommands replaces them with `with_mcp_args` and
+`with_git_credential_args`. Pass the commands to `Runtime::with_helpers`.
+`Runtime::with_mcp_program` sets only the program of both helpers, and
+keeps their arguments. `RunnerMcp::helpers()` returns the commands.
 
 The private runner server uses `Services::git_credentials` to relay GitHub
 credential requests for authenticated agent processes to the sidecar.
 When `AgentStart::git_credential_config()` returns a value, append its
 `entries()` in order to the agent's Git configuration. The entries reset
-inherited helpers for HTTPS GitHub and install the helper from the
-configured runner executable. Git uses the socket and process key from
+inherited helpers for HTTPS GitHub. They then install the helper
+`!'<program>' '<arg>' ...`, with the program and each Git credential
+argument in single quotes. Git appends its operation, such as `get`,
+after the arguments. Git uses the socket and process key from
 `RunnerMcp::env()`.
 
 ## Quick Start
@@ -68,6 +81,39 @@ configured runner executable. Git uses the socket and process key from
 ```bash
 cargo check --locked -p runner-core
 cargo test --locked -p runner-core --test runner
+```
+
+A host program that chooses its own services runs the runtime as below.
+Here the host program also serves the two helpers in its hidden
+`runner-helper` subcommand. The
+[`runner-cli` library](../runner-cli/README.md#embed-the-runner) does the
+same with the standard services.
+
+```rust
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use runner_core::protocol::handshake::Release;
+use runner_core::{
+    Connector, Error, FileDisk, HelperCommands, Runner, Runtime, Services, Settings, Shutdown,
+};
+
+async fn run(
+    settings: Settings,
+    release: Release,
+    connector: Arc<dyn Connector>,
+    services: Services,
+    program: PathBuf,
+    shutdown: Shutdown,
+) -> Result<(), Error> {
+    let helpers = HelperCommands::new(program)
+        .with_mcp_args(["runner-helper", "mcp"])
+        .with_git_credential_args(["runner-helper", "git-credential"]);
+    let disk = FileDisk::open(settings.runner.state_file.clone()).await?;
+    let runtime = Runtime::new(settings, release, Arc::new(disk), connector, services)?
+        .with_helpers(helpers);
+    Box::new(runtime).run(shutdown).await
+}
 ```
 
 ## Development
@@ -78,9 +124,12 @@ cargo test --locked -p runner-core
 
 ### Key Code
 
-- [Runtime](src/runtime/mod.rs) composes a runner and handles shutdown.
+- [Runtime](src/runtime/mod.rs) composes a runner, takes the helper
+  commands, and handles shutdown.
 - [Agent driver and session](src/agent.rs) define provider input and output.
-- [Runner MCP configuration](src/secrets/config.rs) supplies the executable, socket, and process key to drivers.
+- [Helper commands and runner MCP settings](src/secrets/config.rs) define
+  `HelperCommands` and `RunnerMcp`. They supply the helper commands, the
+  socket, and the process key to drivers.
 - [Secret and tool service](src/secrets/service.rs) correlates socket calls with backend answers.
 - [Journal](src/state/journal.rs) commits state and outbox changes together.
 - [Service traits](src/services.rs) define clocks, connectors, reports, and extension hooks.
@@ -89,7 +138,7 @@ cargo test --locked -p runner-core
 - [Git credentials](src/git_credentials/mod.rs) relay the authenticated
   turn's request and register the result with the output filter.
 - [Git helper configuration](src/git_credentials/launch.rs) supplies the
-  ordered Git settings for the driver.
+  ordered Git settings for the driver, and quotes the helper command.
 
 ### Related Docs
 

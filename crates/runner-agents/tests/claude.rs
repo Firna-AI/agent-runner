@@ -1,5 +1,11 @@
 //! Claude process framing, profile isolation, and reply assembly.
 
+#[path = "claude/process_stop.rs"]
+mod process_stop;
+#[expect(
+    dead_code,
+    reason = "Only other integration test targets write fixtures"
+)]
 mod support;
 
 use std::fs;
@@ -15,16 +21,14 @@ use runner_core::protocol::tool_details::ToolState;
 use runner_core::protocol::turns::{Agent, CommitAuthor, McpServer, Notice};
 use runner_core::{AgentDriver, AgentEvent, ReplyOutput};
 
-use support::{bounded, event, fixture, request, settings};
+use support::{bounded, event, request, settings};
 
 #[tokio::test]
 async fn claude_uses_a_private_profile_and_joins_streamed_text() {
     let dir = tempfile::tempdir().unwrap();
     let mut settings = settings(&dir);
-    settings.agents.claude.path = Some(fixture(
-        &dir.path().join("claude"),
-        include_str!("fixtures/claude_turn.py"),
-    ));
+    settings.agents.claude.path =
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_turn.py"));
     let file = dir.path().join("env");
     fs::write(
         &file,

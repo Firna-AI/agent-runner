@@ -7,6 +7,7 @@ use runner_core::protocol::handshake::AgentOffer;
 use runner_core::protocol::turns::Agent;
 use runner_core::{AgentDriver, AgentError, AgentSession, AgentStart, Settings, async_trait};
 
+use crate::agent_processes::AgentProcesses;
 use crate::program::Program;
 use crate::storage::Storage;
 use crate::{claude, codex};
@@ -23,6 +24,7 @@ pub struct Driver {
     codex: Option<Program>,
     directory: PathBuf,
     storage: Option<Arc<Storage>>,
+    processes: AgentProcesses,
 }
 
 impl Driver {
@@ -55,7 +57,14 @@ impl Driver {
             codex,
             directory,
             storage,
+            processes: AgentProcesses::default(),
         })
+    }
+
+    /// Register this driver's agent processes with the supplied force-stop handle.
+    pub fn with_processes(mut self, processes: AgentProcesses) -> Self {
+        self.processes = processes;
+        self
     }
 }
 
@@ -74,11 +83,11 @@ impl AgentDriver for Driver {
         match request.choice.agent {
             Agent::Claude => {
                 let program = self.claude.as_ref().ok_or(AgentError::Unavailable)?;
-                claude::start(program, &self.directory, storage, request).await
+                claude::start(program, &self.directory, storage, &self.processes, request).await
             }
             Agent::Codex => {
                 let program = self.codex.as_ref().ok_or(AgentError::Unavailable)?;
-                codex::start(program, &self.directory, storage, request).await
+                codex::start(program, &self.directory, storage, &self.processes, request).await
             }
         }
     }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use runner_agents::Driver;
+use runner_agents::{AgentProcesses, Driver};
 use runner_core::protocol::handshake::Release;
 use runner_core::{
     Connector, Error, FileDisk, HelperCommands, OutputFilter, Runner, Runtime, Services, Settings,
@@ -23,6 +23,7 @@ pub struct Composition {
     release: Release,
     filter: Arc<OutputFilter>,
     updater: Option<Arc<dyn Updater>>,
+    agent_processes: AgentProcesses,
 }
 
 impl Composition {
@@ -35,6 +36,7 @@ impl Composition {
             release: release(),
             filter: Arc::default(),
             updater: None,
+            agent_processes: AgentProcesses::default(),
         }
     }
 
@@ -56,6 +58,12 @@ impl Composition {
         self.release = release;
         self
     }
+
+    /// Register the runner's agent processes with a host-provided force-stop handle.
+    pub fn with_agent_processes(mut self, processes: AgentProcesses) -> Self {
+        self.agent_processes = processes;
+        self
+    }
 }
 
 #[async_trait]
@@ -68,6 +76,7 @@ impl Runner for Composition {
             release,
             filter,
             updater,
+            agent_processes,
         } = *self;
         settings.validate()?;
         if Driver::has_login_environment(&settings.agents).await {
@@ -94,7 +103,8 @@ impl Runner for Composition {
             driver: Arc::new(
                 Driver::discover(&settings)
                     .await
-                    .or(Err(Error::Settings("agents")))?,
+                    .or(Err(Error::Settings("agents")))?
+                    .with_processes(agent_processes),
             ),
             filter,
             ..Services::default()

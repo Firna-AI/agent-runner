@@ -18,6 +18,7 @@ use runner_transport::Transport;
 use serde::Deserialize;
 use serde_json::json;
 use tempfile::TempDir;
+use tokio::net::UnixListener;
 use tokio::time::timeout;
 
 pub(crate) struct ClaudeFixture(TempDir);
@@ -83,6 +84,10 @@ impl ClaudeFixture {
         fs::read_to_string(self.0.path().join("git-credential.txt")).unwrap()
     }
 
+    pub(crate) fn listen_for_held_turn(&self) -> UnixListener {
+        UnixListener::bind(self.0.path().join("held-turn.sock")).unwrap()
+    }
+
     pub(crate) fn assert_helpers(&self, command: &str, mcp_args: &[&str], git_helper: &str) {
         let launch: Launch =
             serde_json::from_slice(&fs::read(self.0.path().join("helper-commands.json")).unwrap())
@@ -138,7 +143,7 @@ pub(crate) async fn welcome_and_wait_ready(
     while event(transport).await != BuiltinEvent::RunnerReady {}
 }
 
-pub(crate) async fn run_turn(transport: &dyn Transport, git_credential_url: &str) {
+pub(crate) async fn start_turn(transport: &dyn Transport, git_credential_url: &str) {
     let hello = read_hello(transport).await;
     assert_eq!(
         hello.agents,
@@ -161,6 +166,10 @@ pub(crate) async fn run_turn(transport: &dyn Transport, git_credential_url: &str
     });
     let turn = codec::decode(&serde_json::to_vec(&turn).unwrap()).unwrap();
     transport.send(&turn).await.unwrap();
+}
+
+pub(crate) async fn run_turn(transport: &dyn Transport, git_credential_url: &str) {
+    start_turn(transport, git_credential_url).await;
     let end = loop {
         match event(transport).await {
             BuiltinEvent::TurnCompleted(end) => break end,

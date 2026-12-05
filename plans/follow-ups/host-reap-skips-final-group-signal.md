@@ -1,0 +1,63 @@
+# Host reap skips the final group signal
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, finding 381.
+- **Location:** `crates/runner-agents/src/process_platform.rs:66`, `UnixProcess::leader`, which maps `ECHILD` to `Reaped` at `:74`. `:84`, `has_live_members`, which option E uses. `:96`, `UnixProcess::reap`, which counts `ECHILD` as a reap at `:101`. `crates/runner-agents/src/process_lifecycle.rs:105`, `ProcessGroup::signal`, which closes the group signals with no signal at `:113` to `:115`. `:123`, `ProcessGroup::grace_complete`, which does the same at `:134` to `:137`. `crates/runner-agents/src/agent_processes.rs:11`, the doc comment of `AgentProcesses`. `crates/runner-cli/src/composition.rs:62`, the doc comment of `Composition::with_agent_processes`. `crates/runner-cli/README.md:115`, "Embed the runner", with the force stop paragraph at `:191` to `:201`. `docs/turns-and-agents.md:156` to `:158`, the rule on the reap, and `:161` to `:165`, the force stop bullet, in "Agent programs and processes". `crates/runner-agents/src/program.rs:32`, where the version probe waits for its program.
+- **Reason:** Each Small fix needs Cal: A and D add a host rule, and E brings back an approach that Cal's decision of 2026-12-04 left out.
+
+- **Terms:**
+  - **Leader:** the agent process that the runner starts, whose process ID is also the number of its process group.
+  - **Foreign reap:** a reap of the leader by anything other than the runner: a wait for any child by code of the host, or the kernel itself when the host ignores `SIGCHLD` or sets `SA_NOCLDWAIT`. It frees the process ID of the leader.
+  - **Final signal:** the one `SIGKILL` to the group that ends each stop path: a close, a drop of an unfinished process, or a force stop.
+  - **Force stop:** `AgentProcesses::force_stop`, which a host program calls to end every agent process of a shared handle at once.
+  - **`SIGCHLD`:** the Unix signal for an exited child, whose setting `SIG_IGN` or flag `SA_NOCLDWAIT` makes the kernel reap each exited child at once.
+- **Background:**
+  - The runner starts each agent process in its own process group. It signals the group by its number.
+  - Cal's decision of 2026-12-04 keeps the leader unreaped until the final signal of each stop. So no group signal can reach a new group with the same number. `docs/turns-and-agents.md:156` to `:158` states it.
+  - That decision left out a check of the group just before each signal, because a race stays. It also left out skipping the group signal after the leader exits, because orphans stay.
+  - Before each group signal, the runner checks the leader with `waitid` and `WNOWAIT`, which does not reap it. Each poll of the 5-second wait of a close does the same.
+  - A host program embeds the runner in its own process through `runner_cli::Composition`. So the host and the runner share their children and the `SIGCHLD` setting.
+  - The change that added the force stop made a design call inside Cal's decision, in commit `64d67b3`. The runner sends no signal to a group whose leader it no longer owns, because a reaped leader frees the group number. So after a foreign reap, the code takes the second approach that the decision left out.
+  - On `origin/main`, the 5-second `SIGKILL` and the `SIGKILL` of a drop always went to the group by its number. So the skip after a foreign reap is new in commit `64d67b3`.
+  - A host that ignores `SIGCHLD` already gets no agent offered. The version probe waits for its program at `crates/runner-agents/src/program.rs:32`, and that wait fails.
+  - Mokly, a host program that embeds the runner, did not ignore `SIGCHLD` on its main branch and its connect branch on 2026-12-05. It waited for a child only by its PID.
+  - Cal's process rule of 2026-12-05 keeps for Cal each new rule for hosts and each reversal of one of Cal's decisions. Such a decision waits until someone takes this item.
+- **Problem:** After a foreign reap, `leader` gets `ECHILD` from `waitid` and returns `Reaped`, so `signal` and `grace_complete` close the group signals with no signal. The final `SIGKILL` never goes out, and the force stop returns while a live descendant can still run. A probe on Linux 6.8 showed that such a descendant keeps the group number reserved, and that a group `SIGKILL` then stops it.
+- **Impact if no action:** The host can delete its run folder after the force stop while an agent descendant still runs and uses it. The runner also removes the private process folder of the agent while that descendant runs.
+- **Root question:** How does each stop path send its final `SIGKILL` to every remaining member of the agent's group, and to no other process, when a waiter outside the runner reaps the group leader first?
+- **Options:**
+  - **A.** Add a host rule for agent children only. The host leaves them waitable, and it waits only for the children that it owns. State the rule at the embedding API. The same host setting still breaks the waits of the other children of the runner. Effort: Small.
+  - **B.** Start the agent processes through a dedicated parent process that owns their waits. The library must ship or find that program. Effort: Large.
+  - **C.** Run each agent process in an operating-system scope whose identity survives the exit of the leader, such as a Linux cgroup. It needs its own support on each platform, and it can need host setup, such as cgroup delegation. Effort: Large.
+  - **D.** Add a host rule for every child of the runner, and a warning. Effort: Small. D needs these parts:
+    - The rule: the host leaves each child of the runner waitable. It does not ignore `SIGCHLD`, it does not set `SA_NOCLDWAIT`, and it waits only by PID for its own children.
+    - State the rule in `docs/turns-and-agents.md`, at "Embed the runner" of `crates/runner-cli/README.md`, and in the doc comments of `AgentProcesses` and `Composition::with_agent_processes`.
+    - Add a `tracing` warning where the runner sees the foreign reap, at `crates/runner-agents/src/process_lifecycle.rs:113` and `:134`.
+    - The rule also covers the other children of the runner. With `SIGCHLD` ignored, the version probe drops each program. The wait of an approved command then fails with `RunFailed` at `crates/runner-core/src/secrets/process.rs:101`.
+  - **E.** Keep signalling after a foreign reap while `has_live_members` finds a live member, because a live member keeps the group number reserved. Add the warning of D. Effort: Small. E has these costs:
+    - A small race stays between the check and the signal. In that window, the group can empty, and a new group can take the number after the process IDs wrap around.
+    - It brings back the check before the signal that Cal's decision of 2026-12-04 left out.
+    - It keeps the misreads of the Linux scan in `plans/follow-ups/linux-member-scan-misreads-some-processes.md` until that item lands.
+  - **F.** Open a pidfd, a Linux file descriptor for a process, for the leader. Send each group signal with `pidfd_send_signal` and the flag `PIDFD_SIGNAL_PROCESS_GROUP`, which Linux 6.9 and later support. rustix 1.1.6, the locked version, passes no flags to this call. F needs a one-time proof on such a kernel, and macOS still needs D or E. Effort: Medium.
+  - **G.** Put a holder process in the group of each agent process, which keeps the group number. This brings back an option that Cal did not choose in the decision of 2026-12-04: a hidden holder process that leads each agent's group. Effort: Large.
+- **Left out:**
+  - Changing the `SIGCHLD` setting of the host. It breaks the handling of the host's own children.
+  - Refusing each start when `SIGCHLD` is ignored. It misses a host that waits for any child, so it fails the goal. It is also a new rejection, and the version probe already offers no agent in that case.
+  - Running the runner outside the host process. It reverses the in-process embedding of 2026-12-04.
+- **Wider fix:** D. Only the rule of D covers every child of the runner. A parent process that the runner owns for every child, as in B, takes Large effort. No known host needs it, because Mokly waits only by PID.
+- **Previous examples:**
+  - `plans/follow-ups/library-signal-function-changes-process-handling.md` records the reverse case: a library function that changes the signal handling of the whole host process.
+  - Commit `56b8a3e` of 2026-11-30 added an operating-system scope for the descendants of approved commands, the approach of option C.
+- **Related:**
+  - `plans/follow-ups/macos-stop-paths-unverified.md`: same code, `UnixProcess::leader`. That item checks the macOS facts that options E and F here depend on.
+  - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same file. Option D here adds the host rule to "Embed the runner" of `crates/runner-cli/README.md`, which the Location of that item covers. The later of the two branches updates the text of the other.
+  - `plans/follow-ups/linux-member-scan-misreads-some-processes.md`: same check and a shared wider fix. Option E here uses `has_live_members`, which that item corrects, so E keeps its misreads until that item lands. Option C here uses the same scope as option C there.
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: same cause. With `SIGCHLD` ignored, the version probe fails with no log, which hides the host setting of this item.
+  - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: same code. After a foreign reap, the runner removes the private process folder while a descendant can still write in it. A typed result of option B, C, or E there can also report a group that got no final signal. The later of the two branches updates the force stop text of the other.
+  - `plans/follow-ups/force-stop-allows-later-agent-starts.md`: same function, `AgentProcesses::force_stop`. Both items limit what a host knows when the force stop returns. That item covers an agent process that starts after the call, and this item covers a descendant after a foreign reap.
+  - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Both items concern group members that outlive the leader. Option C here and option B there use the same operating-system scope.
+  - `plans/follow-ups/library-signal-function-changes-process-handling.md`: same subject. Both items concern process-wide signal settings that a host and the embedded runner share.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, where option D here adds the host rule, to a new page. The later of the two branches updates the references of the other.
+- **Recommendation:** D. It covers every child of the runner with a Small change and no new process. F is the best later addition for Linux hosts that cannot follow the rule.
+- **Action:** ask the user, because D adds a rule for hosts, and E brings back an approach that Cal's decision of 2026-12-04 left out.

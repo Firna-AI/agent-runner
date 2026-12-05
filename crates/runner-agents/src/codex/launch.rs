@@ -12,6 +12,7 @@ use runner_core::{AgentError, AgentSession, AgentStart, RunnerMcp};
 use serde::Serialize;
 use tokio::process::Command;
 
+use crate::agent_processes::AgentProcesses;
 use crate::environment;
 use crate::opening::Opening;
 use crate::process::Process;
@@ -27,10 +28,12 @@ struct ProjectTrust {
     trust_level: &'static str,
 }
 
+/// Start a Codex turn with the driver's process handle.
 pub(crate) async fn start(
     program: &Program,
     directory: &Path,
     storage: Arc<Storage>,
+    processes: &AgentProcesses,
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
     let directory = tokio::fs::canonicalize(directory)
@@ -69,15 +72,17 @@ pub(crate) async fn start(
     let (opening, credential) = Opening::for_turn(request);
     let api_key = (credential.login_kind == LoginKind::ApiKey).then_some(credential.token);
     let provider = Codex::new(opening, login, api_key, directory);
-    let process = Process::spawn(command, files, storage)?;
+    let process = Process::spawn(command, files, storage, processes)?;
     Ok(Session::launch(process, Box::new(provider)))
 }
 
 #[cfg(feature = "live")]
+/// Start a Codex measurement with its own process handle.
 pub(crate) async fn start_measurement(
     program: &Program,
     directory: &Path,
     storage: Arc<Storage>,
+    processes: &AgentProcesses,
     opening: Opening,
     api_key: SensitiveString,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
@@ -97,7 +102,7 @@ pub(crate) async fn start_measurement(
         BTreeMap::new(),
     )?;
     let provider = Codex::new(opening, login, Some(api_key), directory);
-    let process = Process::spawn(command, files, storage)?;
+    let process = Process::spawn(command, files, storage, processes)?;
     Ok(Session::launch(process, Box::new(provider)))
 }
 

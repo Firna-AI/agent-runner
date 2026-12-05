@@ -147,8 +147,22 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   runner user.
 - Each turn starts its own agent process, and the end of the turn closes
   it. So no agent process keeps a turn token after its turn.
-- To close an agent process, the runner sends a stop signal. A process
-  that still runs 5 seconds later is killed.
+- Each agent process runs in its own process group. The runner signals
+  only that group. To close an agent process, the runner sends `SIGTERM`.
+  After 5 seconds, or earlier when each process of the group has exited,
+  it sends `SIGKILL`, so that no process of the group stays as an orphan.
+  When no close runs, for example when the host program shuts down its
+  async runtime, the runner sends `SIGKILL` to the group at once.
+- The runner reaps an agent process only after the last signal to its
+  group. Reason: the reap frees the group number for a new group. A check
+  of the group just before each signal leaves this race open.
+- The runner removes the private files of an agent process, such as its
+  turn token, only after the process has exited.
+- A host program can force the stop of all agent processes. A force stop
+  sends `SIGKILL` at once to the group of each agent process that runs. It
+  returns after each of these processes has exited and the runner has
+  tried to remove its private files. A removal that fails gives a warning
+  in the log of the runner.
 - An agent process that fails or exits early fails its turn with
   `agent_failed`, unless Stop or a shutdown ended it.
 

@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-04, from pull request #21 (the embedding change), review finding 214. It is the wider fix of that finding. It is blocked, because it removes a public function that the task of that change listed.
-- **Location:** `crates/runner-cli/src/process.rs:27`, `shutdown_signal`, with its doc comment above it, and `:1`, the module doc, which names the shutdown signals. `crates/runner-cli/src/lib.rs:12`, its export. `crates/runner-cli/src/main.rs:110` and `crates/runner-cli/src/measure.rs:103`, the two callers in the `agent-runner` binary. `crates/runner-cli/README.md:72` to `:78`, the text about `shutdown_signal()`. `crates/runner-cli/README.md:251` to `:252`, the Key Code entry "Library", which names `shutdown_signal`. `crates/runner-cli/README.md:260` to `:261`, the Key Code entry "Release and shutdown".
+- **Location:** `crates/runner-cli/src/process.rs:27`, `shutdown_signal`, with its doc comment above it, and `:1`, the module doc, which names the shutdown signals. `crates/runner-cli/src/lib.rs:12`, its export. `crates/runner-cli/src/main.rs:110` and `crates/runner-cli/src/measure.rs:103`, the two callers in the `agent-runner` binary. `crates/runner-cli/README.md:72` to `:78`, the text about `shutdown_signal()`. `crates/runner-cli/README.md:281` to `:283`, the Key Code entry "Library", which names `shutdown_signal`. `crates/runner-cli/README.md:291` to `:292`, the Key Code entry "Release and shutdown".
 - **Reason:** Cal answered "follow up" on 2026-12-04: the item waits for a later branch, and he did not choose an option yet. The task of 2026-12-04 listed "the shutdown signal" among the parts that a host program needs from the library.
 
 - **Terms:**
@@ -26,6 +26,9 @@
   - A shared listener behind the same function. After the last run it still takes each signal, so the host still misses it.
 - **Wider fix:** B. It is structural: the library then installs no signal handler, so no call into the library changes the signal handling of the process. C guards B.
 - **Previous examples:** None found.
-- **Related:** `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same files. Both items change `crates/runner-cli/src/lib.rs` and the text of `crates/runner-cli/README.md` that describes the public API of the library. One branch can apply both answers.
+- **Related:**
+  - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same files. Both items change `crates/runner-cli/src/lib.rs` and the text of `crates/runner-cli/README.md` that describes the public API of the library. One branch can apply both answers.
+  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: a similar cause. Both items concern settings of the host process for signals and children. Option D there adds a host rule to the same README.
+  - `plans/follow-ups/force-stop-allows-later-agent-starts.md`: same file. Both items change the host stop text of `crates/runner-cli/README.md`. The later of the two branches updates the text of the other.
 - **Recommendation:** B. A host program that must act on a signal before the runner stops must own its signals anyway, and while no host uses the function, its removal breaks nothing.
 - **Action:** fix after merge, apply B, because Cal answered "follow up" on 2026-12-04: the item waits for a later branch, and he did not choose an option yet. The later branch confirms B with Cal before it removes the function. Until then, no host should call the function: `mokly connect` owns its own signals.

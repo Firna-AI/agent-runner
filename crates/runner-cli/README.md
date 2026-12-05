@@ -77,6 +77,12 @@ default. So a host that runs the runner more than once, or keeps working
 after it, owns the two signals itself and gives each run its own
 shutdown future.
 
+`with_agent_processes` gives the runner an `AgentProcesses` handle that
+the host keeps. With the handle, the host can end every agent process of
+the runner at once. The library re-exports `AgentProcesses` from
+`runner-agents`. So a host can use the handle without a direct dependency
+on that crate. [Embed the runner](#embed-the-runner) shows the use.
+
 ## Quick Start
 
 ### Run the binary
@@ -117,7 +123,7 @@ two helpers in a hidden `runner-helper` subcommand.
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
-use runner_cli::Composition;
+use runner_cli::{AgentProcesses, Composition};
 use runner_core::{Connected, Connector, HelperCommands, Runner, Settings, Shutdown, async_trait};
 use runner_transport::stdio;
 use tokio::io::{DuplexStream, split};
@@ -153,15 +159,27 @@ impl Connector for HostConnector {
 
 /// Runs the runner on one pipe until the pipe closes or `shutdown` ends.
 /// The host owns SIGINT and SIGTERM and makes `shutdown` from them.
-async fn run_runner(backend: DuplexStream, shutdown: Shutdown) -> Result<(), Box<dyn Error>> {
+/// The host gives each run a clone of the same `AgentProcesses`.
+async fn run_runner(
+    backend: DuplexStream,
+    shutdown: Shutdown,
+    processes: AgentProcesses,
+) -> Result<(), Box<dyn Error>> {
     let settings: Settings = toml::from_str(SETTINGS)?;
     let helpers = HelperCommands::new(std::env::current_exe()?)
         .with_mcp_args(["runner-helper", "mcp"])
         .with_git_credential_args(["runner-helper", "git-credential"]);
     let connector = Arc::new(HostConnector(Mutex::new(Some(backend))));
-    let composition = Composition::new(settings, connector, helpers);
+    let composition =
+        Composition::new(settings, connector, helpers).with_agent_processes(processes);
     Box::new(composition).run(shutdown).await?;
     Ok(())
+}
+
+/// The host calls this on a second stop signal to end every agent process at once.
+/// It returns after each one has exited and the runner has tried to remove its files.
+async fn force_stop_agents(processes: &AgentProcesses) {
+    processes.force_stop().await;
 }
 ```
 
@@ -169,6 +187,18 @@ With `shutdown_on_eof`, the runner stops when the host closes the pipe.
 After a stream rotation, `run` returns
 `runner_core::Error::RestartRequired`. Then start a new `Composition`
 with the same state file and a new pipe.
+
+The host keeps one `AgentProcesses` and gives a clone to each
+`Composition` that it runs. For example, a host can end `shutdown` on its
+first stop signal, and call `force_stop` on its handle on a second one.
+The call sends `SIGKILL` at once to the group of each agent process that
+the handle holds when the call runs. It returns after each of these agent
+processes has exited and the runner has tried to remove its private
+files. A removal that fails logs a warning through `tracing`. The call
+has no deadline of its own. A host that needs one wraps the call in
+its own timeout. A dropped call keeps its kills, and the cleanup goes on.
+The [runner-agents README](../runner-agents/README.md#what-this-crate-does)
+gives the stop order.
 
 The runner offers an agent only when its program has the pinned version.
 `runner_agents::CLAUDE_VERSION` and `runner_agents::CODEX_VERSION` give
@@ -249,7 +279,8 @@ cargo test --locked -p runner-cli
 ### Key Code
 
 - [Library](src/lib.rs) exports `Composition`, `serve_mcp`,
-  `git_credential`, `shutdown_signal`, and `release`.
+  `git_credential`, `shutdown_signal`, and `release`, and re-exports
+  `AgentProcesses` from `runner-agents`.
 - [Composition](src/composition.rs) builds the standard services and the
   runtime from the host's settings, connector, and helper commands.
 - [MCP proxy](src/mcp.rs) serves the runner server over standard input

@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 
@@ -22,6 +23,12 @@ send("control_response", response={
 })
 prompt = json.loads(sys.stdin.readline())
 send("system", subtype="init")
+
+if Path("held-turn.sock").is_socket():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as witness:
+        witness.connect("held-turn.sock")
+        sys.stdin.read()
+    sys.exit(0)
 
 config = Path(sys.argv[sys.argv.index("--mcp-config") + 1])
 server = json.loads(config.read_text())["mcpServers"]["agent-runner"]

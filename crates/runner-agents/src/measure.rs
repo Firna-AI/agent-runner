@@ -13,6 +13,7 @@ use runner_core::{AgentError, AgentInput, AgentSession};
 use rustix::io::{FdFlags, fcntl_dupfd_cloexec, fcntl_setfd};
 use tokio::process::Command;
 
+use crate::agent_processes::AgentProcesses;
 use crate::driver::{CLAUDE_VERSION, CODEX_VERSION};
 use crate::opening::Opening;
 use crate::program::Program;
@@ -38,6 +39,7 @@ pub async fn start_measurement(
         .ok_or(AgentError::Unavailable)?;
     let storage = Arc::new(Storage::ephemeral()?);
     let directory = storage.home("work")?;
+    let processes = AgentProcesses::default();
     let opening = Opening {
         choice,
         initial: AgentInput {
@@ -52,10 +54,14 @@ pub async fn start_measurement(
     };
     match agent {
         Agent::Claude => {
-            claude::start_measurement(&program, &directory, storage, opening, kind, login).await
+            claude::start_measurement(
+                &program, &directory, storage, &processes, opening, kind, login,
+            )
+            .await
         }
         Agent::Codex => {
-            codex::start_measurement(&program, &directory, storage, opening, login).await
+            codex::start_measurement(&program, &directory, storage, &processes, opening, login)
+                .await
         }
     }
 }

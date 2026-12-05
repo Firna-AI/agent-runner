@@ -39,6 +39,7 @@
 - **Wider fix:** C. It is blocked, because it needs cgroup delegation on the host. Option C of `plans/follow-ups/host-reap-skips-final-group-signal.md` and option B of `plans/follow-ups/wait-for-escalated-agent-descendants.md` use the same scope. C does not block A.
 - **Previous examples:** A probe on Linux 6.8 on 2026-12-04 showed that `kill(-group, 0)` succeeds while only a zombie leader stays in the group. So commit `64d67b3` replaced that poll with the `/proc` scan, which judges a member by its state. The **Left out** slot of `plans/follow-ups/wait-for-escalated-agent-descendants.md` records the same limit of the old poll.
 - **Related:**
+  - `plans/follow-ups/macos-stop-paths-unverified.md`: same check, `has_live_members`. That item is the macOS side of it.
   - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: same files. Both fixes add a mode to `crates/runner-agents/tests/fixtures/claude_hold.py` and a case to `crates/runner-agents/tests/claude/process_stop.rs`. The later of the two branches builds on the fixture of the other.
   - `plans/follow-ups/host-reap-skips-final-group-signal.md`: same check and a shared wider fix. Its option E uses `has_live_members`, so E keeps the misreads of this item until A lands. Its option C uses the same scope as option C here.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same check, `has_live_members`. Its option A waits until the group has no live member, so it needs this check to be right. Its option B uses the same scope as option C here.

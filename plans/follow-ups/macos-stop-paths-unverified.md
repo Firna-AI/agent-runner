@@ -1,0 +1,34 @@
+# Agent stop paths are unverified on macOS
+
+- **Severity:** Medium. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Post-merge task.
+- **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, the post-merge task of its plan, which that branch deleted.
+- **Location:** `crates/runner-agents/src/process_platform.rs:66`, `UnixProcess::leader`, the exit check with `waitid`. `:84`, `has_live_members`, which treats `EPERM` and `ESRCH` alike at `:87`, with the macOS branch at `:121` to `:125`, which uses `kill(-group, 0)` alone. `crates/runner-agents/src/process_lifecycle.rs:93`, `ProcessGroup::close`, the 25 ms loop under the 5-second deadline, and `:71`, `ProcessGroup::stop_registered`, the batch of the force stop. `crates/runner-agents/src/agent_processes.rs:29`, `AgentProcesses::force_stop`. `crates/runner-agents/tests/claude/process_stop.rs:90`, `force_stop_reaps_every_agent_and_removes_its_files`, and `:129`, `graceful_close_ends_on_the_next_poll_with_only_a_zombie_leader`, which runs on Linux only (its gate is at `:127`). `crates/runner-cli/tests/embedding.rs:92`, `embedded_runner_force_stop_ends_the_hosts_agent_process`. `docs/turns-and-agents.md:150` to `:153`, the rule that the close ends early when each process of the group has exited. `docs/architecture.md:200`, the macOS entry "Group signal" of the platform table.
+- **Reason:** CI runs on Linux only, and the branch that wrote the code had no Mac to run it on.
+
+- **Terms:**
+  - **Group leader:** the agent process that the runner starts. Its process ID is the number of its process group.
+  - **Zombie:** a process that has exited and that its parent has not reaped yet. It keeps its process ID and its group number until the reap.
+  - **Final signal:** the one `SIGKILL` to the group that ends each stop of an agent process, sent while the group leader is unreaped. After a reap of the leader by code outside the runner, the runner sends none.
+  - **Force stop:** `AgentProcesses::force_stop`, which a host program calls to send `SIGKILL` at once to the group of each agent process of a shared handle.
+- **Background:**
+  - The runner keeps each group leader unreaped until the final signal, so that no group signal can reach a new group with the same number. Cal decided this on 2026-12-04.
+  - The close sends `SIGTERM` to the group. Then it checks every 25 ms whether the leader has exited and no member other than zombies takes signal 0. It stops waiting at the first such check, or after 5 seconds. Then it sends the final signal and reaps the leader. The force stop sends the final signal at once.
+  - On Linux, a group signal counts the zombie leader, so the check reads `/proc` and skips zombies. Tests on Linux cover this.
+  - On macOS, the check and the waits rest on three kernel facts that nobody checked on a Mac:
+    - macOS answers a group signal with `EPERM` when no member other than zombies takes it. The `killpg1` code of XNU in POSIX mode does so. Mokly, a host program that embeds the runner, relies on the same answer in `crates/mokly-platform/src/unix_process_tree/outcome.rs` of `mokly-ai/mokly` (`GroupOutcome::Refused`, at commit `63f827c2b`).
+    - A `waitid` for `WEXITED` with `WNOWAIT` and `WNOHANG` reports a stopped or a continued child as such. The runner treats that report as no exit, as the doc comment of `LeaderState::Running` at `process_platform.rs:21` says. Mokly's commit `63f827c2b` found that macOS gives such reports to a wait for `WEXITED` alone.
+    - A `waitid` with `WNOWAIT` leaves the zombie leader unreaped, so its group number stays reserved until the runner reaps it.
+  - The branch type-checked `runner-agents` with all its targets for `aarch64-apple-darwin` on Linux, with stub C headers, through `cargo check --locked -p runner-agents --all-targets`. That check used no `--all-features`, and it did not build `runner-cli`. No test ran on macOS.
+- **Task:** On a Mac with Rust 1.95 and Python 3:
+  - Run `cargo test --locked -p runner-agents --all-features` and `cargo test --locked -p runner-cli --test embedding`, and record the counts. These runs include the two force stop tests. A discovery failure of a fixture (`Unavailable` or `left: []`) is the known flake of `plans/follow-ups/codex-fixture-discovery-flakes.md`, not a stop path.
+  - Run a probe that makes a process group with only an unreaped zombie leader and calls `kill(-group, 0)`. Record its answer. `EPERM` and `ESRCH` both pass, because the runner treats them alike. Only a success makes each close wait the full 5 seconds.
+  - Check that a close of an agent whose processes all exit on `SIGTERM` ends at the first check after their exit, not at the 5-second deadline. For example, port `graceful_close_ends_on_the_next_poll_with_only_a_zombie_leader` to macOS, with the process state from `ps -o stat=` in place of `/proc`. Its assertion "close reaped the leader before the poll" also checks the third fact.
+  - Record the results in the pull request or the issue that closes this item. When a fact does not hold, record a follow-up item with the evidence, and name the docs of the **Location** that the fact makes wrong.
+- **Impact if no action:** If the first fact is wrong on a macOS version, each close of an agent on macOS waits the full 5 seconds, and the doc rule on an early end does not hold there. If the second fact is wrong, a stopped leader at worst makes the close wait until the deadline, because a stopped process still takes signal 0. In both cases the final signal and the reap still come, so no process escapes and no signal reaches another group.
+- **Needs:** A Mac with Rust 1.95 and Python 3.
+- **Done when:** the two test runs pass on macOS, the probe result is recorded, and a close on macOS is seen to end before the 5-second deadline, or a follow-up item records each fact that does not hold.
+- **Related:**
+  - `plans/follow-ups/linux-member-scan-misreads-some-processes.md`: same check, `has_live_members`. That item is the Linux side of it, and this item is the macOS side.
+  - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A waits until `has_live_members` finds no live member, and on macOS that wait rests on the first fact here.
+  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: same code, `UnixProcess::leader`. Its option E uses `has_live_members`, and its option F leaves macOS to option D or E there.

@@ -33,6 +33,7 @@
 - **Wider fix:** B. An enforceable scope can cover descendants that leave the original group.
 - **Previous examples:** Commit `56b8a3e` added a host scope for approved Linux commands to contain descendants that can escape group cleanup.
 - **Related:**
+  - `plans/follow-ups/macos-stop-paths-unverified.md`: same code. On macOS, the wait of option A here rests on the unchecked `EPERM` answer that that item checks.
   - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same code. It changes supervision around the same session close and turn end.
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its options change the close contract, `AgentClose` and `Session::close`, that option A here extends with a cleanup deadline.
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same code. Its Stop handling includes the session close at `crates/runner-core/src/runtime/turn.rs:126`, which option A can extend.

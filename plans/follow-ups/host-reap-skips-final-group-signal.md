@@ -50,6 +50,7 @@
   - `plans/follow-ups/library-signal-function-changes-process-handling.md` records the reverse case: a library function that changes the signal handling of the whole host process.
   - Commit `56b8a3e` of 2026-11-30 added an operating-system scope for the descendants of approved commands, the approach of option C.
 - **Related:**
+  - `plans/follow-ups/macos-stop-paths-unverified.md`: same code, `UnixProcess::leader`. That item checks the macOS facts that options E and F here depend on.
   - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same file. Option D here adds the host rule to "Embed the runner" of `crates/runner-cli/README.md`, which the Location of that item covers. The later of the two branches updates the text of the other.
   - `plans/follow-ups/linux-member-scan-misreads-some-processes.md`: same check and a shared wider fix. Option E here uses `has_live_members`, which that item corrects, so E keeps its misreads until that item lands. Option C here uses the same scope as option C there.
   - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: same cause. With `SIGCHLD` ignored, the version probe fails with no log, which hides the host setting of this item.

@@ -21,7 +21,13 @@ The terms are those of the [architecture doc](architecture.md#terms).
 ## Logins
 
 - Each login has an ID, an agent, a kind, and an upstream.
-- An OAuth login is a Claude subscription token or a ChatGPT sign-in.
+- An OAuth login is a Claude subscription token with a refresh token, or
+  a ChatGPT sign-in.
+- A fixed token is a Claude subscription token with no refresh token,
+  such as the token that `claude setup-token` prints. Only Claude can use
+  a fixed token. Its kind is `token`, so its
+  [turn token](credential-sidecar.md#the-turn-token) has the prefix
+  `sk-ant-oat01-`.
 - Model logins and GitHub logins have separate IDs. One ID can name a
   model login and a GitHub login.
 - The gateway reads each login from the login store at each request. So
@@ -29,7 +35,7 @@ The terms are those of the [architecture doc](architecture.md#terms).
 - A model request takes its credential and its upstream settings from
   one final read of the login. The gateway makes that read after the
   request body arrives, directly before the upstream call. This holds
-  for API keys and for OAuth logins.
+  for API keys, fixed tokens, and OAuth logins.
 - A Git request takes the tokens and the settings of its GitHub login
   from one current read of the login.
 - A model `loginId` that the login store does not hold fails the
@@ -52,6 +58,9 @@ gives the rotation right.
   refreshes an expired or expiring access token.
 - The gateway renews each login that the login store names for renewal
   before the login expires, also when no request uses the login.
+- The gateway never refreshes or renews a fixed token, also when the
+  login store names it for renewal. It never asks the login store for
+  the rotation right of a fixed token.
 - Each login has one refresh at a time, across every gateway that shares
   the login store. A gateway refreshes a login only while it holds the
   rotation right.
@@ -83,6 +92,11 @@ gives the rotation right.
   `model_upstream_unavailable`, so that the agent program sends the
   request again. Reason: a 401 makes the agent program try to renew its
   own placeholder.
+- The gateway never passes an upstream 401 of a fixed token on, for the
+  same reason. It makes no refresh, and answers HTTP 403 with
+  `login_unavailable`. Rejected alternative: HTTP 502, as for an OAuth
+  login. Reason: the agent program would then repeat a request that
+  cannot succeed.
 - The gateway keeps no rejected access token. It keeps only a digest of
   the token and its expiry as a rejection marker, so that it does not
   use that token again.
@@ -96,6 +110,54 @@ gives the rotation right.
   upstream call.
 - After a refresh, a body-less `GET` can replay once. A model upload goes
   to the upstream once.
+
+## Login refusals
+
+A provider gives a lasting refusal when it refuses a login until the
+owner of the login acts. The gateway reports each lasting refusal to the
+login store. Reason: a backend can then mark the login and stop choosing
+it for turns.
+
+- These three cases give a report, and no other case does:
+  - The provider answers HTTP 401 to a model request with an API key or
+    a fixed token.
+  - After a refresh of an OAuth login, the provider answers HTTP 401
+    again in the same request. Only these requests can meet this case: a
+    body-less `GET` that replays, and a ChatGPT responses request whose
+    account check started the refresh.
+  - The token endpoint refuses to refresh an OAuth login or a GitHub
+    login, because its grant is bad. This holds for the refresh of a
+    model request, of a Git request, and of a renewal.
+- A grant is bad when the token endpoint answers HTTP 401. A grant is
+  also bad when the answer holds one of these OAuth error codes:
+  `invalid_grant`, `bad_refresh_token`, `refresh_token_expired`,
+  `refresh_token_reused`, or `refresh_token_invalidated`. The first is
+  the code of RFC 6749 for a bad grant. The providers use the others for
+  a bad refresh token. GitHub sends `bad_refresh_token` with HTTP 200.
+- A 2xx answer that holds a usable grant or a new refresh token is never
+  a bad grant, also when it holds one of these codes. The gateway uses
+  the grant or saves the token, as [Refresh](#refresh) says. Reason: the
+  saved token can still work.
+- To find an error code, the gateway reads at most 64 KiB of the body of
+  an answer that is not 2xx. A longer body holds no error code for this
+  rule. Reason: the gateway reads the body while it holds the rotation
+  right. A 2xx answer has no such limit. Reason: a limit there could
+  refuse a usable grant.
+- A failed connection, a timeout, HTTP 429, and HTTP 5xx are never a bad
+  grant. Each other answer is not a bad grant, for example HTTP 400 with
+  `invalid_request`, or HTTP 403 with no OAuth error code. Reason: the
+  report is for lasting refusals.
+- HTTP 400, 403, 429, and 5xx of a model request give no report. The
+  first 401 of an OAuth login gives none. It starts a refresh. Rejected
+  alternative: a report of each failed request. Reason: a backend would
+  then mark a working login after a short outage.
+- Each refused request or renewal gives one report. A report names the
+  login and its case. It holds no token, no secret, and no turn ID.
+- The gateway sends each report in the background. The answer does not
+  wait for the report. A report that has started runs to its end, also
+  when its request ends first.
+- A report changes no answer. When a report fails, the gateway logs a
+  warning with no login detail.
 
 ## Turn revocation
 
@@ -138,8 +200,8 @@ gives the rotation right.
 - Before the gateway stops, it stops each read of an answer that the
   agent left. It waits for the stopped reads and for the calls of the
   [usage sink](model-usage.md#shutdown) that have started. It also waits
-  for the refreshes, the retries of failed saves, and the revocation
-  saves that have started.
+  for the refreshes, the retries of failed saves, the revocation saves,
+  and the [refusal reports](#login-refusals) that have started.
 - A failed save that waits for its retry gets one last attempt. When
   that attempt fails, the gateway drops the unsaved tokens and releases
   the right. It logs a warning with no login detail. When the provider
@@ -182,6 +244,8 @@ file stores give them for one sidecar.
 - The login store keeps its reads available while a gateway holds the
   rotation right of a login. Reason: the gateway reads the login while it
   holds the right, also before each retry of a failed save.
+- The login store returns from each
+  [refusal report](#login-refusals), so that the shutdown can end.
 - The revocation store reports a revocation as done only after the
   record is durable and each gateway of the store sees it.
 - The revocation store refuses a revoked token until the token expires.
@@ -201,6 +265,8 @@ file stores give them for one sidecar.
   error.
 - The file login store names each OAuth login and each GitHub login for
   renewal.
+- The file login store logs a warning with no login detail for each
+  refusal report.
 - The sidecar prunes revocation records when it loads or updates its
   revocation file. Each record stays for at least
   `revocation_retention_seconds` seconds after its expiry. This private
@@ -215,9 +281,13 @@ file stores give them for one sidecar.
 
 - The operator completes sign-in in a trusted environment and provisions
   the sidecar directly. API keys go in the sidecar's private settings.
-- For Claude, sign in to Claude Code with the subscription and transfer
-  its access token, refresh token, and expiry from the trusted machine.
-  A standalone token from `claude setup-token` supplies no refresh token.
+- For a Claude OAuth login, sign in to Claude Code with the subscription.
+  Transfer its access token, refresh token, and expiry from the trusted
+  machine.
+- For a Claude fixed token, run `claude setup-token` on the trusted
+  machine. Put the token that it prints in the private settings of the
+  sidecar. When the token stops working, replace it with a new token.
+  Then restart the sidecar.
 - For ChatGPT, complete `codex login` on the trusted machine. Transfer the
   access and refresh tokens and set the login's `account_id` to the
   ChatGPT account ID. Use the access token expiry from its `exp` claim

@@ -46,6 +46,7 @@
 - **Impact if no action:** A difference between the published format and a real stream can give partial or wrong records that no test shows.
 - **Needs:** A Claude login, an OpenAI API key, and a ChatGPT sign-in on a trusted machine, outside any test. The unit tests must stay free of logins and network calls.
 - **Related:**
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same cause and same code. This item relies on `Accept-Encoding: identity` and on the account step of `crates/runner-sidecar/src/proxy.rs:39` to `:60`, and its option B would change both. Its option A only states the existing 502 for an encoded answer.
   - `plans/follow-ups/live-sidecar-turns-unverified.md`: same needs. Both tasks need real logins on a trusted machine and a running `agent-runner-sidecar`, so one session can do both.
   - `plans/follow-ups/shared-warning-callsite-caches-never.md`: same code. Both items use `MeteredGateway::start` in `crates/runner-sidecar/tests/support/usage.rs`. Its option C adds a test binary that includes that support module, and this task adds tests to the `gateway_tests` binary. The two items do not conflict.
 - **Done when:** Each metered route has a recorded fixture with its own test, streamed, and the Claude and OpenAI API key routes also as JSON. A recorded Claude answer and a recorded Codex answer each hold a web search. A recorded Codex answer holds an image generation call. Each test expects the record that its recorded body gives, and the usage tests pass.

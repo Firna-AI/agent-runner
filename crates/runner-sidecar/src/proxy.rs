@@ -8,7 +8,7 @@ use url::Url;
 use crate::account;
 use crate::endpoint::append;
 use crate::headers;
-use crate::logins::ModelLogin;
+use crate::logins::{LoginId, LoginRefusal, ModelCredential, ModelLogin};
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
 use crate::route::Route;
@@ -85,7 +85,17 @@ impl Proxy<'_> {
         let method = route.method();
         let may_replay = method == axum::http::Method::GET && upload.is_empty();
         if self.login.oauth_tokens().is_none() {
-            return self.call(method, url, upload, routing_override).await;
+            let answer = self.call(method, url, upload, routing_override).await?;
+            if answer.status() == StatusCode::UNAUTHORIZED {
+                self.state.oauth.report_refusal(
+                    LoginId::Model(self.claims.login_id.clone()),
+                    LoginRefusal::Unauthorized,
+                );
+                if matches!(self.login.credential, ModelCredential::FixedToken(_)) {
+                    return Err(Refusal::Login);
+                }
+            }
+            return Ok(answer);
         }
         {
             let answer = self

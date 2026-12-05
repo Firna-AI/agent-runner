@@ -127,6 +127,8 @@ These rules hold at the boundaries:
    gateway with the turn token. The gateway checks the token and asks the
    revocation store whether the token can start a request. It reads the
    real login from the login store, adds it, and streams the answer back.
+   It reports each [lasting refusal](sidecar-stores.md#login-refusals) of
+   the login by the provider to the login store.
    When a backend that serves the gateway gives it a usage sink, the
    gateway reports the provider usage of the answers of the
    [metered routes](model-usage.md#metered-routes) to that sink, for the

@@ -1,0 +1,44 @@
+# A refusal report can name a replaced login
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Small. **Confidence:** Medium. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-05, from branch `calummoore/agents-panel-m6-fixed-token-logins-and-3inc`, review finding 420 of round 1.
+- **Location:** `crates/runner-sidecar/src/logins.rs:87`, `LoginRefusal`, and `:120`, `LoginStore::login_refused`. `crates/runner-sidecar/src/oauth/report.rs:9` to `:16`, `OAuth::report_refusal`. The three call sites: `crates/runner-sidecar/src/proxy.rs:90`, the `Unauthorized` report, and `crates/runner-sidecar/src/oauth/rotation.rs:93`, the `UnauthorizedAfterRefresh` report, and `:191`, the `RefreshRefused` report. `docs/sidecar-stores.md`, "Login refusals". `crates/runner-sidecar/README.md`, the `login_refused` bullet under "Stores".
+- **Reason:** Each option adds a rule that every host must follow in its login store, which the user's process rule of 2026-12-05 keeps for the user, while no product store in this repository and no store of the backend that asked for the reports replaces a credential under the same login ID.
+
+- **Terms:**
+  - **Refusal report:** the call `LoginStore::login_refused(id, refusal)` that the gateway makes when a provider refuses a login until its owner acts, so that the backend can mark the login and stop choosing it.
+  - **Login store:** the backend trait `runner_sidecar::logins::LoginStore` that gives the gateway each login by its ID. The sidecar binary has a file store, and a backend can supply its own.
+  - **In-place replace:** a store write that puts a new credential, or new provider settings, under the same login ID. A rotation save is not an in-place replace.
+  - **Rotation right:** the lock that the login store gives one gateway at a time to refresh one login, as the `TokenLock` that `LoginStore::lock_tokens` returns (`crates/runner-sidecar/src/logins.rs:110` and `:132`). A rotation save writes the new tokens of a refresh through it.
+  - **Host:** a backend program that embeds the gateway and supplies its own login store.
+- **Background:**
+  - The gateway reads each login from the login store at each request, so a login can change while the gateway runs, as "Logins" in `docs/sidecar-stores.md` says. A model request takes its credential from one final read before the upstream call.
+  - When the provider refuses that credential in one of three cases, the gateway spawns a refusal report on its task tracker. The report carries only the `LoginId` and the `LoginRefusal` case: `Unauthorized`, `UnauthorizedAfterRefresh`, or `RefreshRefused`. It holds no token and no secret, as "Login refusals" in `docs/sidecar-stores.md` requires.
+  - On 2026-12-04 the user decided, for the backend Mokly that embeds the gateway, that the backend marks a refused login, that its login order skips a marked login, and that a replace clears the mark. The same day the user decided that each replace of a login in Mokly gives it a new login ID. So in Mokly a late report never names a newer credential.
+  - The file store of the sidecar binary never replaces a credential at runtime. For a report, it only logs the warning "A provider refused a login".
+  - The test `a_login_replaced_during_refresh_keeps_its_credentials_and_upstream` at `crates/runner-sidecar/tests/gateway/store_replacement_tests.rs:23` shows that a store can replace a login in place on `main`.
+- **Problem:** A request can read credential X. The store can then replace X with Y under the same login ID, and the provider then refuses X. The report names only the login ID, so a store that acts on it marks the login that now holds the working credential Y. Nobody reproduced it, but the code path shows it.
+- **Impact if no action:** A backend that replaces credentials in place and acts on reports can mark a working login. Its owner must act again before the login serves turns.
+- **Root question:** How can a refusal report affect only the credential that the provider refused?
+- **Options:**
+  - **A.** Attach an opaque comparison value for the credential and the provider settings that the request used, for example a SHA-256 digest, as the revocation store already gets the SHA-256 digest of the turn token through `VerifiedToken::digest` at `crates/runner-sidecar/src/revocation/mod.rs:49`. Each store that acts on a report compares the value in the same operation that marks the login. It changes the `login_refused` signature, which each host implements, and it adds that comparison as a rule for each host. Effort: Medium.
+  - **B.** Give every saved login version a store-issued revision. Carry it through reads, rotation saves, and reports. It changes the existing store interfaces, so each host must issue and compare revisions. Effort: Large.
+  - **C.** Add a store rule to "Login refusals" in `docs/sidecar-stores.md` and to the `login_refused` bullet of `crates/runner-sidecar/README.md`. A report names the login ID that the refused request read. A store that acts on reports gives a login a new ID when it replaces the credential or changes the provider settings. A rotation save keeps the ID. Mokly already does this. No code, API, or test change. Risk: the gateway cannot enforce the rule, and a store that replaces in place must change how it gives IDs before it acts on reports. Effort: Small.
+- **Left out:**
+  - A second read of the login before the report, because a store write can land between that read and the mark.
+  - A doc note with no store rule, because it fails the goal for a store that replaces in place.
+  - A read time in the report, because the clocks of a gateway and a store can differ by more than the window of the race.
+  - A refusal call on `TokenLock` under the rotation right, because API keys, fixed tokens, and the replay after a refresh hold no rotation right.
+  - A provider check by the store before it marks, because a check of an OAuth grant is a refresh, which only the gateway with the rotation right may make.
+- **Wider fix:** B, in code. C prevents the class by contract for each message that names a login ID, but the gateway cannot enforce it.
+- **Previous examples:** Commit `c5d56f8` made rotation saves compare the expected tokens before they write, for the same kind of race between a store write and an older request.
+- **Related:**
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same code. It describes the block at `crates/runner-sidecar/src/proxy.rs:90`, where the 401 of a fixed token gets HTTP 403 before the encoding check. The fixes do not conflict.
+  - `plans/follow-ups/fixed-tokens-wait-on-oauth-rotation.md`: same cause, an in-place replace under the same login ID. Option B here, a store-issued revision, also serves its option C.
+  - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: work that waits for the answer. Its fix sends a `RefreshRefused` report after the gateway frees the rotation right, so the window of this race grows. Under option A or B here, its background task must carry the comparison value.
+  - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: same code. Option A here changes the report recorder of `MemoryLogins` that its options move.
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Both items name the spawn in `OAuth::report_refusal` at `crates/runner-sidecar/src/oauth/report.rs:11`. Its option D changes how that job spawns, and options A and B here change the arguments of the job. The fixes do not conflict.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Option C here edits "Login refusals" in `docs/sidecar-stores.md`, which option A there can move to a new page. The later of the two branches updates the other.
+- **Recommendation:** C. It closes the race for each store that acts on reports, at Small effort and with no API change, and the backend that asked for the reports already meets it.
+- **Action:** ask the user, because every option adds a rule that each host must follow in its login store. The user's process rule of 2026-12-05 asks the user only for a new gate or rejection, a change of a stored format or a frame message, a reversal of one of the user's decisions, or a new rule for hosts, and each option here is a new rule for hosts.

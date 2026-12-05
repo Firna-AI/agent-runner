@@ -6,10 +6,11 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::OwnedMutexGuard;
 
 use crate::logins::{
-    GitHubLogin, LoginId, LoginStore, LoginStoreError, ModelCredential, ModelLogin, TokenLock,
-    Tokens,
+    GitHubLogin, LoginId, LoginRefusal, LoginStore, LoginStoreError, ModelCredential, ModelLogin,
+    TokenLock, Tokens,
 };
 use crate::oauth::store::CredentialFile;
+use crate::warning::Warning;
 
 pub(crate) struct FileLoginStore {
     records: Arc<RwLock<Records>>,
@@ -64,6 +65,15 @@ impl LoginStore for FileLoginStore {
     async fn renewable_logins(&self) -> Result<Vec<LoginId>, LoginStoreError> {
         Ok(self.files.keys().cloned().collect())
     }
+
+    async fn login_refused(
+        &self,
+        _id: &LoginId,
+        _refusal: LoginRefusal,
+    ) -> Result<(), LoginStoreError> {
+        Warning::LoginRefused.log();
+        Ok(())
+    }
 }
 
 struct FileTokenLock {
@@ -78,7 +88,7 @@ impl Records {
         match id {
             LoginId::Model(id) => match &mut self.models.get_mut(id)?.credential {
                 ModelCredential::OAuth { tokens, .. } => Some(tokens),
-                ModelCredential::ApiKey(_) => None,
+                ModelCredential::ApiKey(_) | ModelCredential::FixedToken(_) => None,
             },
             LoginId::GitHub(id) => Some(&mut self.github.get_mut(id)?.tokens),
         }
@@ -111,3 +121,7 @@ impl TokenLock for FileTokenLock {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "_tests_/file_login_tests.rs"]
+mod file_login_tests;

@@ -27,6 +27,10 @@ pub(crate) enum Warning {
     LoginStoreFailed,
     /// An idle login refresh failed.
     LoginRefreshFailed,
+    /// The file login store received a provider refusal.
+    LoginRefused,
+    /// The login store could not record a provider refusal.
+    LoginRefusalReportFailed,
     /// Saving rotated credentials failed.
     RotationSaveFailed,
     /// Shutdown discarded a superseded rotation.
@@ -57,6 +61,8 @@ impl Warning {
             Self::InvalidLoginRecord => "Login store returned an invalid record",
             Self::LoginStoreFailed => "Login store operation failed",
             Self::LoginRefreshFailed => "Could not refresh a login",
+            Self::LoginRefused => "A provider refused a login",
+            Self::LoginRefusalReportFailed => "Could not report a refused login",
             Self::RotationSaveFailed => "Could not save rotated OAuth credentials",
             Self::RotationDiscardedAtShutdown => {
                 "Discarded rotated OAuth credentials before shutdown"

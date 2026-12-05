@@ -1,0 +1,40 @@
+# Refusal tests run on the in-memory login store
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-05, from branch `calummoore/agents-panel-m6-fixed-token-logins-and-3inc`, review finding 425 of round 1.
+- **Location:** `crates/runner-sidecar/tests/support/stores/logins.rs:177`, the `login_refused` recorder of `MemoryLogins`, with `hold_next_report` at `:94`, `assert_refusals` at `:100`, and `lock_calls` at `:114`. The tests that use them: `crates/runner-sidecar/tests/gateway/static_refusal_tests.rs`, `oauth_refusal_tests.rs`, `refresh_refusal_tests.rs`, `refresh_body_tests.rs`, `refresh_transport_tests.rs`, the report check of `store_rejection_tests.rs`, and the `lock_calls` check at `store_access_tests.rs:132`. `crates/runner-sidecar/src/gateway.rs:63`, `Gateway::load_with_usage`, the existing `test-support` entry point. `crates/runner-sidecar/tests/support/usage.rs:139`, `MeteredGateway::start_with_usage`.
+- **Reason:** The tests already check each refusal requirement through the real gateway over HTTP, and the fix adds a test-only public entry point, although each new refusal test on `MemoryLogins` adds one more test to move later.
+
+- **Terms:**
+  - **`MemoryLogins`:** the in-memory login store of the embedded-gateway tests, in `crates/runner-sidecar/tests/support/stores/`. It models reads, rotation locks, and saves by hand.
+  - **Refusal report:** the call `LoginStore::login_refused(id, refusal)` that the gateway makes when a provider refuses a login until its owner acts.
+  - **`test-support`:** a Cargo feature of `runner-sidecar` that adds test-only public entry points. The integration tests of the crate turn it on.
+- **Background:**
+  - The refusal tests drive the gateway over loopback HTTP. Through a recorder and a gate in `MemoryLogins`, they check each report, its login ID and case, its count, and that `Gateway::finish` waits for it. They also count the requests for a rotation right there.
+  - The file login store of the sidecar binary only logs the warning "A provider refused a login" for a report. The unit test in `crates/runner-sidecar/src/_tests_/file_login_tests.rs` checks that warning.
+  - On 2026-12-03 the user chose that the metering tests run real store code. `Gateway::load_with_usage` under `test-support` loads the file stores with a recording usage sink for them.
+  - A `unimock` 0.6.8 mock answers each call with a value from the test, not with a future of the test. It can await a real async function only through `unmock_with` in the `#[unimock]` attribute of the trait (`unimock_macros-0.6.8/src/unimock/mod.rs:425`), and `LoginStore` does not set one. So under options A and B, a check that holds a report needs that attribute and a real async function in the library.
+- **Problem:** The HTTP refusal tests depend on the hand-written reads and rotation of `MemoryLogins`. No HTTP test sends a report to the file login store.
+- **Impact if no action:** A change to the reads or the rotation of the fake can break or hide a refusal test while the gateway stays correct. The path from an HTTP request to the report of the file store stays untested.
+- **Root question:** How can the HTTP refusal tests check each report exactly, while credential reads and rotation run on real store code? Exactly means the login ID, the case, the count, and that `finish` waits for the report.
+- **Options:**
+  - **A.** Check HTTP answers and warning counts with the file store, and check the exact report arguments with generated mocks at the gateway boundary. A mock holds a report only through an `unmock_with` function on `LoginStore`, so the release-order check of `finish` needs that function. It also needs a new unit harness for the proxy and a capture of warnings in the integration tests. Effort: Large.
+  - **B.** Export generated store mocks to the loopback tests through `test-support`. A mock holds a report only through an `unmock_with` function, as in A, and the revocation store keeps its hand-written fake, because `RevocationStore` has no generated mock. Effort: Medium.
+  - **C.** Give the file login store a test-only refusal observer. It loses the count of rotation-right requests and puts a test-only branch in product code. Effort: Medium.
+  - **D.** Add a `test-support` entry point that loads the settings and the file stores as `Gateway::load` does, and lets the caller wrap the loaded login store, as `MeteredGateway::start_with_usage` wraps the usage sink. Add a spy in `tests/support` that forwards each call to the file store, records each report, can hold one report, and counts the requests for a rotation right. Move each refusal test whose login the settings can express. Keep `MemoryLogins` and its recorder for the store-contract tests that change a login during a request. Cost: a second test-only entry point with its README line, and settings and token files for each moved test. The transport test needs two gateways, because it changes the login between two requests at `refresh_transport_tests.rs:54` and `:73`, and the file store reads its settings once. Effort: Medium.
+- **Left out:**
+  - The file-store warning alone, because it loses the login ID, the case, and the completion check.
+  - An export of the file login store under `test-support`, because D gives the same store through one entry point, and the crate README keeps the file stores private.
+  - A refusal sink beside the login store, because "Login refusals" in `docs/sidecar-stores.md` requires the report to go to the login store.
+  - No change, because the reads and the rotation of the fake stay under the tests.
+- **Wider fix:** D. Its wrap seam serves each test of a store callback.
+- **Previous examples:** Commit `9309580` of 2026-12-03 moved the metering tests from hand-written stores to the file stores, and added `Gateway::load_with_usage`.
+- **Related:**
+  - `plans/follow-ups/refusal-report-can-name-a-replaced-login.md`: same code. Its option A changes the report recorder, and its regression test needs a store that replaces a login during a request, so `MemoryLogins` keeps a recorder.
+  - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: work that waits. The regression test of its fix needs a report that arrives after the answer and before `finish` returns. C and D support that.
+  - `plans/follow-ups/fixed-tokens-wait-on-oauth-rotation.md`: same code. Its regression test needs the held save and the in-place replace of `MemoryLogins`.
+  - `plans/follow-ups/shared-warning-callsite-caches-never.md`: linked cause. Option A here captures warnings in the integration tests, and the bug of that item can mute such a capture when another thread logs first.
+  - `plans/follow-ups/record-live-usage-fixtures.md`: same code. Both items build on `MeteredGateway` at `crates/runner-sidecar/tests/support/usage.rs:134` and `:139`. Option D here adds a second test-only entry point beside `Gateway::load_with_usage`.
+- **Recommendation:** D. It keeps every check, the held report included, while reads and rotation run on the file stores, and it needs no `unmock_with` function in the library.
+- **Action:** fix after merge, apply D, because the finding is Low, the fix adds a test-only public entry point, and the tests already check each requirement through the real gateway.

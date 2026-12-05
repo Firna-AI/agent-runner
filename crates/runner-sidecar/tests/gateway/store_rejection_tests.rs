@@ -29,9 +29,8 @@ async fn restoring_a_rejected_token_refreshes_before_forwarding_again() {
     let logins = Arc::new(MemoryLogins::default());
     let initial = oauth_login(&upstream, FUTURE);
     logins.insert(initial.clone());
-    let sidecar =
-        Server::start(embedded(logins.clone(), Arc::new(MemoryRevocations::default())).router())
-            .await;
+    let gateway = embedded(logins.clone(), Arc::new(MemoryRevocations::default()));
+    let sidecar = Server::start(gateway.router()).await;
     let turn = turn(Agent::Claude, LoginKind::Token, "restored-rejection");
     let client = client();
 
@@ -66,6 +65,9 @@ async fn restoring_a_rejected_token_refreshes_before_forwarding_again() {
         calls.try_recv(),
         Err(mpsc::error::TryRecvError::Empty)
     ));
+    sidecar.stop().await;
+    gateway.finish().await;
+    logins.assert_refusals(&[], "first OAuth 401 followed by a working refresh");
 }
 
 #[tokio::test]

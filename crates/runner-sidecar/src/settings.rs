@@ -16,7 +16,8 @@ use crate::endpoint::parse_endpoint;
 use crate::error::Error;
 use crate::file_logins::FileLoginStore;
 use crate::login_record::{
-    check_api_key, check_github_oauth_settings, check_model_oauth_settings, check_tokens,
+    check_api_key, check_fixed_token, check_github_oauth_settings, check_model_oauth_settings,
+    check_tokens,
 };
 use crate::logins::{GitHubLogin, LoginId, ModelCredential, ModelLogin};
 use crate::oauth::store::CredentialFile;
@@ -50,6 +51,7 @@ struct Model {
     kind: LoginKind,
     upstream: Option<String>,
     api_key: Option<SensitiveString>,
+    fixed_token: Option<SensitiveString>,
     token_file: Option<PathBuf>,
     account_id: Option<String>,
     refresh_url: Option<String>,
@@ -131,16 +133,19 @@ impl Model {
         directory: &Path,
     ) -> Result<(String, ModelLogin, Option<CredentialFile>), Error> {
         let upstream = self.upstream.as_deref().map(parse_endpoint).transpose()?;
-        let (credential, file) = match (self.kind, self.api_key, self.token_file) {
-            (LoginKind::ApiKey, Some(key), None)
-                if self.account_id.is_none()
-                    && self.refresh_url.is_none()
-                    && self.client_id.is_none() =>
-            {
+        let has_oauth_settings =
+            self.account_id.is_some() || self.refresh_url.is_some() || self.client_id.is_some();
+        let (credential, file) = match (self.kind, self.api_key, self.fixed_token, self.token_file)
+        {
+            (LoginKind::ApiKey, Some(key), None, None) if !has_oauth_settings => {
                 check_api_key(&key)?;
                 (ModelCredential::ApiKey(key), None)
             }
-            (LoginKind::Token, None, Some(path)) => {
+            (LoginKind::Token, None, Some(token), None) if !has_oauth_settings => {
+                check_fixed_token(self.agent, &token)?;
+                (ModelCredential::FixedToken(token), None)
+            }
+            (LoginKind::Token, None, None, Some(path)) => {
                 let refresh_url = self
                     .refresh_url
                     .as_deref()

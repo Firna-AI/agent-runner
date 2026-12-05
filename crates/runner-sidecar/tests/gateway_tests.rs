@@ -4,16 +4,28 @@
 mod access_tests;
 #[path = "gateway/account_tests.rs"]
 mod account_tests;
+#[path = "gateway/fixed_token_settings_tests.rs"]
+mod fixed_token_settings_tests;
 #[path = "gateway/git_tests.rs"]
 mod git_tests;
 #[path = "gateway/idle_tests.rs"]
 mod idle_tests;
+#[path = "gateway/oauth_refusal_tests.rs"]
+mod oauth_refusal_tests;
 #[path = "gateway/oauth_tests.rs"]
 mod oauth_tests;
 #[path = "gateway/partial_refresh_tests.rs"]
 mod partial_refresh_tests;
+#[path = "gateway/refresh_body_tests.rs"]
+mod refresh_body_tests;
+#[path = "gateway/refresh_refusal_tests.rs"]
+mod refresh_refusal_tests;
+#[path = "gateway/refresh_transport_tests.rs"]
+mod refresh_transport_tests;
 #[path = "gateway/revocation_tests.rs"]
 mod revocation_tests;
+#[path = "gateway/static_refusal_tests.rs"]
+mod static_refusal_tests;
 #[path = "gateway/store_access_tests.rs"]
 mod store_access_tests;
 #[path = "gateway/store_coordination_tests.rs"]

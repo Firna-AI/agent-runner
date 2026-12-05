@@ -20,7 +20,7 @@ impl Records {
                 .get(id)
                 .and_then(|login| match &login.credential {
                     ModelCredential::OAuth { tokens, .. } => Some(tokens),
-                    ModelCredential::ApiKey(_) => None,
+                    ModelCredential::ApiKey(_) | ModelCredential::FixedToken(_) => None,
                 }),
             LoginId::GitHub(id) => self.github.get(id).map(|login| &login.tokens),
         };

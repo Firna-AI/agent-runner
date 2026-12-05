@@ -25,6 +25,7 @@ pub use self::logins::MemoryLogins;
 pub use self::revocations::MemoryRevocations;
 
 pub const LOGIN: &str = "fixture-login";
+pub const FIXED_TOKEN: &str = "fixture-subscription-token";
 const KID: &str = "fixture";
 
 pub fn embedded(logins: Arc<MemoryLogins>, revocations: Arc<dyn RevocationStore>) -> Gateway {
@@ -42,6 +43,14 @@ pub fn api_login(upstream: &Server) -> ModelLogin {
         agent: Agent::Codex,
         upstream: Some(Url::parse(&upstream.url()).unwrap()),
         credential: ModelCredential::ApiKey(SensitiveString::new(OPENAI_KEY)),
+    }
+}
+
+pub fn fixed_login(upstream: &Server) -> ModelLogin {
+    ModelLogin {
+        agent: Agent::Claude,
+        upstream: Some(Url::parse(&upstream.url()).unwrap()),
+        credential: ModelCredential::FixedToken(SensitiveString::new(FIXED_TOKEN)),
     }
 }
 

@@ -1,13 +1,15 @@
 //! Model login authorization at the end of an upload.
 
 use std::io;
+use std::pin::pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Bytes;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::routing::post;
+use axum::{Json, Router};
 use futures_util::{StreamExt as _, stream};
 use runner_protocol::credentials::LoginKind;
 use runner_protocol::turns::Agent;
@@ -15,8 +17,11 @@ use runner_sidecar::revocation::{RevocationStore, RevocationStoreError, Verified
 use tokio::sync::oneshot;
 
 use super::assert_error;
+use super::oauth_tests::rotation;
+use super::store_login_tests::claude_request;
 use super::support::stores::{
-    MemoryLogins, MemoryRevocations, api_login, codex_request, embedded, turn,
+    MemoryLogins, MemoryRevocations, api_login, codex_request, embedded, fixed_login, oauth_login,
+    turn,
 };
 use super::support::{Server, client};
 
@@ -74,6 +79,59 @@ async fn an_api_key_login_removed_during_upload_is_refused_before_forwarding() {
     )
     .await;
     assert_eq!(calls.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_fixed_login_replaced_during_upload_refreshes_the_final_oauth_grant() {
+    let upstream = Server::start(
+        Router::new()
+            .route(
+                "/refresh",
+                post(|| async { Json(rotation("fresh-access", "fresh-refresh")) }),
+            )
+            .fallback(|headers: HeaderMap| async move {
+                headers[header::AUTHORIZATION].to_str().unwrap().to_owned()
+            }),
+    )
+    .await;
+    let logins = Arc::new(MemoryLogins::default());
+    logins.insert(fixed_login(&upstream));
+    let (permitted, authorized) = oneshot::channel();
+    let revocations = Arc::new(ObservePermit {
+        store: MemoryRevocations::default(),
+        permitted: Mutex::new(Some(permitted)),
+    });
+    let gateway = embedded(logins.clone(), revocations);
+    let sidecar = Server::start(gateway.router()).await;
+    let turn = turn(
+        Agent::Claude,
+        LoginKind::Token,
+        "replaced-fixed-during-upload",
+    );
+    let (release, released) = oneshot::channel();
+    let upload = stream::iter([Ok(Bytes::from_static(b"{"))]).chain(stream::once(async {
+        released.await.unwrap();
+        Ok::<_, io::Error>(Bytes::from_static(b"}"))
+    }));
+    let request = claude_request(&client(), &sidecar, &turn)
+        .body(reqwest::Body::wrap_stream(upload))
+        .send();
+    let mut request = pin!(request);
+    tokio::select! {
+        ready = tokio::time::timeout(Duration::from_secs(10), authorized) => {
+            ready.expect("the gateway did not authorize the fixed token").unwrap();
+        }
+        _ = &mut request => panic!("the request completed before the upload was released"),
+    }
+    logins.insert(oauth_login(&upstream, 0));
+    release.send(()).unwrap();
+
+    let answer = request.await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(answer.text().await.unwrap(), "Bearer fresh-access");
+    assert_eq!(logins.lock_calls(), 1);
+    sidecar.stop().await;
+    gateway.finish().await;
 }
 
 struct ObservePermit {

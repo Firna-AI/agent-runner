@@ -31,5 +31,7 @@
 - **Related:**
   - `plans/follow-ups/shared-warning-callsite-caches-never.md`: same code. Its fix changes the inside of `Warning::log`, which logs `Warning::LoginRefreshFailed`. The fixes do not conflict.
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Its fix changes how `OAuth::select` in `crates/runner-sidecar/src/oauth/rotation.rs` spawns the rotation job. A rotation that idle renewal starts then takes the context of the renewal loop. The fixes do not conflict.
+  - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: same cause. A token endpoint that stalls an error body keeps one renewal busy for up to 30 seconds, and the batch waits for it. Its fix removes that cause. The fixes do not conflict.
+  - `plans/follow-ups/fixed-tokens-wait-on-oauth-rotation.md`: same code, `OAuth::select` and the renewal loop. The fixes do not conflict.
 - **Recommendation:** B. It keeps the cadence and changes no API and no protocol doc.
 - **Action:** fix after merge, apply B, because the defect is rare and the fix needs no API change.

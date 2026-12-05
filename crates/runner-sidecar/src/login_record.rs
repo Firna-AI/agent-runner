@@ -48,6 +48,7 @@ pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), InvalidLogin> {
             }
             match &login.credential {
                 ModelCredential::ApiKey(key) => check_api_key(key),
+                ModelCredential::FixedToken(token) => check_fixed_token(login.agent, token),
                 ModelCredential::OAuth {
                     tokens,
                     account_id,
@@ -77,6 +78,12 @@ pub(crate) fn check_login(record: LoginRecord<'_>) -> Result<(), InvalidLogin> {
 
 pub(crate) fn check_api_key(key: &SensitiveString) -> Result<(), InvalidLogin> {
     valid_secret(key)
+        .then_some(())
+        .ok_or(InvalidLogin::Metadata)
+}
+
+pub(crate) fn check_fixed_token(agent: Agent, token: &SensitiveString) -> Result<(), InvalidLogin> {
+    (agent == Agent::Claude && valid_secret(token))
         .then_some(())
         .ok_or(InvalidLogin::Metadata)
 }
@@ -175,7 +182,7 @@ impl ModelLogin {
     pub(crate) fn kind(&self) -> LoginKind {
         match self.credential {
             ModelCredential::ApiKey(_) => LoginKind::ApiKey,
-            ModelCredential::OAuth { .. } => LoginKind::Token,
+            ModelCredential::FixedToken(_) | ModelCredential::OAuth { .. } => LoginKind::Token,
         }
     }
 
@@ -193,20 +200,22 @@ impl ModelLogin {
     pub(crate) fn account_id(&self) -> Option<&str> {
         match &self.credential {
             ModelCredential::OAuth { account_id, .. } => account_id.as_deref(),
-            ModelCredential::ApiKey(_) => None,
+            ModelCredential::ApiKey(_) | ModelCredential::FixedToken(_) => None,
         }
     }
 
     pub(crate) fn oauth_tokens(&self) -> Option<&Tokens> {
         match &self.credential {
-            ModelCredential::ApiKey(_) => None,
+            ModelCredential::ApiKey(_) | ModelCredential::FixedToken(_) => None,
             ModelCredential::OAuth { tokens, .. } => Some(tokens),
         }
     }
 
     pub(crate) fn access_value(&self) -> &str {
         match &self.credential {
-            ModelCredential::ApiKey(key) => key.expose(),
+            ModelCredential::ApiKey(secret) | ModelCredential::FixedToken(secret) => {
+                secret.expose()
+            }
             ModelCredential::OAuth { tokens, .. } => tokens.access_token.expose(),
         }
     }
@@ -219,7 +228,7 @@ impl ModelLogin {
                 ..
             } => RefreshRequest::model(self.agent, refresh_url.as_ref(), client_id.as_deref())
                 .or(Err(LoginUnavailable)),
-            ModelCredential::ApiKey(_) => Err(LoginUnavailable),
+            ModelCredential::ApiKey(_) | ModelCredential::FixedToken(_) => Err(LoginUnavailable),
         }
     }
 

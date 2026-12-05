@@ -121,7 +121,8 @@ impl Gateway {
         self.state.oauth.renew().await;
     }
 
-    /// Stop reading abandoned model answers and drain rotations, revocations, and usage reports.
+    /// Stop reading abandoned model answers and drain rotations, revocations,
+    /// usage reports, and login refusal reports.
     /// Call this after stopping the server and renewal loop.
     /// Pending rotation saves make a final attempt before the gateway finishes.
     pub async fn finish(&self) {

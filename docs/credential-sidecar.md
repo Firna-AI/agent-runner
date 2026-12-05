@@ -203,7 +203,9 @@ The sidecar forwards only these routes relative to those bases:
   not its profile.
 - The runner makes Claude ask for a prompt cache of 1 hour for a `token`
   login, and when `promptCacheTtl` is `1h`. Reason: from a profile,
-  Claude cannot tell that a subscription is behind the token.
+  Claude cannot tell that a subscription is behind the token. A
+  [fixed token](sidecar-stores.md#logins) is a `token` login, so its turn
+  credential needs no `promptCacheTtl`.
 - For a Codex API key, the gateway URL goes in the model provider
   settings. The token goes in the login request on standard input, and
   Codex keeps it only in memory.

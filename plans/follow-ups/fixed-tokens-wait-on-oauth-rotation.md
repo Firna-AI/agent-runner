@@ -1,0 +1,42 @@
+# Fixed tokens wait on OAuth rotation state
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-05, from branch `calummoore/agents-panel-m6-fixed-token-logins-and-3inc`, review finding 422 of round 1, with one more problem that the check of that finding found in the same code.
+- **Location:** `crates/runner-sidecar/src/server.rs:104`, `State::select_model`, which sends each `token` login to `select_oauth` at `:114`. `crates/runner-sidecar/src/oauth/rotation.rs:105`, `OAuth::select`: the pending-save return at `:112`, the per-login lock at `:121`, the settings check of a rejected token at `:131`, the pending check at `:139`, and the return of a login without OAuth tokens at `:142`. `crates/runner-sidecar/src/oauth/renewal.rs:25` to `:28`, the renewal loop. `docs/sidecar-stores.md`, "Refresh", the rule that after a failed save the gateway "refuses the requests of that login with `login_unavailable`".
+- **Reason:** The refusal needs a store that replaces an OAuth grant with a fixed token under the same login ID during a save retry, the wait costs one store read for each request ahead in the queue, and the fix needs no API change.
+
+- **Terms:**
+  - **Fixed token:** `ModelCredential::FixedToken`, a Claude subscription token with no refresh token, such as the token that `claude setup-token` prints. The gateway never refreshes it. Its login kind is `token`, as for an OAuth grant.
+  - **Rotation state:** the per-login lock, the rejection markers, and the pending save that `OAuth` keeps in `crates/runner-sidecar/src/oauth/rotation_state.rs`.
+  - **Save retry:** after a failed save of rotated tokens, the gateway keeps the new tokens and retries the save in the background, with a delay that grows to 30 seconds, in `crates/runner-sidecar/src/oauth/retry.rs`.
+- **Background:**
+  - `select_model` sends each login of kind `token` through `select_oauth`, also a fixed token. The orchestrator of the fixed-token change chose this on 2026-12-04, so that a login that changes from a fixed token to an OAuth grant between the first read and the final read still gets the refresh check. The test `a_fixed_login_replaced_during_upload_refreshes_the_final_oauth_grant` in `crates/runner-sidecar/tests/gateway/store_access_tests.rs` covers that case.
+  - `OAuth::select` takes the per-login lock, reads the login, and returns a login without OAuth tokens before any rotation. So a fixed token never refreshes and never asks the store for the rotation right.
+  - Before it takes the lock, `select` returns `Unavailable` when a save retry of the login is pending. After it takes the lock, it returns `Unavailable` when a save is pending, before it checks whether the login has OAuth tokens.
+  - The renewal loop calls `OAuth::select` directly for each login that the store names for renewal.
+- **Problem:**
+  - A store can replace an OAuth grant with a fixed token under the same login ID while a save retry of the grant is pending. Each request of the fixed token then gets HTTP 403 `login_unavailable` until the next retry attempt ends the save as superseded, up to 30 seconds later. The save of the file store, `FileTokenLock::save` at `crates/runner-sidecar/src/file_logins.rs:107`, and of the test store, `Records::save` at `crates/runner-sidecar/tests/support/stores/records.rs:30`, both answer `Superseded`, because the record holds no OAuth tokens. The file store never replaces a login at runtime, so only a host store or the test store can reach this case. Nobody ran it. A read of the code shows it.
+  - Each fixed-token request takes the per-login lock for its final store read. So parallel requests on one fixed-token login wait for each other's reads. Every OAuth request on `main` already does this.
+- **Impact if no action:** A working fixed token can be refused for up to 30 seconds after an in-place replace. Parallel requests of one fixed-token login wait one store read for each request ahead of them.
+- **Root question:** How can a fixed token serve each request without a wait or a refusal that comes from the OAuth rotation of an earlier grant with the same ID?
+- **Options:**
+  - **A.** In `OAuth::select`, return the latest validated fixed token from both pending-save paths. Keep the settings check of a rejected token before that return. A fixed token can still wait on the lock behind an exchange. Effort: Small.
+  - **B.** In `OAuth::select`, for each call without `rejected`, read the login before the rotation state, and return a login without OAuth tokens at once. Enter the rotation state only for an OAuth grant. It costs one more store read for each OAuth request. It covers the renewal loop and keeps the settings check of the 401 replay. Effort: Medium.
+  - **C.** Track pending saves by credential version, and release the rotation right when the older grant is replaced. It needs a version of each saved credential, which the store API does not give today, so it changes the store interfaces. Effort: Large.
+  - **D.** Choose the path in `select_model` by the credential of the first read. A fixed token takes its final read outside the rotation state, and enters it only when that read shows an OAuth grant. The OAuth path takes the order of A for a grant that becomes a fixed token during the upload. No extra read on the OAuth path, but two selection paths to test. Effort: Medium.
+  - Each option changes the "Refresh" rule of `docs/sidecar-stores.md` that a pending save refuses the requests of the login, so that the rule no longer covers a fixed token that replaced the grant. That refusal protects the spent grant and its unsaved tokens, which a fixed token does not need.
+- **Left out:**
+  - Taking the credential from the first read, because it breaks the final-read rule of "Logins" in `docs/sidecar-stores.md`. D uses that read only to choose the path.
+  - Changing nothing, because it fails the goal.
+  - A store rule that gives a new login ID at each replace, because it is a new rule for hosts, and the gateway must still serve the stores that replace in place.
+- **Wider fix:** B. A static credential never enters the state that governs OAuth rotation.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/refusal-report-can-name-a-replaced-login.md`: same cause, an in-place replace under the same login ID. Its option B, a store-issued revision, also serves option C here.
+  - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: same code. A slow token exchange holds the per-login lock longer, and a fixed token waits on it under A. B and D remove that wait.
+  - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same code, `OAuth::select` and the renewal loop. The fixes do not conflict.
+  - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: same code. The regression test of the fix here needs the held save and the in-place replace of `MemoryLogins`, which that item keeps for such tests.
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Both items change `OAuth::select` in `crates/runner-sidecar/src/oauth/rotation.rs`, and its option D also changes how the save retry spawns, which option C here changes. The fixes do not conflict.
+- **Recommendation:** B. It is the only option under which no part of OAuth rotation can refuse or delay a fixed token that the final read shows. Choose D when one more store read for each OAuth request costs more than a rare wait.
+- **Action:** fix after merge, apply B, because it is a rare product bug of Medium severity. The protocol change needs no decision: the pending-save refusal of "Refresh" came from a review fix in commit `c5d56f8` of 2026-12-01, not from a user decision, and under the user's process rule of 2026-12-05 a change that removes a refusal for a fixed token is an edge case inside the user's decision of 2026-12-04 on fixed tokens. It adds no gate, no rejection, no stored format, and no rule for hosts.

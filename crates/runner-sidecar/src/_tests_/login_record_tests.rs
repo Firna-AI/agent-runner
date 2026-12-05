@@ -51,6 +51,34 @@ fn explicitly_empty_oauth_client_ids_fail_record_validation() {
     }
 }
 
+#[test]
+fn fixed_token_records_accept_only_claude_and_printable_secrets() {
+    let login = |agent, token| ModelLogin {
+        agent,
+        upstream: None,
+        credential: ModelCredential::FixedToken(SensitiveString::new(token)),
+    };
+    let valid = login(Agent::Claude, "no-prefix-needed");
+    assert!(matches!(check_login(LoginRecord::Model(&valid)), Ok(())));
+
+    for (case, agent, token) in [
+        ("Codex agent", Agent::Codex, "valid-secret"),
+        ("empty secret", Agent::Claude, ""),
+        ("space in secret", Agent::Claude, "two words"),
+        ("control byte", Agent::Claude, "no\tcontrol"),
+        ("non-ASCII byte", Agent::Claude, "é"),
+    ] {
+        let invalid = login(agent, token);
+        assert!(
+            matches!(
+                check_login(LoginRecord::Model(&invalid)),
+                Err(InvalidLogin::Metadata)
+            ),
+            "{case}: expected a metadata error"
+        );
+    }
+}
+
 fn model_login(agent: Agent, account_id: Option<&str>, client_id: Option<&str>) -> ModelLogin {
     ModelLogin {
         agent,

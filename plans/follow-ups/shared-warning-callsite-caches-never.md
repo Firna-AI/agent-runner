@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 1, finding 3.
-- **Location:** `crates/runner-sidecar/src/warning.rs:44`, `Warning::log`, with the early return on a cached `never` at `:49`, and the static callsite and metadata at `:10` to `:20`. `crates/runner-sidecar/src/_tests_/tracing_capture.rs:13`, `IDLE_DISPATCH`, which `Capture::dispatcher` creates. `crates/runner-sidecar/src/lib.rs:29` to `:31`, the `#[cfg(test)]` module of `Capture`. `crates/runner-sidecar/src/oauth/_tests_/retry_tests.rs:24`, the test `a_failed_final_save_warns_once_and_releases_the_rotation_right`. `crates/runner-sidecar/tests/support/usage.rs:134`, `MeteredGateway::start`, `:49`, `MemoryUsage::fail_next`, `:230`, `upstream`, and `:20`, the import of `seed`, for the regression test. `crates/runner-sidecar/tests/gateway/oauth_tests.rs:140`, `seed`.
+- **Location:** `crates/runner-sidecar/src/warning.rs:48`, `Warning::log`, with the early return on a cached `never` at `:53`, and the static callsite and metadata at `:10` to `:20`. `crates/runner-sidecar/src/_tests_/tracing_capture.rs:13`, `IDLE_DISPATCH`, which `Capture::dispatcher` creates. `crates/runner-sidecar/src/lib.rs:29` to `:31`, the `#[cfg(test)]` module of `Capture`. `crates/runner-sidecar/src/oauth/_tests_/retry_tests.rs:24`, the test `a_failed_final_save_warns_once_and_releases_the_rotation_right`. `crates/runner-sidecar/tests/support/usage.rs:134`, `MeteredGateway::start`, `:49`, `MemoryUsage::fail_next`, `:230`, `upstream`, and `:20`, the import of `seed`, for the regression test. `crates/runner-sidecar/tests/gateway/oauth_tests.rs:140`, `seed`.
 - **Reason:** The bug needs an embedding server with only thread-scoped subscribers, and neither the `agent-runner-sidecar` binary nor a server with a global subscriber meets it.
 
 - **Terms:**
@@ -13,11 +13,11 @@
   - **Callsite:** the static record of one place in the code that logs, on which `tracing` caches an interest.
   - **Interest:** the cached answer of a callsite, where `never` drops each event at once, `always` skips the `enabled` check, and `sometimes` asks `enabled` each time.
 - **Background:**
-  - The gateway logs eight fixed warning texts, such as "Could not record the usage of a model answer". Each text is a variant of `Warning` in `crates/runner-sidecar/src/warning.rs`.
+  - The gateway logs ten fixed warning texts, such as "Could not record the usage of a model answer". Each text is a variant of `Warning` in `crates/runner-sidecar/src/warning.rs`.
   - On 2026-12-02 the user chose that each gateway warning goes through one helper with a fixed text and no value. `crates/runner-sidecar/clippy.toml` bans the raw `tracing` event and span macros.
   - The helper `Warning::log` cannot use `tracing::warn!`. Clippy 1.95 reports `disallowed_macros` at crate scope. In a probe, an `#[expect(clippy::disallowed_macros)]` on the helper stayed unfulfilled, and the lint still fired on the macro.
-  - So the helper builds its event by hand, with one static `DefaultCallsite` and `Metadata` at lines 10 to 20 and `Event::dispatch` at line 70. All eight texts share this one callsite.
-  - The helper copies the checks of `tracing::warn!`. At line 49 it returns when the cached interest is `never`. Unless the interest is `always`, it then asks the `enabled` method of the dispatcher of the logging thread.
+  - So the helper builds its event by hand, with one static `DefaultCallsite` and `Metadata` at lines 10 to 20 and `Event::dispatch` at line 76. All ten texts share this one callsite.
+  - The helper copies the checks of `tracing::warn!`. At line 53 it returns when the cached interest is `never`. Unless the interest is `always`, it then asks the `enabled` method of the dispatcher of the logging thread.
   - In tracing-core 0.1.36, a callsite gets its interest at its first use. While the process has at most one dispatcher, tracing-core asks only the default dispatcher of the thread that uses the callsite first. The code is `Rebuilder::JustOne`, which calls `dispatcher::get_default`.
   - A thread with no subscriber has the default `NoSubscriber`, whose interest is `never`. The callsite then keeps `never` until the process creates another `Dispatch` or calls `tracing::callsite::rebuild_interest_cache`. `set_default` does not rebuild the cache.
   - Upstream, tokio-rs/tracing issue 3611 reports this bug, and pull request 3614 fixes it. On 2026-12-02 both are open, and no release holds the fix. The workspace locks tracing 0.1.44 and tracing-core 0.1.36, the latest release.
@@ -27,7 +27,7 @@
   - A related gap stays outside the root question. When the `log` feature of tracing is on and no `tracing` dispatcher was ever set, `tracing::warn!` sends its event to the `log` crate. The hand-built event of `Warning::log` has no such fallback, and no option here adds one. This crate does not turn on that feature, but another crate in the build of a server can.
 - **Problem:**
   - With only thread-scoped subscribers, a first warning on a thread without a subscriber caches `never` on the shared callsite.
-  - `Warning::log` then returns at line 49 before dispatch on each thread that has a subscriber. One such first warning mutes all eight warnings.
+  - `Warning::log` then returns at line 53 before dispatch on each thread that has a subscriber. One such first warning mutes all ten warnings.
   - Evidence: without `IDLE_DISPATCH`, the test `oauth::retry_tests::a_failed_final_save_warns_once_and_releases_the_rotation_right` failed in 8 of 10 parallel runs of `cargo test --locked -p runner-sidecar --lib`. With it, the suite passed 10 of 10 runs.
   - The failure was ``assertion `left == right` failed`` at `crates/runner-sidecar/src/oauth/_tests_/retry_tests.rs:40:5`, with `left: []` and `right: [(Level(Warn), Fields([("message", "Could not save rotated OAuth credentials before shutdown")]))]`.
 - **Impact if no action:** An embedding server with only thread-scoped subscribers can lose every gateway warning, such as a failed sink call or a failed last save. The loss lasts until the process creates another `Dispatch`.
@@ -61,6 +61,7 @@
 - **Previous examples:** None found in this repository. Upstream, tokio-rs/tracing issue 2874, open since 2024-02-08, reports a close case. A `Dispatch` exists but is not installed yet, and an event caches `never`. The event stays silent after `with_default` installs the `Dispatch`.
 - **Related:**
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: linked cause. Gateway jobs run without the subscriber of the request, so a job is a likely first warning on a thread without a subscriber. That item carries the request context into jobs. This item stops a stale `never`. The fixes do not conflict.
+  - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: linked cause. Its option A captures warnings in the integration tests, and the bug here can mute such a capture when another thread logs first.
   - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same code. Its fix moves the warning `Warning::LoginRefreshFailed`, which goes through `Warning::log`. C changes only the inside of `Warning::log`, so the fixes do not conflict.
   - `plans/follow-ups/record-live-usage-fixtures.md`: same code. Both items use `MeteredGateway::start` in `crates/runner-sidecar/tests/support/usage.rs`. C adds a test binary that includes that support module, and that task adds tests to the `gateway_tests` binary. The two items do not conflict.
 - **Recommendation:** C. It is the smallest change in the one shared helper, it works with tracing-core 0.1.36, and its test proves the bug in a fresh process.

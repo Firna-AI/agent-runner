@@ -161,7 +161,8 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 - A host program can force the stop of all agent processes. A force stop
   sends `SIGKILL` at once to the group of each agent process that runs. It
   returns after each of these processes has exited and the runner has
-  removed its private files.
+  tried to remove its private files. A removal that fails gives a warning
+  in the log of the runner.
 - An agent process that fails or exits early fails its turn with
   `agent_failed`, unless Stop or a shutdown ended it.
 

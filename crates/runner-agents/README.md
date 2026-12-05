@@ -78,8 +78,9 @@ A host program can end every agent process at once. It creates one
 `Driver::with_processes`. The host calls `force_stop` on the handle. The
 call sends `SIGKILL` at once to the group of each agent process that the
 handle holds when the call runs. It returns after each of these agent
-processes has exited. By then, the driver has reaped each one and removed
-its temporary process files. The call has no deadline of its own. A host
+processes has exited. By then, the driver has reaped each one and has
+tried to remove its temporary process files. A removal that fails logs a
+warning through `tracing`. The call has no deadline of its own. A host
 that needs one wraps the call in its own timeout. A dropped call keeps its
 kills, and the cleanup goes on. Without `with_processes`, a driver keeps a
 private handle, so no host can force its stop.

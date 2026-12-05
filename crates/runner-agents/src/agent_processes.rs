@@ -21,21 +21,13 @@ pub(crate) struct Registry {
 impl AgentProcesses {
     /// Kill the group of each agent process that is registered with this handle.
     ///
-    /// Returns after each of those agent processes has exited, been reaped, and had
-    /// its private folder removed. Each call kills and waits for the agent processes
-    /// that are registered when it runs. Once sent, the kills and cleanup continue
-    /// if the call is dropped.
+    /// Returns after each of those agent processes has exited and been reaped,
+    /// and after the runner has tried to remove its private folder. The runner
+    /// logs a `tracing` warning if removal fails. Each call kills and waits for
+    /// the agent processes that are registered when it runs. Once sent, the
+    /// kills and cleanup continue if the call is dropped.
     pub async fn force_stop(&self) {
-        let active = self.lock().active.clone();
-        for process in &active {
-            process.kill();
-        }
-        for process in &active {
-            process.start_reaper();
-        }
-        for process in active {
-            process.wait_finished().await;
-        }
+        ProcessGroup::stop_registered(&self.0).await;
     }
 
     /// Keep the spawn and registration under the same lock as force stop.
@@ -56,6 +48,11 @@ impl AgentProcesses {
 }
 
 impl Registry {
+    /// Take a snapshot of every active registration.
+    pub(crate) fn snapshot(&self) -> Vec<Arc<ProcessGroup>> {
+        self.active.clone()
+    }
+
     /// Release this registration after the reap and removal of the private files.
     pub(crate) fn remove(&mut self, group: &Arc<ProcessGroup>) {
         self.active.retain(|entry| !Arc::ptr_eq(entry, group));

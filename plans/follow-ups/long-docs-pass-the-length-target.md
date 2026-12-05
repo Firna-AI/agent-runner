@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-04, from pull request #21 (the embedding change). The docs work of that branch touched two of the docs and found the problem.
-- **Location:** `docs/protocol.md` (418 lines), `docs/model-usage.md` (276 lines), `docs/files-and-stats.md` (267 lines), `docs/credential-sidecar.md` (265 lines), `docs/architecture.md` (260 lines), and `docs/turns-and-agents.md` (253 lines).
+- **Location:** `docs/protocol.md` (418 lines), `docs/model-usage.md` (276 lines), `docs/files-and-stats.md` (267 lines), `docs/credential-sidecar.md` (265 lines), `docs/architecture.md` (260 lines), and `docs/turns-and-agents.md` (254 lines).
 - **Reason:** A split moves sections that many docs and follow-up items cite, and the user kept the embedding change and the agent reap order and force stop change narrow.
 
 - **Terms:**
@@ -13,8 +13,8 @@
   - The `documentation` skill also says to keep few architecture docs: one for the system, and one for a large area when the system doc passes the target.
   - Commit `3fcbfc9` of 2026-12-01 split `docs/credential-sidecar.md` from 308 to 251 lines into `docs/sidecar-stores.md`.
   - The embedding change of 2026-12-04 made three changes: the library entry `runner_cli::Composition`, host-named helper arguments in `runner_core::HelperCommands`, and the public agent version pins `runner_agents::CLAUDE_VERSION` and `CODEX_VERSION`. It touched `docs/architecture.md`, from 255 to 258 lines, and `docs/credential-sidecar.md`, from 259 to 265 lines, without a split.
-  - The agent reap order and force stop change of 2026-12-04 and 2026-12-05 touched `docs/turns-and-agents.md`, from 240 to 253 lines, and `docs/architecture.md`, from 258 to 260 lines, without a split.
-- **Problem:** `wc -l docs/*.md` gives six docs over 250 lines: `protocol.md` 418, `model-usage.md` 276, `files-and-stats.md` 267, `credential-sidecar.md` 265, `architecture.md` 260, and `turns-and-agents.md` 253. The rule of the skill did not stop the growth. The commits under **Previous examples** grew these docs past the target or further past it.
+  - The agent reap order and force stop change of 2026-12-04 and 2026-12-05 touched `docs/turns-and-agents.md`, from 240 to 254 lines, and `docs/architecture.md`, from 258 to 260 lines, without a split.
+- **Problem:** `wc -l docs/*.md` gives six docs over 250 lines: `protocol.md` 418, `model-usage.md` 276, `files-and-stats.md` 267, `credential-sidecar.md` 265, `architecture.md` 260, and `turns-and-agents.md` 254. The rule of the skill did not stop the growth. The commits under **Previous examples** grew these docs past the target or further past it.
 - **Impact if no action:** The six docs keep growing, and each new link into them makes a later split cost more. A reader and an agent read more text for each page.
 - **Root question:** How do the protocol docs and the architecture doc stay near the length target?
 - **Options:**
@@ -24,11 +24,11 @@
     - `docs/files-and-stats.md`, about 17 lines too long: `## Attachments` from `:194`, or `## Stats` from `:237`.
     - `docs/credential-sidecar.md`, about 15 lines too long: `## GitHub credentials` from `:222`, 24 lines. `## Accepted risks` covers the whole sidecar, so it stays.
     - `docs/architecture.md`, about 10 lines too long: follow the rule for architecture docs above. One way is to move `## Terms`, `:210` to `:256`, to a terms page, and fix the opening paragraph at `:3` to `:5`.
-    - `docs/turns-and-agents.md`, about 3 lines too long: `## Agents` from `:136`, with `### Agent programs and processes` and the sections below it, to a new linked page.
+    - `docs/turns-and-agents.md`, about 4 lines too long: `## Agents` from `:136`, with `### Agent programs and processes` and the sections below it, to a new linked page.
     - Then update each link to a moved anchor. For each doc, run `git grep -n '<doc>.md#' -- '*.md' ':!plans/follow-ups/long-docs-pass-the-length-target.md'`. After the merge of the agent reap order and force stop change, which deletes its plan, this gives 25 lines for `architecture.md#`, 12 lines for `credential-sidecar.md#`, 10 lines for `turns-and-agents.md#`, and 44 lines for three other docs: 16 for `protocol.md#`, 12 for `model-usage.md#`, and 16 for `files-and-stats.md#`. `git grep -l 'architecture.md#terms' -- '*.md' ':!plans/follow-ups/long-docs-pass-the-length-target.md'` gives 11 files that link to `architecture.md#terms`.
     - Also update the links inside each doc that point to a moved section. `grep -n '](#' docs/<doc>.md` lists the links inside a doc. At the time of writing, `docs/credential-sidecar.md:42` and `:148` link `#github-credentials`. `docs/protocol.md:9` links `#commands` and `#events`, and `:360` links `#limits`. `docs/model-usage.md:47` links `#the-codex-price-inputs`, and `:48` and `:103` link `#the-raw-tool-usage`. `docs/turns-and-agents.md:43` links `#agents`. No link inside `docs/files-and-stats.md` or `docs/architecture.md` points to its candidate sections.
     - Also add the doc name to each moved link that points to a section that stays. At the time of writing, `docs/model-usage.md:135` sits in `## The raw tool usage` and links `#the-raw-usage`, which stays.
-    - Also update each follow-up item that cites a moved section or a line of these docs, as "Keeping an item current" of the `plans` skill says. `grep -lE 'docs/(protocol|model-usage|files-and-stats|credential-sidecar|architecture|turns-and-agents)\.md' plans/follow-ups/*.md | grep -v long-docs-pass-the-length-target` lists them, 30 items at the time of writing.
+    - Also update each follow-up item that cites a moved section or a line of these docs, as "Keeping an item current" of the `plans` skill says. `grep -lE 'docs/(protocol|model-usage|files-and-stats|credential-sidecar|architecture|turns-and-agents)\.md' plans/follow-ups/*.md | grep -v long-docs-pass-the-length-target` lists them, 35 items at the time of writing.
   - **B.** Split each doc in the next branch that touches it, as the skill says, and keep this item until all six docs are short. Each such branch also moves the links and the citations into its doc. Effort: Medium, spread over several branches.
   - **C.** Add a length check of `docs/*.md` to `cargo xtask check`, like `cargo xtask rust-file-length-lint` in `xtask/src/file_length.rs`. It needs A first. It is a new gate, so it is blocked until the user approves it. Effort: Small.
 - **Left out:**
@@ -40,7 +40,7 @@
   - Commits `dab30a8`, `ab7cb91`, and `9309580` took `docs/architecture.md` from 250 to 255 lines.
   - Commits from `790cc5d` to `a342ee1` took `docs/protocol.md` from 336 to 418 lines.
   - Commits `9309580` and `07e75cd` took `docs/model-usage.md` from 222 to 276 lines.
-  - The agent reap order and force stop change of 2026-12-04 and 2026-12-05 took `docs/turns-and-agents.md` from 240 to 253 lines.
+  - The agent reap order and force stop change of 2026-12-04 and 2026-12-05 took `docs/turns-and-agents.md` from 240 to 254 lines.
   - Commit `1de4f8c` of 2026-11-27 split `docs/files-and-stats.md` from 336 to 257 lines, still above the target. Commits from `898fe23` to the merge `67ba242` then took it to 267 lines.
 - **Related:**
   - `plans/follow-ups/follow-ups-cite-docs-by-line.md`: same files. Its conversion points follow-up items at doc sections by link, so the later of the two branches updates the links of the other.
@@ -54,5 +54,8 @@
   - `plans/follow-ups/force-stop-allows-later-agent-starts.md`: same file. It cites the force stop bullet of "Agent programs and processes" in `docs/turns-and-agents.md` by its lines. Option A moves that section, so the later of the two branches updates the references of the other.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same file. It cites "Agent programs and processes" of `docs/turns-and-agents.md`, and the lines of its rule on the reap. Option A moves that section, so the later of the two branches updates the references of the other.
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: same file. It links `#instructions-mcp-servers-and-the-commit-author` of `docs/turns-and-agents.md`, a section under `## Agents`, which option A moves. So A updates that link.
+  - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: same file. It cites the force stop bullet of "Agent programs and processes" in `docs/turns-and-agents.md` by its lines. Option A moves that section, so the later of the two branches updates the references of the other.
+  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: same file. It cites the rule on the reap and the force stop bullet of "Agent programs and processes" in `docs/turns-and-agents.md`. Its option D adds a host rule there. Option A moves that section, so the later of the two branches updates the references of the other.
+  - `plans/follow-ups/linux-member-scan-misreads-some-processes.md`: same file. It cites the rule on the close of "Agent programs and processes" in `docs/turns-and-agents.md` by its lines. Option A moves that section, so the later of the two branches updates the references of the other.
 - **Recommendation:** A. One docs-only branch moves the sections and fixes every link and citation at once, so no link points into a half-split doc.
 - **Action:** fix after merge, apply A, because the user kept the embedding change and the agent reap order and force stop change narrow, and the split reaches many docs and follow-up items outside them.

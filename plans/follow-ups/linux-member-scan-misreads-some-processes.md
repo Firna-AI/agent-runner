@@ -1,0 +1,47 @@
+# Linux member scan misreads some processes
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, finding 382, with the new problem of its check.
+- **Location:** `crates/runner-agents/src/process_platform.rs:84`, `has_live_members`. `:129`, where `unwrap_or(true)` counts a failed scan as a live member. `:133`, `proc_has_live_member`, the Linux scan, with its early error return at `:147` and its zombie test at `:151`. `:162`, `proc_stat`, which reads the state and the group of a `/proc/<pid>/stat` record. `crates/runner-agents/src/process_lifecycle.rs:123`, `ProcessGroup::grace_complete`, which ends the 5-second wait when the scan finds no live member. `crates/runner-agents/tests/claude/process_stop.rs:129`, `graceful_close_ends_on_the_next_poll_with_only_a_zombie_leader`, and `crates/runner-agents/tests/fixtures/claude_hold.py:16`, `hold_descendant`, for the regression case. `docs/turns-and-agents.md:150` to `:153`, the rule on the close in "Agent programs and processes".
+- **Reason:** Only an unusual process or an unusual `/proc` mount meets the problem, and a Rare product bug of Medium severity waits for a later branch.
+
+- **Terms:**
+  - **Leader:** the agent process that the runner starts, whose process ID is also the number of its process group.
+  - **Member:** a process in the process group of an agent process, the leader included.
+  - **5-second wait:** the part of a close between `SIGTERM` and the final `SIGKILL` to the group, which ends early when no live member remains.
+  - **Zombie:** a process that has exited and waits for its parent to collect its exit status, with the state `Z` in `/proc/<pid>/stat`.
+  - **`hidepid=1`:** a mount option of `/proc` that denies a user access to the `/proc/<pid>` entries of the processes of other users.
+- **Background:**
+  - To close an agent process, the runner sends `SIGTERM` to its group. After 5 seconds, or earlier when each process of the group has exited, it sends `SIGKILL`. `docs/turns-and-agents.md:150` to `:153` states this rule.
+  - Each 25 ms, `ProcessGroup::grace_complete` checks the leader without a reap. When the leader has exited, `has_live_members` checks the other members.
+  - `has_live_members` sends signal 0 to the group. On Linux, a zombie also takes signal 0, so a success leads to a scan of `/proc`.
+  - The scan reads `/proc/<pid>/stat` of each process. A process counts as a live member when its group matches, its state is not `Z`, `X`, or `x`, and it takes signal 0.
+  - When the scan fails, `unwrap_or(true)` counts a live member, so the 5-second wait runs to its end.
+  - On `origin/main`, the close polled `kill(-group, 0)` alone, which succeeds while any process of the group exists. So that poll kept waiting for a process with a live thread.
+- **Problem:**
+  - The scan skips a process whose state is `Z`. Linux also shows `Z` for a process whose main thread exited while another thread still runs. A probe on Linux 6.8 showed state `Z`, a thread count of 2, a worker thread in state `S`, and a `kill(pid, 0)` that succeeded. A copy of the scan found no live member while the worker still ran.
+  - On a host that mounts `/proc` with `hidepid=1`, a read of `/proc/<pid>/stat` of another user's process gives a permission error. The scan returns that error at `:147`, and `unwrap_or(true)` at `:129` reports a live member, so each close waits the full 5 seconds. This follows from the rules of the kernel, and nobody reproduced it. On `origin/main`, the close reaped the leader and then polled `kill(-group, 0)` with no `/proc` read, so this delay is also new in the branch that found it.
+- **Impact if no action:** The final `SIGKILL` can kill a worker thread of a descendant before its shutdown work ends and before the 5 seconds pass. On a `hidepid=1` host, each close takes the full 5 seconds, so each turn end comes later than it must.
+- **Root question:** How does the 5-second wait know exactly when no live member of the group remains, for every process state and every `/proc` mount?
+- **Options:**
+  - **A.** Fix the two cases in the Linux scan. Effort: Small. A needs these parts:
+    - Read the thread count, field 20 of the same record. Count a member with state `Z` and more than one thread as live.
+    - Skip an entry that gives a permission error, because the runner cannot signal a process of another user either. Under `hidepid=1`, the kernel gives the same error for a setuid or non-dumpable member of the runner user, which the runner can signal. A check of its group with `getpgid` before the skip keeps such a member live.
+    - Add the regression case at the driver entry point, next to `graceful_close_ends_on_the_next_poll_with_only_a_zombie_leader`. Build it on the descendant of `claude_hold.py`, in a new mode: its main thread exits while a worker thread holds its connection. Do not test the private function `proc_stat`.
+  - **B.** Open a pidfd, a Linux file descriptor for a process, for each member, and check whether it is readable. A pidfd becomes readable on the same condition as A: the main thread has exited, and no other thread is left. So B is not a stronger check, and it needs Linux 5.3. Effort: Medium.
+  - **C.** Run each agent process in an operating-system scope, such as a Linux cgroup, that reports whether live processes remain. The count of the kernel then replaces the scan. C needs cgroup delegation on the host. Effort: Large.
+- **Left out:**
+  - Waiting 5 seconds on every close. It breaks the rule of `docs/turns-and-agents.md:150` to `:153`, which ends the wait earlier when each process of the group has exited.
+  - Skipping only the leader by its PID, and counting each other member that takes signal 0. It breaks the early end when a zombie descendant waits for a slow parent to collect it.
+  - Documenting the early kill as a limit. It fails the goal.
+  - Reading each thread under `/proc/<pid>/task`. It gives the same answer as A with more reads.
+- **Wider fix:** C. It is blocked, because it needs cgroup delegation on the host. Option C of `plans/follow-ups/host-reap-skips-final-group-signal.md` and option B of `plans/follow-ups/wait-for-escalated-agent-descendants.md` use the same scope. C does not block A.
+- **Previous examples:** A probe on Linux 6.8 on 2026-12-04 showed that `kill(-group, 0)` succeeds while only a zombie leader stays in the group. So commit `64d67b3` replaced that poll with the `/proc` scan, which judges a member by its state. The **Left out** slot of `plans/follow-ups/wait-for-escalated-agent-descendants.md` records the same limit of the old poll.
+- **Related:**
+  - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: same files. Both fixes add a mode to `crates/runner-agents/tests/fixtures/claude_hold.py` and a case to `crates/runner-agents/tests/claude/process_stop.rs`. The later of the two branches builds on the fixture of the other.
+  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: same check and a shared wider fix. Its option E uses `has_live_members`, so E keeps the misreads of this item until A lands. Its option C uses the same scope as option C here.
+  - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same check, `has_live_members`. Its option A waits until the group has no live member, so it needs this check to be right. Its option B uses the same scope as option C here.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, with the rule on the close that this item cites, to a new page. The later of the two branches updates the references of the other.
+- **Recommendation:** A. It fixes both cases with a Small change in the Linux scan, and B is not a stronger check.
+- **Action:** fix after merge, apply A, because the fix rule of the `decisions-and-findings` skill ("Fix now or after merge" in its `references/outcomes.md`) defers a Rare product bug of Medium severity, also when its fix is Small.

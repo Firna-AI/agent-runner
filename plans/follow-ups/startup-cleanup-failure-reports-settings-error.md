@@ -1,0 +1,36 @@
+# Startup cleanup failure reports a settings error
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, a problem outside the scope from the check of finding 380.
+- **Location:** `crates/runner-agents/src/storage.rs:40`, `Storage::prepare`, which removes the `turns` folder at `:55` and returns `AgentError::Failed` at `:58`. `crates/runner-agents/src/driver.rs:32`, `Driver::discover`, which opens the storage at `:52`. `crates/runner-cli/src/composition.rs:106`, where `Composition::run` maps each error of `Driver::discover` to `Error::Settings("agents")`. `docs/credential-sidecar.md:215` to `:217`, the rule on the removal at startup.
+- **Reason:** The startup removal is the same on `origin/main`, so the problem is outside the change of the branch that found it.
+
+- **Terms:**
+  - **Private process folder:** the folder `turns/process-*` in the storage folder of the runner, which holds the settings and the turn token of one agent process.
+  - **`turns` folder:** the folder in the storage folder of the runner that holds every private process folder.
+  - **Storage folder:** the folder whose path is the path of the state file with `.agents` added, such as `runner-state.json.agents`.
+- **Background:**
+  - Each agent process gets a private process folder in the `turns` folder, at `crates/runner-agents/src/storage.rs:77` to `:83`.
+  - A crash of the runner can leave private process folders. So `Storage::prepare` removes the whole `turns` folder at each start, at `:55`, and makes it again at `:60`.
+  - `docs/credential-sidecar.md:215` to `:217` requires this: "Before its first connection, it removes each such file that a crash left."
+  - The removal uses `std::fs::remove_dir_all`, which stops at its first error. For each error other than "not found", `prepare` returns `AgentError::Failed`.
+  - `Driver::discover` then fails, and `Composition::run` reports `Error::Settings("agents")`, with the text `[runner-core] invalid runner setting agents`.
+  - `Storage::open` runs `prepare` when the driver found an agent program, and also when the `.agents` folder already exists.
+- **Problem:** One leftover folder that the runner cannot remove makes each later start fail with `[runner-core] invalid runner setting agents`. The settings are correct, and no message names the folder. A nonempty folder without write permission that an agent made is one such folder, as `plans/follow-ups/private-folder-removal-stops-at-first-error.md` says.
+- **Impact if no action:** The runner stays down until someone finds the folder and removes it by hand. The user first looks for a wrong setting.
+- **Root question:** How does a start of the runner remove the private files that an earlier run left, and tell the user the cause when it cannot?
+- **Options:**
+  - **A.** Report a distinct error that names the private process folder, in place of `Error::Settings("agents")`. The removal still stops at its first error, so the start still fails. `Error::Settings` holds only a static text, and the variants of `AgentError` hold no data, so A adds a variant to a public error type of `runner-core` (`crates/runner-core/src/error.rs:26` and `:48`). The error must also tell apart the two other causes of the same error in `prepare`: another runner that holds the lock, at `crates/runner-agents/src/storage.rs:53`, and a storage folder with group or other permission bits, at `:44`, through the permission check of `private_dir` at `:97`. Effort: Small.
+  - **B.** At startup, use the repair-and-continue removal of option D of `plans/follow-ups/private-folder-removal-stops-at-first-error.md`. When a folder still stays, warn through `tracing` with its path, as in C. B adds no public type. Effort: Small, once that item lands. Before it lands, B also builds that removal, which that item grades Medium.
+  - **C.** Keep the removal, and warn through `tracing` with the path of the folder that stays and the kind of the error, before the start fails with the same error. C needs no change of a public type. Effort: Small.
+- **Left out:**
+  - Change nothing. The settings error names no cause, so it fails the goal.
+  - Start with a warning and leave the folder. It breaks the rule of `docs/credential-sidecar.md:215` to `:217` that the runner removes each file that a crash left before its first connection.
+- **Wider fix:** B. One removal helper then serves the startup and every stop path.
+- **Previous examples:** `UnixProcess::remove_files` at `crates/runner-agents/src/process_platform.rs:111` stops at its first error in the same way. `plans/follow-ups/private-folder-removal-stops-at-first-error.md` holds that case.
+- **Related:**
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: same code, `Driver::discover`. Both items hide a cause at startup, and both fixes change what discovery reports. One branch can apply both.
+  - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: same removal. Option B here uses the removal of option D there, so B waits until that item lands.
+- **Recommendation:** B, once `plans/follow-ups/private-folder-removal-stops-at-first-error.md` lands, because one removal helper then serves every path.
+- **Action:** fix after merge, apply B, because the startup removal is the same on `origin/main`.

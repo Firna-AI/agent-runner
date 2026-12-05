@@ -66,6 +66,26 @@ impl ProcessGroup {
         }
     }
 
+    /// Signal all registered groups and start their reapers before returning any waits.
+    /// Release the registry lock before a reaper can run cleanup in place.
+    pub(crate) fn stop_registered(registry: &Mutex<Registry>) -> impl Future<Output = ()> + use<> {
+        let active = {
+            let registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
+            registry.snapshot()
+        };
+        for group in &active {
+            group.kill();
+        }
+        for group in &active {
+            group.start_reaper();
+        }
+        async move {
+            for group in active {
+                group.wait_finished().await;
+            }
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -119,12 +139,12 @@ impl ProcessGroup {
     }
 
     /// Send the final group signal once, before any path can reap the leader.
-    pub(crate) fn kill(&self) {
+    fn kill(&self) {
         self.signal(Signal::KILL);
     }
 
     /// Reap outside Tokio so cleanup can finish during runtime shutdown.
-    pub(crate) fn start_reaper(self: &Arc<Self>) {
+    fn start_reaper(self: &Arc<Self>) {
         {
             let mut state = self.lock();
             if state.reaper_started || state.platform.is_none() {
@@ -188,7 +208,7 @@ impl ProcessGroup {
     }
 
     /// Wait for private file cleanup and the release of the registration.
-    pub(crate) async fn wait_finished(&self) {
+    async fn wait_finished(&self) {
         let _ = self
             .finished
             .subscribe()

@@ -6,8 +6,9 @@ use std::future::Future;
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::pin::pin;
+use std::time::Duration;
 #[cfg(target_os = "linux")]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use runner_agents::{AgentProcesses, Driver};
 use runner_core::protocol::credentials::LoginKind;
@@ -17,19 +18,20 @@ use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 use serde::Deserialize;
 use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, BufReader};
 #[cfg(target_os = "linux")]
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 #[cfg(target_os = "linux")]
 use tokio::task::yield_now;
 #[cfg(target_os = "linux")]
 use tokio::time::advance;
+use tokio::time::timeout;
 
-use super::support::{bounded, fixture, request, settings};
+use super::support::{bounded, request, settings};
 
 struct HoldingAgent {
-    _root: TempDir,
+    root: TempDir,
     settings: Settings,
     listener: UnixListener,
 }
@@ -44,10 +46,8 @@ impl HoldingAgent {
     fn new(exit_on_term: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut settings = settings(&root);
-        settings.agents.claude.path = Some(fixture(
-            &root.path().join("claude"),
-            include_str!("../fixtures/claude_hold.py"),
-        ));
+        settings.agents.claude.path =
+            Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_hold.py"));
         let env = root.path().join("agent.env");
         fs::write(
             &env,
@@ -57,7 +57,7 @@ impl HoldingAgent {
         settings.agents.env_file = Some(env);
         let listener = UnixListener::bind(root.path().join("fixture.sock")).unwrap();
         Self {
-            _root: root,
+            root,
             settings,
             listener,
         }
@@ -65,6 +65,10 @@ impl HoldingAgent {
 
     fn request(&self) -> AgentStart {
         request(&self.settings, Agent::Claude, LoginKind::ApiKey)
+    }
+
+    fn listen_for_descendants(&self) -> UnixListener {
+        UnixListener::bind(self.root.path().join("descendant.sock")).unwrap()
     }
 
     async fn ready(&self) -> (RunningAgent, BufReader<UnixStream>) {
@@ -85,6 +89,7 @@ impl RunningAgent {
 #[tokio::test]
 async fn force_stop_reaps_every_agent_and_removes_its_files() {
     let fixture = HoldingAgent::new(false);
+    let descendants = fixture.listen_for_descendants();
     let processes = AgentProcesses::default();
     let driver = bounded(Driver::discover(&fixture.settings))
         .await
@@ -94,6 +99,8 @@ async fn force_stop_reaps_every_agent_and_removes_its_files() {
     let second = bounded(driver.start(fixture.request())).await.unwrap();
     let (first_agent, _first_control) = bounded(fixture.ready()).await;
     let (second_agent, _second_control) = bounded(fixture.ready()).await;
+    let (first_descendant, _) = bounded(descendants.accept()).await.unwrap();
+    let (second_descendant, _) = bounded(descendants.accept()).await.unwrap();
     assert_ne!(first_agent.pid, second_agent.pid);
     for agent in [&first_agent, &second_agent] {
         assert_eq!(test_kill_process(agent.pid()), Ok(()));
@@ -105,6 +112,13 @@ async fn force_stop_reaps_every_agent_and_removes_its_files() {
     for agent in [first_agent, second_agent] {
         assert_eq!(test_kill_process(agent.pid()), Err(Errno::SRCH));
         assert!(!agent.directory.try_exists().unwrap());
+    }
+    for mut descendant in [first_descendant, second_descendant] {
+        let eof = timeout(Duration::from_secs(10), descendant.read(&mut [0])).await;
+        assert!(
+            matches!(eof, Ok(Ok(0))),
+            "descendant connection did not reach EOF after force stop: {eof:?}"
+        );
     }
     bounded(first.close()).await;
     bounded(second.close()).await;

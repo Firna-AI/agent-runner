@@ -1,0 +1,41 @@
+# Agent probe hides why it drops a program
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, a problem outside the scope from the checks of findings 381 and 383.
+- **Location:** `crates/runner-agents/src/program.rs:21`, `Program::probe`, which drops a program with no log at `:22`, `:35`, `:36`, `:37`, and `:42`. `crates/runner-agents/src/driver.rs:39` to `:50`, where `Driver::discover` probes the Claude and the Codex program. `docs/protocol.md:67`, the `agents` field of `hello`, which option B changes.
+- **Reason:** The probe is the same on `origin/main`, so the problem is outside the change of the branch that found it.
+
+- **Terms:**
+  - **Probe:** `Program::probe`, which runs a configured agent program with `--version` before the runner offers its agent in `hello`.
+  - **Offer:** an entry of the `agents` field of `hello`, which names an agent that the runner can start.
+  - **`SIGCHLD`:** the Unix signal for an exited child, whose setting `SIG_IGN` makes the kernel reap each exited child at once.
+- **Background:**
+  - At startup, `Driver::discover` probes the program of each agent that the settings `agents.claude.path` and `agents.codex.path` name.
+  - The probe makes the path canonical, and it runs the program with `--version` under a limit of 5 seconds. Then it compares the version with the pin of the driver.
+  - `.output()` at `crates/runner-agents/src/program.rs:32` starts the program and waits for its exit.
+  - The probe returns `None` with no log at each of these lines of `program.rs`:
+    - `:22`, an omitted path, which disables the agent on purpose, as the `runner-agents` README says, or a path that cannot be made canonical.
+    - `:35`, the timeout.
+    - `:36`, a spawn or wait error.
+    - `:37`, output that is not UTF-8.
+    - `:42`, a failed exit status or a wrong version.
+  - `program.rs` logs nothing, and the driver leaves the agent out of `hello`. A `turn` for that agent fails with `agent_unavailable`, as `docs/turns-and-agents.md:83` to `:84` says.
+- **Problem:** A user sees no offer for a configured program and no cause. With `SIGCHLD` ignored, a force stop test failed with `Unavailable`, because the wait of the probe failed and the driver offered no agent. The discovery flakes of `plans/follow-ups/codex-fixture-discovery-flakes.md` show only as `Unavailable` or `left: []` for the same reason.
+- **Impact if no action:** A user or a host must guess why an agent is missing: a wrong path, a wrong version, a slow program, or a host setting. Each flaky discovery in the tests also hides its cause.
+- **Root question:** How does a user or a host learn why the runner does not offer a configured agent program?
+- **Options:**
+  - **A.** Warn through `tracing` for each dropped program. The warning names the agent, the path, and the cause, and it holds no secret value. An omitted path gives no warning, because it disables the agent on purpose. One way is a probe that returns its cause as an error, which `Driver::discover` logs in one place. Effort: Small.
+  - **B.** A, and a cause for each dropped agent in `hello`. This changes a frame message, and Cal's process rule of 2026-12-05 keeps each such change for Cal. Effort: Medium.
+- **Left out:**
+  - A retry of the probe. It hides the cause, and the flaky-test rule of the `testing` skill forbids retries in tests.
+  - A failed start of the runner when a configured program fails the probe. It breaks the `agents` field of `hello`, which offers each usable agent, and it is a new rejection.
+- **Wider fix:** A. A probe that returns its cause as an error gives each drop its cause in one place.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/handshake-fixtures-omit-new-fields.md`: option B here adds a field to `hello`, and that item covers the fixtures of each new `hello` field.
+  - `plans/follow-ups/startup-cleanup-failure-reports-settings-error.md`: same code, `Driver::discover`. Both items hide a cause at startup, and both fixes change what discovery reports. One branch can apply both.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same code. Its failures show only as a missing offer, and option A here puts their cause in the log.
+  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: same cause. With `SIGCHLD` ignored, the probe fails with no log, which hides the host setting of that item.
+- **Recommendation:** A. It puts the cause of each drop in the log with no change of a requirement or a frame message.
+- **Action:** fix after merge, apply A, because the problem is outside the scope of its branch, and a warning changes no requirement and adds no rejection.

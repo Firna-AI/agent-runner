@@ -177,7 +177,7 @@ async fn run_runner(
 }
 
 /// The host calls this on a second stop signal to end every agent process at once.
-/// It returns after each one has exited and its private files are gone.
+/// It returns after each one has exited and the runner has tried to remove its files.
 async fn force_stop_agents(processes: &AgentProcesses) {
     processes.force_stop().await;
 }
@@ -193,8 +193,9 @@ The host keeps one `AgentProcesses` and gives a clone to each
 first stop signal, and call `force_stop` on its handle on a second one.
 The call sends `SIGKILL` at once to the group of each agent process that
 the handle holds when the call runs. It returns after each of these agent
-processes has exited and the runner has removed its private files. The
-call has no deadline of its own. A host that needs one wraps the call in
+processes has exited and the runner has tried to remove its private
+files. A removal that fails logs a warning through `tracing`. The call
+has no deadline of its own. A host that needs one wraps the call in
 its own timeout. A dropped call keeps its kills, and the cleanup goes on.
 The [runner-agents README](../runner-agents/README.md#what-this-crate-does)
 gives the stop order.

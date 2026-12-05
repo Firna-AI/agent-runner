@@ -97,8 +97,12 @@ async fn drop_waits_for_reap_before_removing_private_files() {
 
 #[tokio::test]
 async fn force_stop_waits_for_cleanup_across_cancelled_and_concurrent_calls() {
-    let (platform, mut exit) = blocked_reap();
-    let (processes, guard) = register(&platform);
+    let (first_platform, mut first_exit) = blocked_reap();
+    let (second_platform, mut second_exit) = blocked_reap();
+    let (processes, first_guard) = register(&first_platform);
+    let ((), second_guard) = processes
+        .register(|| Ok(((), Box::new(second_platform.clone()))))
+        .unwrap();
     let mut context = Context::from_waker(Waker::noop());
     {
         let mut cancelled = pin!(processes.force_stop());
@@ -106,17 +110,26 @@ async fn force_stop_waits_for_cleanup_across_cancelled_and_concurrent_calls() {
             cancelled.as_mut().poll(&mut context).is_pending(),
             "force stop returned before the leader exited"
         );
+        assert_eq!(
+            [first_exit.signal.try_recv(), second_exit.signal.try_recv()],
+            [Ok(Signal::KILL), Ok(Signal::KILL)],
+            "force stop must signal both groups before waiting for either exit"
+        );
     }
-    exit.wait_for_reap_attempt().await;
+    first_exit.wait_for_reap_attempt().await;
+    second_exit.wait_for_reap_attempt().await;
     let mut again = pin!(processes.force_stop());
     let another_handle = processes.clone();
     let mut concurrent = pin!(another_handle.force_stop());
     assert!(again.as_mut().poll(&mut context).is_pending());
     assert!(concurrent.as_mut().poll(&mut context).is_pending());
-    exit.record_pending_and_release();
+    first_exit.record_pending_and_release();
+    second_exit.record_pending_and_release();
     tokio::join!(again, concurrent);
-    exit.assert_finished();
-    guard.close().await;
+    first_exit.assert_finished();
+    second_exit.assert_finished();
+    first_guard.close().await;
+    second_guard.close().await;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -128,6 +141,7 @@ enum CleanupEvent {
 }
 
 struct ExitGate {
+    signal: mpsc::Receiver<Signal>,
     entered: oneshot::Receiver<()>,
     release: mpsc::Sender<()>,
     events: Arc<Mutex<Vec<CleanupEvent>>>,
@@ -165,6 +179,7 @@ impl ExitGate {
 }
 
 fn blocked_reap() -> (Unimock, ExitGate) {
+    let (record_signal, signal) = mpsc::channel();
     let (record_entered, entered) = oneshot::channel();
     let (release, wait_for_exit) = mpsc::channel();
     let record_entered = Mutex::new(Some(record_entered));
@@ -176,7 +191,11 @@ fn blocked_reap() -> (Unimock, ExitGate) {
         MockLeader
             .each_call(matching!())
             .returns(LeaderState::Running),
-        MockSignal.next_call(matching!(&Signal::KILL)).returns(()),
+        MockSignal
+            .next_call(matching!(&Signal::KILL))
+            .answers_arc(Arc::new(move |_, signal| {
+                let _ = record_signal.send(signal);
+            })),
         MockReap
             .next_call(matching!(_))
             .answers_arc(Arc::new(move |_, _| {
@@ -199,6 +218,7 @@ fn blocked_reap() -> (Unimock, ExitGate) {
     (
         platform,
         ExitGate {
+            signal,
             entered,
             release,
             events,

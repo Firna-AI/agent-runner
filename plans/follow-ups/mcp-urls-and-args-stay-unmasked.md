@@ -30,6 +30,7 @@
 - **Wider fix:** D. The backend then marks each secret, so no ordinary value becomes a masked value, and no credential depends on the field that holds it.
 - **Previous examples:** Commit `195eee3` added the eight-scalar rule for `env` and `headers` on 30 November 2026. [Accepted risks](../../docs/secrets.md#accepted-risks) accepts that a short approved-run secret also masks each unrelated copy of the same text.
 - **Related:**
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `## Agents` of `docs/turns-and-agents.md`, with the section that this item links, to a new page. The later of the two branches updates the link of the other.
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. B and C register more values, and the work of the matcher of that item grows with each registered value.
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. `Sanitizer::accept` keeps an entry when a reply ends with the start of any registered value, at `crates/runner-core/src/filter/streaming.rs:42` to `:53`. B and C register more values, so that leak grows with them.
   - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same code. Each value that B or C registers can also fail the identity check of `Shared::screen_turn`, which the malformed path of that item runs.

@@ -125,6 +125,19 @@ My calls of 2026-12-04, under the decision test, marked as my calls:
    `long-docs-pass-the-length-target.md` already plans one branch that
    splits the long docs. This change adds the turns doc and the new numbers
    to that item.
+10. **After a foreign reap, the runner sends no group signal.** My call of
+    2026-12-05, inside decision 207 A, from review finding 381. When a
+    waiter outside the runner reaps the leader first, the runner cannot
+    know that the group number still belongs to the agent. So it closes
+    the group signals without the final `SIGKILL`. The follow-up item
+    `host-reap-skips-final-group-signal.md` asks Cal for a host rule or
+    another signal path.
+11. **The force stop tries to remove the private files, and a failed
+    removal gives a warning.** My call of 2026-12-05, from review finding
+    380. The removal stops at its first error, as on `main`, so the docs no
+    longer promise the removal. The follow-up item
+    `private-folder-removal-stops-at-first-error.md` takes a removal that
+    repairs the folder and continues.
 
 The requirements that the tests protect, with the break that each catches:
 
@@ -186,9 +199,9 @@ Depends on: 2
 
 Depends on: 1, 2, 3
 
-- [ ] Run the targeted tests, each new asynchronous test 10 times, and the
+- [x] Run the targeted tests, each new asynchronous test 10 times, and the
       complete gate `cargo xtask check`.
-- [ ] Commit with Conventional Commits and push the branch.
+- [x] Commit with Conventional Commits and push the branch.
 - [ ] Review the complete local diff against `origin/main` with the
       `implementation-review` skill after the push. Report the findings,
       then apply the fix rule: fix the `fix now` findings, record follow-up

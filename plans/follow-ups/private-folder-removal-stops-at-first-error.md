@@ -1,0 +1,54 @@
+# Private folder removal stops at its first error
+
+- **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, finding 380. That branch applied the direct fix of the finding.
+- **Location:** `crates/runner-agents/src/process_platform.rs:111`, `UnixProcess::remove_files`, which calls `TempDir::close` at `:113` and logs the warning at `:116`. `crates/runner-agents/src/process_lifecycle.rs:196`, `ProcessGroup::finish`, which calls `remove_files` after the reap on each stop path. `crates/runner-agents/src/agent_processes.rs:22` to `:28`, the doc comment of `AgentProcesses::force_stop`. `docs/turns-and-agents.md:159` to `:160`, the rule that the runner removes the private files only after the exit, and `:161` to `:165`, the force stop bullet. `crates/runner-agents/src/codex/launch.rs:119`, where the Codex private process folder links to the shared Codex session folders. `crates/runner-agents/tests/fixtures/claude_hold.py` and `crates/runner-agents/tests/claude/process_stop.rs:90`, `force_stop_reaps_every_agent_and_removes_its_files`, for the test. `docs/turns-and-agents.md:161` to `:165`, the force stop bullet of "Agent programs and processes". `docs/credential-sidecar.md:215` to `:217`, the rule on the removal of each profile folder and login file. `crates/runner-agents/README.md:61` to `:86`, the paragraphs on the close, the drop, and the force stop. `crates/runner-cli/README.md:179` to `:183`, the example function `force_stop_agents`, and `:191` to `:201`, the paragraph on the force stop. `crates/runner-cli/src/lib.rs:14`, the re-export of `AgentProcesses`, for option E.
+- **Reason:** The removal also stops at its first error on `origin/main`, so it is not a defect of the branch that found it.
+
+- **Terms:**
+  - **Private process folder:** the folder `turns/process-*` in the storage folder of the runner, which holds the settings and the turn token of one agent process.
+  - **Storage folder:** the folder whose path is the path of the state file with `.agents` added, such as `runner-state.json.agents`.
+  - **Turn token:** the signed token of one turn, which the agent program sends to the gateway of the turn.
+  - **Stop path:** one of the three ways in which the runner ends an agent process: a close, a drop of an unfinished process, or a force stop.
+  - **Force stop:** `AgentProcesses::force_stop`, which a host program calls to send `SIGKILL` at once to the group of each agent process of a shared handle.
+- **Background:**
+  - On each stop path, the runner reaps the agent process, and then `ProcessGroup::finish` removes the private process folder through `UnixProcess::remove_files`.
+  - `remove_files` calls `TempDir::close` of the `tempfile` crate, which calls `std::fs::remove_dir_all`. That function stops at the first error other than "not found".
+  - After a failed removal, `remove_files` logs a `tracing` warning with the kind of the error. The stop path then counts its cleanup as done.
+  - On `origin/main`, the drop of the `TempDir` removed the folder in the same way and ignored the error.
+  - Agents run with the rights of the runner user, as `docs/turns-and-agents.md:146` to `:147` says. So an agent can make a folder without write permission in its private process folder.
+  - The Claude private process folder holds the turn token in `profile/credentials/turn.json`. For a ChatGPT sign-in, the Codex private process folder holds it in `auth.json`.
+  - `docs/credential-sidecar.md:215` to `:217` requires: "The runner removes each profile folder and login file when its agent process exits, also after Stop or a failed start."
+  - On 2026-12-05, the change that added the force stop also applied the direct fix, option A. The force stop now promises only that the runner tries to remove the files. A removal that fails gives a warning in the log. The force stop bullet of `docs/turns-and-agents.md`, both crate READMEs, and the doc comment of `force_stop` say so. This item keeps the letters B to E of the other options.
+  - The close and drop paragraphs of `crates/runner-agents/README.md:61` to `:74` still say that the driver removes the files, with no word on a removal that fails.
+  - Cal's process rule of 2026-12-05 sends a review finding that is not a defect in the branch's own changes to a follow-up item.
+- **Problem:** A nonempty folder without write permission makes the removal fail with `Permission denied`, and a check on 2026-12-05 reproduced it with a file that stayed. The removal stops at that error, so other files can also stay, the turn token file among them. The runner owns each folder that the agent made, so it could restore the permission and remove them.
+- **Impact if no action:** After a close, a drop, or a force stop, the turn token can stay on disk with only a warning in the log. The same leftover folder then blocks each later start of the runner, as `plans/follow-ups/startup-cleanup-failure-reports-settings-error.md` says.
+- **Root question:** How can each stop path remove the private files of an agent, and what does a force-stop caller learn when some stay?
+- **Options:**
+  - **B.** Give `force_stop` a typed cleanup result after all registered agent processes exit. The result keeps each removal failure through concurrent waits. Add a test of a failed removal. The removal itself still stops at its first error. Effort: Medium.
+  - **C.** B, and keep the work of each failed removal for a later attempt. One cleanup state serves the close, the drop, and the force stop. A stop path records a folder as removed only after a removal that succeeds. Effort: Large.
+  - **D.** Make the shared removal repair the folder and continue. Effort: Medium. D needs these parts:
+    - On a missing permission, give the owner read, write, and search permission on the folder that holds the entry. Then try again.
+    - Continue past each entry that still fails, so that each file that the runner can remove goes.
+    - Do not follow symbolic links. The Codex private process folder links `sessions` and `archived_sessions` to the shared Codex folders, at `crates/runner-agents/src/codex/launch.rs:119`.
+    - Keep the warning for a folder that still stays, and say so in each doc that states the removal.
+    - Add a force stop test in which `claude_hold.py` makes a nonempty folder without write permission in its private process folder. The folder must be gone after the call.
+  - **E.** D, and a typed cleanup result of `force_stop` for each removal that still fails after the repair. E adds a new public error type, which `runner-cli` re-exports next to `AgentProcesses`. Effort: Medium.
+- **Left out:**
+  - Change nothing, and keep the direct fix alone. It fails the goal, because the turn token can stay although the runner can remove it.
+  - A retry of the removal with no repair. The permission error stays, so the retry fails again.
+  - A force stop that waits until the removal succeeds. It can wait forever.
+  - A turn token that never touches the disk. It breaks `docs/credential-sidecar.md:197` to `:203`, which gives Claude the turn token in a private profile folder and not in its environment.
+- **Wider fix:** C, together with the repair of D. A shared cleanup state records a folder as removed only after a removal that succeeds. Without the repair, its later attempt fails again on the reproduced folder.
+- **Previous examples:** `Storage::prepare` at `crates/runner-agents/src/storage.rs:40` removes the `turns` folder at startup, at `:55`, with the same `std::fs::remove_dir_all`, so it also stops at its first error. `plans/follow-ups/startup-cleanup-failure-reports-settings-error.md` holds that case.
+- **Related:**
+  - `plans/follow-ups/linux-member-scan-misreads-some-processes.md`: same files. Both fixes add a mode to `crates/runner-agents/tests/fixtures/claude_hold.py` and a case to `crates/runner-agents/tests/claude/process_stop.rs`. The later of the two branches builds on the fixture of the other.
+  - `plans/follow-ups/startup-cleanup-failure-reports-settings-error.md`: same removal. Its option B uses the removal of option D here at startup, so that work waits for this item.
+  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: same code. When code outside the runner reaps the agent process first, the runner sends no final `SIGKILL`. It then removes the private process folder while a descendant can still write in it. A typed result of option B, C, or E here can also report such a group. The later of the two branches updates the force stop text of the other.
+  - `plans/follow-ups/force-stop-allows-later-agent-starts.md`: same function, `AgentProcesses::force_stop`. Options B, C, and E here change its result, and option A there changes what a later start gets. The later of the two branches updates the force stop text of the other.
+  - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A moves the removal in `ProcessGroup::finish` after a wait for each group member, and it adds a cleanup deadline to `AgentClose`. Option C here adds a cleanup state for the same stop paths. The later of the two branches builds on the cleanup result of the other.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, with the force stop bullet that this item cites, to a new page. The later of the two branches updates the references of the other.
+- **Recommendation:** D. It removes the folder on every stop path in the reproduced case, and it adds no public type. E best protects a host that needs a result for the rare failures that D cannot repair.
+- **Action:** fix after merge, apply D, because the removal also fails on `origin/main`, and Cal's process rule of 2026-12-05 sends such a problem to a follow-up item.

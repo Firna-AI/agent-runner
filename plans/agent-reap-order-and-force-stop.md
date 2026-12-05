@@ -66,7 +66,8 @@ My calls of 2026-12-04, under the decision test, marked as my calls:
    group has ended. One lock for each process holds an "open" mark. Each
    group signal takes the lock and checks the mark. The final signal closes
    the mark. The reap comes only after the mark is closed. Reason: then no
-   path, the force stop included, can signal after the reap.
+   path, the force stop included, can signal after the reap. After a reap
+   by a waiter outside the runner, design call 10 applies: no signal.
 3. **The new end condition of the 25 ms loop.** My call. The loop ends when
    the leader has exited and no member of the group, other than zombies,
    accepts signal 0. The exit check is `waitid` with `WEXITED`, `WNOWAIT`,
@@ -98,7 +99,9 @@ My calls of 2026-12-04, under the decision test, marked as my calls:
    - `AgentProcesses::force_stop(&self)`: an async function. It sends
      `SIGKILL` to the group of each live agent process of the handle at once.
      It returns after each of these agent processes has exited and been
-     reaped, and its private folder is removed. A second call does the same.
+     reaped, and after the runner has tried to remove its private folder.
+     Design call 11 of 2026-12-05 replaces "its private folder is removed".
+     A second call does the same.
      A dropped call keeps its kills, and the cleanup goes on.
    - `Driver::with_processes(self, processes: AgentProcesses) -> Self`: the
      driver starts its agent processes in that handle.
@@ -134,8 +137,8 @@ My calls of 2026-12-04, under the decision test, marked as my calls:
     another signal path.
 11. **The force stop tries to remove the private files, and a failed
     removal gives a warning.** My call of 2026-12-05, from review finding
-    380. The removal stops at its first error, as on `main`, so the docs no
-    longer promise the removal. The follow-up item
+    380. The removal stops at its first error, as on `main`, so the force
+    stop text of the docs no longer promises the removal. The follow-up item
     `private-folder-removal-stops-at-first-error.md` takes a removal that
     repairs the folder and continues.
 
@@ -145,14 +148,16 @@ The requirements that the tests protect, with the break that each catches:
   paths: the graceful close that ends early, the graceful close at the
   5-second deadline, the drop of an unfinished process, and the force stop.
   Break: the reap order on `main`.
-- Each stop path sends one final `SIGKILL` while the leader is unreaped.
-  Break: no final signal when the group ended after `SIGTERM`.
+- Each stop path sends one final `SIGKILL` while the leader is unreaped,
+  unless a waiter outside the runner reaped the leader first (design call
+  10). Break: no final signal when the group ended after `SIGTERM`.
 - The 25 ms loop ends when the leader has exited and only zombies stay.
   Break: the old end condition, which counts the zombie leader on Linux.
 - The private folder goes only after the leader has exited, also after a
   drop. Break: `Drop` on `main`.
-- The force stop kills every live agent group, and returns only after each
-  exit, reap, and folder removal. Break: a return before an exit.
+- The force stop kills every live agent group. It returns only after each
+  exit, each reap, and each removal attempt, and a folder that the runner
+  can remove is gone by then. Break: a return before an exit.
 - A host reaches the force stop through `Composition`. Break: a
   `with_agent_processes` that does not reach the driver.
 
@@ -202,7 +207,7 @@ Depends on: 1, 2, 3
 - [x] Run the targeted tests, each new asynchronous test 10 times, and the
       complete gate `cargo xtask check`.
 - [x] Commit with Conventional Commits and push the branch.
-- [ ] Review the complete local diff against `origin/main` with the
+- [x] Review the complete local diff against `origin/main` with the
       `implementation-review` skill after the push. Report the findings,
       then apply the fix rule: fix the `fix now` findings, record follow-up
       items under `plans/follow-ups/` for the rest, re-review once, and

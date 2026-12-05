@@ -195,13 +195,15 @@ The runner supports Linux first, and macOS for the core (Decision 8).
 | File reports, reads, diffs | Yes | Yes |
 | File watches | inotify | FSEvents |
 | Stats | cgroup v2, `/proc`, and `statvfs` | `sysctl` and `statvfs` |
+| Live processes in an agent's process group | Group signal and `/proc` | Group signal |
 | Listening ports | Yes | No |
 | Self-update | Yes | No |
 | Sidecar and receiver | Yes | Yes |
 
 - Windows is not a supported platform.
-- Platform traits hold the watches, the stats, and the port scan. Reason:
-  each later platform then needs one new implementation.
+- Platform traits hold the watches, the stats, the port scan, and the
+  check for live processes in an agent's process group. Reason: each
+  later platform then needs one new implementation.
 - On macOS, `ports.enabled` and `update.enabled` have no effect. The
   `hello` then announces neither feature.
 

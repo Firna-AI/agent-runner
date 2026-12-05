@@ -95,11 +95,11 @@ My calls of 2026-12-04, under the decision test, marked as my calls:
 6. **The public force stop.** My call, for the API that the brief asks for:
    - `runner_agents::AgentProcesses`: a cloneable handle for the agent
      processes of one or more drivers, with `Default`.
-   - `AgentProcesses::force_stop(&self)`: an async function. It refuses each
-     later agent start. It sends `SIGKILL` to the group of each live agent
-     process at once. It returns after each agent process of the handle has
-     exited and been reaped, and its private folder is removed. A second call
-     does the same. A dropped call keeps its kills, and the cleanup goes on.
+   - `AgentProcesses::force_stop(&self)`: an async function. It sends
+     `SIGKILL` to the group of each live agent process of the handle at once.
+     It returns after each of these agent processes has exited and been
+     reaped, and its private folder is removed. A second call does the same.
+     A dropped call keeps its kills, and the cleanup goes on.
    - `Driver::with_processes(self, processes: AgentProcesses) -> Self`: the
      driver starts its agent processes in that handle.
    - `runner_cli::Composition::with_agent_processes(self, processes:
@@ -107,10 +107,24 @@ My calls of 2026-12-04, under the decision test, marked as my calls:
      `runner-cli`, so a host needs no direct `runner-agents` dependency.
    Reason: `Composition` creates the driver inside `run`, and Mokly makes a
    new `Composition` after each early exit, so the host must own the handle.
-7. **A start after a force stop fails with `AgentError::Failed`.** My call.
-   No process starts. Reason: the force stop must reach every agent process
-   of the handle. The turn then fails with `agent_failed`, unless Stop or a
-   shutdown ended it.
+7. **A force stop refuses no later start.** My call of 2026-12-05, which
+   replaces my call of 2026-12-04 that refused each start after a force
+   stop with `AgentError::Failed`. Reason: Cal's process rule of 2026-12-05
+   (agents-panel decision 181 C) keeps each new rejection for Cal, and the
+   brief does not ask for one. The follow-up item
+   `force-stop-allows-later-agent-starts.md` keeps the question.
+8. **The protocol doc states the `SIGKILL` at once when no close runs.** My
+   call, from the docs work of Milestone 1, which asked whether this needs
+   the user. Reason: decision 207 A asks for a final group signal on every
+   stop path, and `Drop` on `main` already sends `SIGKILL` at once. So the
+   sentence states a covered requirement and changes no behaviour.
+9. **Two docs grow past the length target without a split.**
+   `docs/turns-and-agents.md` grows from 240 to 253 lines, and
+   `docs/architecture.md` from 258 to 260 lines. My call. Reason: the brief
+   keeps this change narrow, and the follow-up item
+   `long-docs-pass-the-length-target.md` already plans one branch that
+   splits the long docs. This change adds the turns doc and the new numbers
+   to that item.
 
 The requirements that the tests protect, with the break that each catches:
 
@@ -124,9 +138,8 @@ The requirements that the tests protect, with the break that each catches:
   Break: the old end condition, which counts the zombie leader on Linux.
 - The private folder goes only after the leader has exited, also after a
   drop. Break: `Drop` on `main`.
-- The force stop kills every live agent group, refuses later starts, and
-  returns only after each exit, reap, and folder removal. Break: a return
-  before an exit, or a start after the force stop.
+- The force stop kills every live agent group, and returns only after each
+  exit, reap, and folder removal. Break: a return before an exit.
 - A host reaches the force stop through `Composition`. Break: a
   `with_agent_processes` that does not reach the driver.
 
@@ -134,38 +147,38 @@ The requirements that the tests protect, with the break that each catches:
 
 Depends on: none
 
-- [ ] State the requirements and the decision in force in
+- [x] State the requirements and the decision in force in
       `docs/turns-and-agents.md`, under "Agent programs and processes": the
       final group signal of each stop, the reap after it with its reason, the
       removal of the private files after the exit, and the force stop of a
       host program.
-- [ ] Name the process group check among the platform traits of
+- [x] Name the process group check among the platform traits of
       `docs/architecture.md`, if the implementation adds one.
 
 ## Milestone 2: Reap order and force stop
 
 Depends on: none
 
-- [ ] Spawn through `std::process::Command`, and keep the leader unreaped
+- [x] Spawn through `std::process::Command`, and keep the leader unreaped
       until the final group signal on every stop path.
-- [ ] Add the end condition of the 25 ms loop behind a platform trait, with
+- [x] Add the end condition of the 25 ms loop behind a platform trait, with
       the Linux `/proc` check and the macOS signal check.
-- [ ] Remove the private process folder only after the exit and the reap,
+- [x] Remove the private process folder only after the exit and the reap,
       also on the drop path.
-- [ ] Add `AgentProcesses` with `force_stop`, `Driver::with_processes`, and
+- [x] Add `AgentProcesses` with `force_stop`, `Driver::with_processes`, and
       `Composition::with_agent_processes` with its re-export.
-- [ ] Unit tests of the reap order on each stop path, behind a mocked
+- [x] Unit tests of the reap order on each stop path, behind a mocked
       platform boundary, with the release-order method and no sleep.
-- [ ] Integration tests of the force stop with fixture processes, through
+- [x] Integration tests of the force stop with fixture processes, through
       `runner-agents` and through `Composition`.
-- [ ] Update the location lines of the follow-up item
+- [x] Update the location lines of the follow-up item
       `wait-for-escalated-agent-descendants.md` for the moved code.
 
 ## Milestone 3: READMEs
 
 Depends on: 2
 
-- [ ] Update `crates/runner-agents/README.md` and
+- [x] Update `crates/runner-agents/README.md` and
       `crates/runner-cli/README.md`: the force stop, the stop order, the
       embedding example, and Key Code.
 

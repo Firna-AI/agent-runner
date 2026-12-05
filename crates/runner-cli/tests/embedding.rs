@@ -5,13 +5,14 @@ mod support;
 use std::env;
 use std::fs;
 use std::future::Future;
+use std::io::{ErrorKind, Read};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use runner_cli::Composition;
+use runner_cli::{AgentProcesses, Composition};
 #[cfg(target_os = "linux")]
 use runner_core::protocol::handshake::{
     Capability, KnownCapability, PROTOCOL_VERSION, ProtocolVersion, Release,
@@ -27,7 +28,7 @@ use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
-use support::{ClaudeFixture, bounded, drain, run_turn};
+use support::{ClaudeFixture, bounded, drain, run_turn, start_turn};
 #[cfg(target_os = "linux")]
 use support::{read_hello, welcome_and_wait_ready};
 
@@ -85,6 +86,40 @@ async fn embedded_runner_uses_the_host_connector_and_helper_arguments() {
         "!'/opt/host/bin/host' 'agent' '--runner-helper' 'git-credential'",
     );
     assert_eq!(filter.text("fixture-turn-token").unwrap(), "[redacted]");
+}
+
+#[tokio::test]
+async fn embedded_runner_force_stop_ends_the_hosts_agent_process() {
+    let fixture = ClaudeFixture::new();
+    let listener = fixture.listen_for_held_turn();
+    let (connector, transport) = HostConnector::pair();
+    let processes = AgentProcesses::default();
+    let composition = Composition::new(
+        fixture.settings(),
+        connector,
+        HelperCommands::new("host".into()),
+    )
+    .with_agent_processes(processes.clone());
+
+    run_embedded(composition, &*transport, async {
+        start_turn(&*transport, "http://127.0.0.1:9/v1/git/credential").await;
+        let (witness, _) = listener.accept().await.unwrap();
+        let mut witness = witness.into_std().unwrap();
+        let mut byte = [0];
+        assert_eq!(
+            witness.read(&mut byte).map_err(|error| error.kind()),
+            Err(ErrorKind::WouldBlock)
+        );
+
+        processes.force_stop().await;
+
+        assert_eq!(
+            witness.read(&mut byte).map_err(|error| error.kind()),
+            Ok(0),
+            "the embedded runner's agent still holds its connection"
+        );
+    })
+    .await;
 }
 
 async fn run_embedded(

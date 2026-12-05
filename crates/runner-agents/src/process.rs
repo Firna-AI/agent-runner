@@ -1,95 +1,77 @@
 //! Newline-delimited provider traffic and shutdown of the process group.
 
+use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
 
 use runner_core::AgentError;
 use runner_core::protocol::json::repair_lone_surrogates;
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+use rustix::process::Pid;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::time::{sleep, timeout};
+use tokio::process::{ChildStdin, ChildStdout, Command};
 
+use crate::agent_processes::AgentProcesses;
+use crate::process_lifecycle::ProcessGuard;
+use crate::process_platform::UnixProcess;
 use crate::storage::Storage;
 
+/// Own the provider pipes and the cleanup guard for the agent process.
 pub(crate) struct Process {
-    child: Child,
-    group: Option<Pid>,
+    guard: ProcessGuard,
+    /// The newline-delimited provider stream.
     pub(crate) pipe: Pipe,
-    _directory: TempDir,
-    _storage: Arc<Storage>,
 }
 
+/// The agent's asynchronous stdin and stdout.
 pub(crate) struct Pipe {
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
 }
 
 impl Process {
+    /// Start a process whose leader can only be reaped through its guard.
     pub(crate) fn spawn(
-        mut command: Command,
+        command: Command,
         directory: TempDir,
         storage: Arc<Storage>,
+        processes: &AgentProcesses,
     ) -> Result<Self, AgentError> {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()
-            .or(Err(AgentError::Failed))?;
-        let group = child
-            .id()
-            .and_then(|value| i32::try_from(value).ok())
-            .and_then(Pid::from_raw);
+        let (mut child, guard) = processes.register(|| {
+            let child = command
+                .into_std()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .or(Err(AgentError::Failed))?;
+            let platform = UnixProcess::new(Pid::from_child(&child), directory, storage);
+            Ok((child, Box::new(platform)))
+        })?;
         let input = child.stdin.take().ok_or(AgentError::Failed)?;
         let output = child.stdout.take().ok_or(AgentError::Failed)?;
+        let input = ChildStdin::from_std(input).or(Err(AgentError::Failed))?;
+        let output = ChildStdout::from_std(output).or(Err(AgentError::Failed))?;
         Ok(Self {
-            child,
-            group,
+            guard,
             pipe: Pipe {
                 input,
                 output: BufReader::new(output).lines(),
             },
-            _directory: directory,
-            _storage: storage,
         })
     }
 
+    /// Close the group and wait for private process cleanup.
     pub(crate) async fn close(&mut self) {
-        let Some(group) = self.group else {
-            let _ = self.child.kill().await;
-            return;
-        };
-        let _ = kill_process_group(group, Signal::TERM);
-        let exited = async {
-            let _ = self.child.wait().await;
-            while test_kill_process_group(group).is_ok() {
-                sleep(Duration::from_millis(25)).await;
-            }
-        };
-        if timeout(Duration::from_secs(5), exited).await.is_err() {
-            let _ = kill_process_group(group, Signal::KILL);
-            let _ = self.child.wait().await;
-        }
-        self.group = None;
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        if let Some(group) = self.group {
-            let _ = kill_process_group(group, Signal::KILL);
-        }
+        self.guard.close().await;
     }
 }
 
 impl Pipe {
+    /// Send a JSON value followed by a newline.
     pub(crate) async fn send(&mut self, value: &impl Serialize) -> Result<(), AgentError> {
         let mut bytes = serde_json::to_vec(value).or(Err(AgentError::Failed))?;
         bytes.push(b'\n');
@@ -99,6 +81,7 @@ impl Pipe {
             .or(Err(AgentError::Failed))
     }
 
+    /// Read the next nonempty JSON line from the provider.
     pub(crate) async fn read<T: DeserializeOwned>(&mut self) -> Result<T, AgentError> {
         read_json_line(&mut self.output).await
     }

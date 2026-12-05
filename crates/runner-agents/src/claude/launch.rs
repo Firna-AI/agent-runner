@@ -12,6 +12,7 @@ use runner_core::{AgentError, AgentSession, AgentStart, Conversation};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+use crate::agent_processes::AgentProcesses;
 use crate::environment;
 #[cfg(feature = "live")]
 use crate::measure;
@@ -23,10 +24,12 @@ use crate::storage::{self, Storage};
 
 use super::session::Claude;
 
+/// Start a Claude turn with the driver's process handle.
 pub(crate) async fn start(
     program: &Program,
     directory: &Path,
     storage: Arc<Storage>,
+    processes: &AgentProcesses,
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
     let gateway = parse_gateway_url(&request.credential.gateway_url).ok_or(AgentError::Failed)?;
@@ -82,17 +85,19 @@ pub(crate) async fn start(
         command.arg("--add-dir").arg(directory);
     }
     environment::record_agent_environment(&mut command, &request.runner_mcp)?;
-    let process = Process::spawn(command, files, storage)?;
+    let process = Process::spawn(command, files, storage, processes)?;
     let (opening, credential) = Opening::for_turn(request);
     let provider = Claude::new(opening, credential.login_kind);
     Ok(Session::launch(process, Box::new(provider)))
 }
 
 #[cfg(feature = "live")]
+/// Start a Claude measurement with its own process handle.
 pub(crate) async fn start_measurement(
     program: &Program,
     directory: &Path,
     storage: Arc<Storage>,
+    processes: &AgentProcesses,
     opening: Opening,
     kind: LoginKind,
     login: SensitiveString,
@@ -107,7 +112,7 @@ pub(crate) async fn start_measurement(
     };
     let login_pipe = measure::login_pipe(&mut command, variable)?;
     let files = storage.temporary()?;
-    let mut process = Process::spawn(command, files, storage)?;
+    let mut process = Process::spawn(command, files, storage, processes)?;
     if let Err(error) = measure::write_login(login_pipe, login).await {
         process.close().await;
         return Err(error);

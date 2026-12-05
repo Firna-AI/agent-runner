@@ -8,6 +8,8 @@ and Codex. Embed it in a runner that has the agent programs installed.
 - Discover supported programs and start one process per runner turn.
 - Deliver instructions, messages, app notes, and MCP settings.
 - Keep gateway credentials private and remove them after process exit.
+- Stop each agent process with its process group, and let a host stop all
+  agent processes at once.
 - Translate provider replies, tool updates, and subagent runs to core events.
 
 ## What This Crate Does
@@ -56,6 +58,32 @@ Claude reports messages still waiting in its queue, and Codex returns
 discarded inputs for the core to send again. Closing a session returns its
 queued events in order and identifies any accepted inputs still unconsumed.
 
+Each agent process runs in its own process group. To close an agent
+process, the driver sends `SIGTERM` to its group. It waits up to 5 seconds
+for each process of the group to exit. A zombie counts as exited. Then it
+always sends `SIGKILL` to the group. After this last signal, it waits for
+the agent process to exit, with no deadline. It does not wait for the
+other processes of the group. Then it reaps the agent process and removes
+its temporary process files. The
+[agent process requirements](../../docs/turns-and-agents.md#agent-programs-and-processes)
+give the reasons for this order.
+
+When the close cannot run to its end, for example when the Tokio runtime
+shuts down, the driver sends `SIGKILL` to the group at once. A separate
+thread then waits for the agent process, reaps it, and removes its
+temporary process files.
+
+A host program can end every agent process at once. It creates one
+`AgentProcesses` and gives a clone to each driver through
+`Driver::with_processes`. The host calls `force_stop` on the handle. The
+call sends `SIGKILL` at once to the group of each agent process that the
+handle holds when the call runs. It returns after each of these agent
+processes has exited. By then, the driver has reaped each one and removed
+its temporary process files. The call has no deadline of its own. A host
+that needs one wraps the call in its own timeout. A dropped call keeps its
+kills, and the cleanup goes on. Without `with_processes`, a driver keeps a
+private handle, so no host can force its stop.
+
 ## Quick Start
 
 ```bash
@@ -64,7 +92,10 @@ cargo test --locked -p runner-agents
 ```
 
 Assign `Arc::new(Driver::discover(&settings).await?)` to
-`runner_core::Services::driver` before constructing the runtime. The
+`runner_core::Services::driver` before constructing the runtime. To let
+the host force the stop of the agent processes, call
+`.with_processes(processes.clone())` on the driver before `Arc::new`.
+Here `processes` is an `AgentProcesses` that the host keeps. The
 [`runner-cli` library](../runner-cli/README.md#embed-the-runner) does
 this for a host program.
 
@@ -109,13 +140,23 @@ cargo test --locked -p runner-agents --features live -- --ignored
 
 - [Driver](src/driver.rs) defines the public pins `CLAUDE_VERSION` and
   `CODEX_VERSION`, checks them, and selects the program.
+- [Agent processes](src/agent_processes.rs) defines `AgentProcesses`, the
+  shared handle that `Driver::with_processes` takes, and its `force_stop`.
 - [Claude](src/claude/) handles stream-json and the Claude profile.
 - [Codex](src/codex/) handles App Server traffic, logins, and thread forks.
 - [Session](src/session.rs) serializes provider I/O and closes the process.
+- [Process lifecycle](src/process_lifecycle.rs) orders the group signals,
+  the reap of the agent process, and the removal of its files on each stop
+  path.
+- [Process platform](src/process_platform.rs) signals the group, reaps the
+  agent process, removes its files, and checks the group for live
+  processes on each platform.
 
 ### Related Docs
 
 - [Architecture](../../docs/architecture.md#crates)
+- [Platforms](../../docs/architecture.md#platforms)
 - [Turns and agents](../../docs/turns-and-agents.md)
+- [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes)
 - [Credential sidecar](../../docs/credential-sidecar.md#the-runner-side)
 - [Optional reports](../../docs/optional-reports.md#org-skills)

@@ -1,5 +1,7 @@
 //! Claude process framing, profile isolation, and reply assembly.
 
+#[path = "claude/process_stop.rs"]
+mod process_stop;
 mod support;
 
 use std::fs;

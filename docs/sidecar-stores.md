@@ -134,6 +134,11 @@ it for turns.
   `refresh_token_reused`, or `refresh_token_invalidated`. The first is
   the code of RFC 6749 for a bad grant. The providers use the others for
   a bad refresh token. GitHub sends `bad_refresh_token` with HTTP 200.
+- To find an error code, the gateway reads at most 64 KiB of the body of
+  an answer that is not 2xx. A longer body holds no error code for this
+  rule. Reason: the gateway reads the body while it holds the rotation
+  right. A 2xx answer has no such limit. Reason: a limit there could
+  refuse a usable grant.
 - A failed connection, a timeout, HTTP 429, and HTTP 5xx are never a bad
   grant. Each other answer is not a bad grant, for example HTTP 400 with
   `invalid_request`, or HTTP 403 with no OAuth error code. Reason: the

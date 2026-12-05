@@ -61,6 +61,7 @@
 - **Previous examples:** None found in this repository. Upstream, tokio-rs/tracing issue 2874, open since 2024-02-08, reports a close case. A `Dispatch` exists but is not installed yet, and an event caches `never`. The event stays silent after `with_default` installs the `Dispatch`.
 - **Related:**
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: linked cause. Gateway jobs run without the subscriber of the request, so a job is a likely first warning on a thread without a subscriber. That item carries the request context into jobs. This item stops a stale `never`. The fixes do not conflict.
+  - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: linked cause. Its option A captures warnings in the integration tests, and the bug here can mute such a capture when another thread logs first.
   - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same code. Its fix moves the warning `Warning::LoginRefreshFailed`, which goes through `Warning::log`. C changes only the inside of `Warning::log`, so the fixes do not conflict.
   - `plans/follow-ups/record-live-usage-fixtures.md`: same code. Both items use `MeteredGateway::start` in `crates/runner-sidecar/tests/support/usage.rs`. C adds a test binary that includes that support module, and that task adds tests to the `gateway_tests` binary. The two items do not conflict.
 - **Recommendation:** C. It is the smallest change in the one shared helper, it works with tracing-core 0.1.36, and its test proves the bug in a fresh process.

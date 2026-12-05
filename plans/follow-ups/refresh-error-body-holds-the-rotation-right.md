@@ -1,0 +1,37 @@
+# Stalled refresh error bodies hold the rotation right
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-05, from branch `calummoore/agents-panel-m6-fixed-token-logins-and-3inc`, review finding 424 of round 1.
+- **Location:** `crates/runner-sidecar/src/oauth/provider.rs:127`, the 30-second timeout of the refresh request, and `:146`, the read of the body of a failed answer. `crates/runner-sidecar/src/oauth/grant_error.rs:8`, `bad_grant_from_error_body`, with its read loop at `:16`. `crates/runner-sidecar/src/oauth/rotation.rs:121`, the per-login lock, `:164`, where `rotate` takes the store's rotation right, and `:188`, where it calls the exchange. `docs/sidecar-stores.md`, "Login refusals", which says that the answer does not wait for the report.
+- **Reason:** The delay needs a token endpoint that sends error headers and then stalls its body, and the fix stays inside the gateway with no API change.
+
+- **Terms:**
+  - **Rotation right:** the lock that the login store gives one gateway at a time to refresh one login. The gateway also keeps a per-login lock of its own.
+  - **Bad grant:** a refresh answer that shows that the refresh token is invalid, expired, or revoked: HTTP 401, or an OAuth error code `invalid_grant`, `bad_refresh_token`, `refresh_token_expired`, `refresh_token_reused`, or `refresh_token_invalidated`, in an answer that is not 429 or 5xx. A bad grant gives a refusal report to the login store.
+- **Background:**
+  - On `main` before the fixed-token change of 2026-12-04, a failed answer of the token endpoint ended the refresh as soon as its headers arrived.
+  - Now a failed answer other than 401, 429, and 5xx goes to `bad_grant_from_error_body`, which reads up to 64 KiB of the body to find an OAuth error code. That read has no time limit of its own. Only the 30-second timeout of the whole request ends a stalled body. reqwest 0.13.5 applies that timeout until the body has finished, and the shared client in `crates/runner-sidecar/src/http.rs` sets no read timeout.
+  - `rotate` holds the store's rotation right and the gateway's per-login lock during the exchange. Each request of the login waits for that per-login lock, also a fixed token. The renewal loop waits too, because its `join_all` waits for the slowest renewal.
+  - The request answers HTTP 403 `login_unavailable` whatever the body shows. So the failure is known when the headers arrive. Only the report depends on the body.
+- **Problem:** A token endpoint that sends HTTP 400 or 403 headers and then stalls its body makes the request wait up to 30 seconds for a known failure, while the gateway holds the rotation right. No test sends error headers and then stalls the body, and nobody ran the case. A read of the code shows it.
+- **Impact if no action:** The agent waits up to 30 seconds for a known failure, and the other requests of the login wait too.
+- **Root question:** How can a failed refresh answer its request and free the rotation right when its status arrives, while a bad grant in the error body still gets reported?
+- **Options:**
+  - **A.** Give the error body a shorter deadline, for example 5 seconds. It shortens the wait, and a valid bad grant that arrives later loses its report. Effort: Small.
+  - **B.** Return the known failure and release both locks when the headers arrive. Classify the body in a background task on the gateway task tracker, under the existing 30-second deadline and the 64 KiB limit, and send the report from there. The reads of failed answers of one login can then overlap, each bounded by 64 KiB and 30 seconds. B keeps the rule of "Refresh" in `docs/sidecar-stores.md` that each login has one refresh at a time: the exchange ends when the headers arrive, and a failed answer brings no tokens to save. B changes the reason of the 64 KiB rule in "Login refusals", which says that the gateway reads the body while it holds the rotation right, so B rewrites that reason to the bound on memory. Effort: Medium.
+- **Left out:**
+  - Dropping all error bodies, because it breaks the bad-grant rule of "Login refusals".
+  - A report from the status of each 400 or 403 alone, because it would report a WAF page or a request-format error and mark a working login.
+  - An idle limit between body chunks, because it is option A with another timer.
+- **Wider fix:** B. The answer and the rotation right stop waiting for evidence, whatever the size or speed of the body.
+- **Previous examples:** None found. Commit `3f95c1f` is a precedent for option B, not an earlier case: it moved the read of a model answer that the agent left onto the gateway task tracker.
+- **Related:**
+  - `plans/follow-ups/refusal-report-can-name-a-replaced-login.md`: same code. B sends the report later, so the race of that item grows. B does not wait for the answer of that item. When that item later chooses its option A or B, its change also makes the background task of B carry the comparison value.
+  - `plans/follow-ups/fixed-tokens-wait-on-oauth-rotation.md`: same code, the per-login lock that a slow exchange holds.
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. B adds one more gateway job, which also loses the request log context until that item is fixed.
+  - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same cause. A slow exchange of one login delays the renewal of the others. B removes the stalled error body as a cause. A slow successful exchange or a slow store still delays the batch.
+  - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: the regression test of B, a 400 answer whose body waits on a gate, uses the store fixture that item picks.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. B changes the 64 KiB rule in "Login refusals" of `docs/sidecar-stores.md`, which option A there can move to a new page. The later of the two branches updates the other.
+- **Recommendation:** B. It gives back the timing of `main` for the answer and the rotation right, and it keeps each report.
+- **Action:** fix after merge, apply B, because it is a rare product bug of Medium severity, and the fix needs no API change.

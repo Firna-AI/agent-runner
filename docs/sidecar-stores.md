@@ -134,6 +134,10 @@ it for turns.
   `refresh_token_reused`, or `refresh_token_invalidated`. The first is
   the code of RFC 6749 for a bad grant. The providers use the others for
   a bad refresh token. GitHub sends `bad_refresh_token` with HTTP 200.
+- A 2xx answer that holds a usable grant or a new refresh token is never
+  a bad grant, also when it holds one of these codes. The gateway uses
+  the grant or saves the token, as [Refresh](#refresh) says. Reason: the
+  saved token can still work.
 - To find an error code, the gateway reads at most 64 KiB of the body of
   an answer that is not 2xx. A longer body holds no error code for this
   rule. Reason: the gateway reads the body while it holds the rotation
@@ -152,9 +156,8 @@ it for turns.
 - The gateway sends each report in the background. The answer does not
   wait for the report. A report that has started runs to its end, also
   when its request ends first.
-- A report changes no answer. For example, the 401 of an API key passes
-  on to the agent. When a report fails, the gateway logs a warning with
-  no login detail.
+- A report changes no answer. When a report fails, the gateway logs a
+  warning with no login detail.
 
 ## Turn revocation
 

@@ -7,8 +7,10 @@ use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use runner_protocol::credentials::LoginKind;
+use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
 use runner_sidecar::logins::{LoginId, LoginRefusal};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::assert_error;
@@ -88,6 +90,68 @@ async fn model_refresh_reports_only_bad_grants_from_the_token_endpoint() {
     for (case, status, body, refused) in cases {
         let answer = (StatusCode::from_u16(status).unwrap(), body).into_response();
         assert_model_refresh_failure(case, answer, false, refused).await;
+    }
+}
+
+#[tokio::test]
+async fn a_successful_refresh_answer_preserves_tokens_alongside_a_bad_grant_code() {
+    let cases = [
+        (
+            "usable grant",
+            r#"{"access_token":"fresh-access","refresh_token":"fresh-refresh","expires_in":3600,"error":"invalid_grant"}"#,
+            StatusCode::OK,
+            "Bearer fresh-access",
+            "fresh-access",
+            "fresh-refresh",
+        ),
+        (
+            "rotation only",
+            r#"{"refresh_token":"rotated-refresh","error":"invalid_grant"}"#,
+            StatusCode::FORBIDDEN,
+            "login_unavailable",
+            "old-access",
+            "rotated-refresh",
+        ),
+    ];
+    for (case, body, status, expected_body, access, refresh) in cases {
+        let (upstream, _calls) = provider(body.into_response(), StatusCode::OK).await;
+        let logins = Arc::new(MemoryLogins::default());
+        logins.insert(oauth_login(&upstream, 0));
+        let gateway = embedded(logins.clone(), Arc::new(MemoryRevocations::default()));
+        let sidecar = Server::start(gateway.router()).await;
+        let turn = turn(Agent::Claude, LoginKind::Token, "tokens-with-error-code");
+        let answer = claude_request(&client(), &sidecar, &turn)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), status, "{case}: model response status");
+        let reply = if status == StatusCode::OK {
+            answer.text().await.unwrap()
+        } else {
+            let reply: Value = answer.json().await.unwrap();
+            reply["error"]["code"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(reply, expected_body, "{case}: model response body");
+        sidecar.stop().await;
+        gateway.finish().await;
+
+        let saved = logins.saved_tokens();
+        assert_eq!(
+            saved.access_token,
+            SensitiveString::new(access),
+            "{case}: saved access token"
+        );
+        assert_eq!(
+            saved.refresh_token,
+            SensitiveString::new(refresh),
+            "{case}: saved refresh token"
+        );
+        assert_eq!(
+            saved.expires_at.as_millis() == 0,
+            status == StatusCode::FORBIDDEN,
+            "{case}: zero expiry"
+        );
+        logins.assert_refusals(&[], case);
     }
 }
 

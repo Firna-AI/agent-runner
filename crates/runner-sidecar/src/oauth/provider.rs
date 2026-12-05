@@ -150,12 +150,16 @@ impl Refresh for HttpRefresh {
             });
         }
         let body = response.bytes().await.or(Err(RefreshError::Unavailable))?;
-        if bad_grant(&body) {
-            return Err(RefreshError::Refused);
+        if let Ok(reply) = serde_json::from_slice::<GrantResponse>(&body)
+            && let Ok(tokens) = reply.tokens(&request.format, previous, self.1.now())
+        {
+            return Ok(tokens);
         }
-        let reply: GrantResponse =
-            serde_json::from_slice(&body).or(Err(RefreshError::Unavailable))?;
-        reply.tokens(&request.format, previous, self.1.now())
+        Err(if bad_grant(&body) {
+            RefreshError::Refused
+        } else {
+            RefreshError::Unavailable
+        })
     }
 }
 

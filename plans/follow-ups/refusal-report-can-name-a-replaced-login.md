@@ -34,6 +34,7 @@
 - **Wider fix:** B, in code. C prevents the class by contract for each message that names a login ID, but the gateway cannot enforce it.
 - **Previous examples:** Commit `c5d56f8` made rotation saves compare the expected tokens before they write, for the same kind of race between a store write and an older request.
 - **Related:**
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same code. It describes the block at `crates/runner-sidecar/src/proxy.rs:90`, where the 401 of a fixed token gets HTTP 403 before the encoding check. The fixes do not conflict.
   - `plans/follow-ups/fixed-tokens-wait-on-oauth-rotation.md`: same cause, an in-place replace under the same login ID. Option B here, a store-issued revision, also serves its option C.
   - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: work that waits for the answer. Its fix sends a `RefreshRefused` report after the gateway frees the rotation right, so the window of this race grows. Under option A or B here, its background task must carry the comparison value.
   - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: same code. Option A here changes the report recorder of `MemoryLogins` that its options move.

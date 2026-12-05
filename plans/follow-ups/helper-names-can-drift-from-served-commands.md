@@ -32,6 +32,7 @@
 - **Wider fix:** B. It is structural for each host program that calls the dispatch with the value that it gives the runner: one value registers and serves the helpers, so the two cannot differ.
 - **Previous examples:** `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`, added on 2026-12-01, is an earlier case. `runner-core` leaves the gateway route rule to each embedder, and only the tests of the binary and the sidecar check that rule.
 - **Related:**
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same file, `docs/credential-sidecar.md`, but its section "Gateway routes", not "GitHub credentials". The fixes do not conflict.
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: a similar cause. The binary applies a rule that the libraries leave to each embedder, and only the binary's tests cover it.
   - `plans/follow-ups/library-signal-function-changes-process-handling.md`: same files. Both items change `crates/runner-cli/src/lib.rs` and the text of `crates/runner-cli/README.md` that describes the public API of the library. One branch can apply both answers.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its option A moves `## GitHub credentials` of `docs/credential-sidecar.md` and `## Terms` of `docs/architecture.md`, so a branch that applies it updates the two links of **Background** here.

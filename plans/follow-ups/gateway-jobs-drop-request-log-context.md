@@ -61,6 +61,7 @@
   - Commit `2b43ab6` of 2026-12-02 moved that warning back into the poll, through `Report::finish`.
   - Commit `4c49d16` of 2026-12-02 kept the runtime handle of the request handler in `MeteredBody`. A body that ends or drops outside the runtime then still reports its usage on the tracker.
 - **Related:**
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same code. Its option B changes `Proxy::answer`, which holds the usage-sink check at `crates/runner-sidecar/src/proxy.rs:159` to `:162`. The fixes do not conflict.
   - `plans/follow-ups/shared-warning-callsite-caches-never.md`: linked cause and same code. A job runs without the subscriber of the request, so a job is a likely first warning on a thread without a subscriber. With only thread-scoped subscribers, that first warning can mute all ten gateway warnings until that item is fixed. The fixes do not conflict.
   - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same code. Both items can change `OAuth::select` in `crates/runner-sidecar/src/oauth/rotation.rs`. Idle renewal calls `OAuth::select`, so under D a rotation that renewal starts takes the context of the renewal loop. The fixes do not conflict.
   - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: same code. Its fix adds one more gateway job, the classification of a failed refresh body, which then also needs the context under D.

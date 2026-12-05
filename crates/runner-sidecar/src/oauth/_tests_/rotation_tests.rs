@@ -12,11 +12,11 @@ use unimock::{MockFn as _, Unimock, matching};
 use crate::clock::ClockMock;
 use crate::jobs::Jobs;
 use crate::logins::{
-    LoginId, LoginStore, LoginStoreError, LoginStoreMock, ModelCredential, ModelLogin, TokenLock,
-    TokenLockMock, Tokens,
+    LoginId, LoginRefusal, LoginStore, LoginStoreError, LoginStoreMock, ModelCredential,
+    ModelLogin, TokenLock, TokenLockMock, Tokens,
 };
 
-use super::provider::RefreshMock;
+use super::provider::{RefreshError, RefreshMock};
 use super::{OAuth, SelectError};
 
 #[tokio::test(start_paused = true)]
@@ -112,6 +112,63 @@ async fn canceling_the_request_keeps_the_rotation_job_alive() {
         usable.oauth_tokens().unwrap().access_token,
         SensitiveString::new("fresh-access")
     );
+}
+
+#[tokio::test]
+async fn canceling_the_request_still_reports_a_refused_refresh() {
+    let observed = login("previous-access", "previous-refresh", 0);
+    let lock: Box<dyn TokenLock> = Box::new(Unimock::new(()));
+    let reports = Arc::new(Mutex::new(Vec::new()));
+    let store = Unimock::new((
+        LoginStoreMock::lock_tokens
+            .some_call(matching!((LoginId::Model(id)) if id == "test-login"))
+            .returns(Ok(lock))
+            .once(),
+        LoginStoreMock::model_login
+            .each_call(matching!("test-login"))
+            .returns(Ok(Some(observed.clone()))),
+        LoginStoreMock::login_refused
+            .each_call(matching!(_, _))
+            .answers_arc({
+                let reports = reports.clone();
+                Arc::new(move |_, id, refusal| {
+                    reports.lock().unwrap().push((id.clone(), refusal));
+                    Ok(())
+                })
+            }),
+    ));
+    let clock = Unimock::new(
+        ClockMock::now
+            .each_call(matching!())
+            .returns(Some(Timestamp::from_millis(1).unwrap())),
+    );
+    let provider = Unimock::new(
+        RefreshMock::refresh
+            .some_call(matching!(_, _))
+            .returns(Err(RefreshError::Refused))
+            .once(),
+    );
+    let jobs = Jobs::default();
+    let oauth = Arc::new(OAuth::new(
+        Arc::new(clock),
+        Arc::new(provider),
+        Arc::new(store),
+        jobs.clone(),
+    ));
+
+    {
+        let requester = oauth.model("test-login", &observed, false);
+        tokio::pin!(requester);
+        assert!(matches!(futures_util::poll!(&mut requester), Poll::Pending));
+    }
+    tokio::time::timeout(Duration::from_secs(10), jobs.finish())
+        .await
+        .expect("finish did not drain the canceled request's refresh");
+
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 1, "reports after the requester dropped");
+    assert!(reports[0].0 == LoginId::Model("test-login".to_owned()));
+    assert_eq!(reports[0].1, LoginRefusal::RefreshRefused);
 }
 
 fn services(lock: Unimock, saved: Arc<Mutex<ModelLogin>>) -> (Arc<OAuth>, Jobs) {

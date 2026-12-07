@@ -132,6 +132,12 @@ store keeps the [guarantees of a store](../../docs/sidecar-stores.md#guarantees-
     the same request, after the gateway refreshed the `OAuth` login.
   - `RefreshRefused`: the token endpoint refused to refresh an `OAuth`
     login or a `GitHubLogin`, because its grant is bad.
+- The `id` of `login_refused` names the login that the refused request or
+  renewal read. A store that acts on the call gives a login a new ID when
+  it replaces the credential or the settings of the login. A
+  `TokenLock::save` keeps the ID.
+  [Login refusals](../../docs/sidecar-stores.md#login-refusals) gives the
+  reason.
 - `permits` and `revoke` get a `VerifiedToken`. Its `claims()` give the
   signed claims, with the `turn_id` and the `exp`. Its `digest()` gives
   the unpadded base64url SHA-256 digest of the token. Its `checked_at()`

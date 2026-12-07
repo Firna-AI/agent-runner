@@ -85,6 +85,20 @@ that needs one wraps the call in its own timeout. A dropped call keeps its
 kills, and the cleanup goes on. Without `with_processes`, a driver keeps a
 private handle, so no host can force its stop.
 
+After `force_stop` through any clone, every clone of the handle refuses
+each agent start. `Driver::start` then returns `AgentError::Failed`, also
+for an agent that the driver does not offer. So a driver that the host
+creates after a force stop needs a new `AgentProcesses`.
+
+A host program that embeds the driver keeps each child of the runner
+waitable. It does not ignore `SIGCHLD` or set `SA_NOCLDWAIT`. It waits
+only for its own children, and only by process ID. When the host or the
+kernel reaps an agent process before the last signal to its group, the
+driver logs a warning through `tracing`. It then sends no further signal
+to that group. The
+[agent process requirements](../../docs/turns-and-agents.md#agent-programs-and-processes)
+give the reason.
+
 ## Quick Start
 
 ```bash

@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, a problem outside the scope from the check of finding 380.
-- **Location:** `crates/runner-agents/src/storage.rs:40`, `Storage::prepare`, which removes the `turns` folder at `:55` and returns `AgentError::Failed` at `:58`. `crates/runner-agents/src/driver.rs:32`, `Driver::discover`, which opens the storage at `:52`. `crates/runner-cli/src/composition.rs:106`, where `Composition::run` maps each error of `Driver::discover` to `Error::Settings("agents")`. `docs/credential-sidecar.md:217` to `:219`, the rule on the removal at startup.
+- **Location:** `crates/runner-agents/src/storage.rs:40`, `Storage::prepare`, which removes the `turns` folder at `:55` and returns `AgentError::Failed` at `:58`. `crates/runner-agents/src/driver.rs:32`, `Driver::discover`, which opens the storage at `:52`. `crates/runner-cli/src/composition.rs:110`, where `Composition::run` maps each error of `Driver::discover` to `Error::Settings("agents")`. `docs/credential-sidecar.md:217` to `:219`, the rule on the removal at startup.
 - **Reason:** The startup removal is the same on `origin/main`, so the problem is outside the change of the branch that found it.
 
 - **Terms:**

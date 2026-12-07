@@ -12,7 +12,7 @@
 - **Background:**
   - `configured` writes `tests/fixtures/codex.py` as the program `codex` with `fixture`, which calls `fs::write` and then sets the mode `0700`. It then calls `Driver::discover` and asserts that the offers are one Codex offer at the pin `CODEX_VERSION`.
   - `Driver::discover` runs `Program::probe` for each program. `Program::probe` runs the program with `--version` under a limit of 5 seconds. It drops the program for any spawn error, a timeout, or a wrong version, and it keeps no reason.
-  - `Driver::start` returns `AgentError::Unavailable` when discovery dropped the program, at `driver.rs:82`, `:85`, and `:89`.
+  - `Driver::start` returns `AgentError::Unavailable` when discovery dropped the program, at `driver.rs:85`, `:88`, and `:92`.
   - The tests of one test binary run in parallel threads. Each test that calls `fixture` writes its own fixture program and starts processes.
   - Six `fixture` calls in `claude_long.rs`, `codex.rs`, `file_inputs.rs`, and `runner_mcp.rs` write `claude_long.py` or `codex.py` as a fixture program before they run it. These two checked-in fixtures have the Git mode `100644`.
   - Since 2026-12-05, `claude_turn.py` and `claude_hold.py` have the Git mode `100755`, and the tests of the `claude` test binary run them in place.

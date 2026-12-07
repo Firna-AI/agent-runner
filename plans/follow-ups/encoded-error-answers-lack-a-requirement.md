@@ -17,7 +17,7 @@
   - Two error answers do not reach that check. A 401 of a fixed token gets HTTP 403 with `login_unavailable` at `proxy.rs:94` to `:96`, as "Refresh" in `docs/sidecar-stores.md` says. A 401 of an OAuth login starts a refresh and is never passed on.
   - The ChatGPT account check also gets HTTP 502 when its answer has a content encoding. The gateway runs that check before each `POST /backend-api/codex/responses`, so that request gets the 502 too.
   - A metered 2xx answer with a content encoding still passes on, and its usage record is partial, as `docs/model-usage.md` says.
-- **Problem:** No requirement says that these encoded answers get HTTP 502 with `model_upstream_unavailable`, and no test covers it. `tests/gateway_tests.rs:157` tests only the refusal of an encoded Codex upload, and `tests/gateway/account_tests.rs:144` tests a reroute. A reader of "Gateway routes" cannot tell what the agent gets in these cases.
+- **Problem:** No requirement says that these encoded answers get HTTP 502 with `model_upstream_unavailable`, and no test covers it. `crates/runner-sidecar/tests/gateway_tests.rs:157` tests only the refusal of an encoded Codex upload, and `crates/runner-sidecar/tests/gateway/account_tests.rs:144` tests a reroute. A reader of "Gateway routes" cannot tell what the agent gets in these cases.
 - **Impact if no action:** A backend or an operator who meets the 502 cannot find its cause in the protocol docs. An upstream that ignores `Accept-Encoding: identity` is rare, so the gap costs little.
 - **Root question:** How does the protocol tell a reader what the agent gets for an upstream answer that the gateway cannot mask?
 - **Options:**
@@ -30,7 +30,6 @@
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Option A adds lines to "Gateway routes" of `docs/credential-sidecar.md`, which that item's split cites by line count. The later of the two branches updates the other.
   - `plans/follow-ups/record-live-usage-fixtures.md`: same cause and same code. That item relies on `Accept-Encoding: identity` at `headers.rs:140` to `:143` and on the account step at `proxy.rs:39` to `:60`, and it says that the usage reader cannot read an encoded answer. Option B here changes those facts.
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. It cites `proxy.rs:159` to `:162` in `Proxy::answer`, the function that option B changes. The fixes do not conflict.
-  - `plans/follow-ups/refusal-report-can-name-a-replaced-login.md`: same code. It cites the report at `proxy.rs:90`, in the block that sends the 401 of a fixed token around the encoding check. The fixes do not conflict.
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same section, "Gateway routes", in different paragraphs: its option D edits the route rule at `docs/credential-sidecar.md:131` to `:134`, and option A here edits near the masking rule at `:176` to `:177`. The fixes do not conflict.
   - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same file, but only its section "GitHub credentials". The fixes do not conflict.
 - **Recommendation:** A. It states behaviour that already exists, with its reason and a test, and changes no answer.

@@ -14,6 +14,7 @@
   - Now a failed answer other than 401, 429, and 5xx goes to `bad_grant_from_error_body`, which reads up to 64 KiB of the body to find an OAuth error code. That read has no time limit of its own. Only the 30-second timeout of the whole request ends a stalled body. reqwest 0.13.5 applies that timeout until the body has finished, and the shared client in `crates/runner-sidecar/src/http.rs` sets no read timeout.
   - `rotate` holds the store's rotation right and the gateway's per-login lock during the exchange. Each request of the login waits for that per-login lock, also a fixed token. The renewal loop waits too, because its `join_all` waits for the slowest renewal.
   - The request answers HTTP 403 `login_unavailable` whatever the body shows. So the failure is known when the headers arrive. Only the report depends on the body.
+  - On 2026-12-06 Cal chose a store rule, which "Login refusals" of `docs/sidecar-stores.md` now states. A login store that acts on refusal reports gives a login a new ID when it replaces the credential or the settings of the login. So a report that B sends later still never names a credential that replaced the refused one, and B needs no comparison value in the report.
 - **Problem:** A token endpoint that sends HTTP 400 or 403 headers and then stalls its body makes the request wait up to 30 seconds for a known failure, while the gateway holds the rotation right. No test sends error headers and then stalls the body, and nobody ran the case. A read of the code shows it.
 - **Impact if no action:** The agent waits up to 30 seconds for a known failure, and the other requests of the login wait too.
 - **Root question:** How can a failed refresh answer its request and free the rotation right when its status arrives, while a bad grant in the error body still gets reported?
@@ -27,11 +28,10 @@
 - **Wider fix:** B. The answer and the rotation right stop waiting for evidence, whatever the size or speed of the body.
 - **Previous examples:** None found. Commit `3f95c1f` is a precedent for option B, not an earlier case: it moved the read of a model answer that the agent left onto the gateway task tracker.
 - **Related:**
-  - `plans/follow-ups/refusal-report-can-name-a-replaced-login.md`: same code. B sends the report later, so the race of that item grows. B does not wait for the answer of that item. When that item later chooses its option A or B, its change also makes the background task of B carry the comparison value.
   - `plans/follow-ups/fixed-tokens-wait-on-oauth-rotation.md`: same code, the per-login lock that a slow exchange holds.
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. B adds one more gateway job, which also loses the request log context until that item is fixed.
   - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same cause. A slow exchange of one login delays the renewal of the others. B removes the stalled error body as a cause. A slow successful exchange or a slow store still delays the batch.
   - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: the regression test of B, a 400 answer whose body waits on a gate, uses the store fixture that item picks.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. B changes the 64 KiB rule in "Login refusals" of `docs/sidecar-stores.md`, which option A there can move to a new page. The later of the two branches updates the other.
-- **Recommendation:** B. It gives back the timing of `main` for the answer and the rotation right, and it keeps each report.
+- **Recommendation:** B. It gives back the timing of `main` before 2026-12-04 for the answer and the rotation right, and it keeps each report.
 - **Action:** fix after merge, apply B, because it is a rare product bug of Medium severity, and the fix needs no API change.

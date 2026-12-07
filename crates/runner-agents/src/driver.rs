@@ -79,6 +79,9 @@ impl AgentDriver for Driver {
     }
 
     async fn start(&self, request: AgentStart) -> Result<Box<dyn AgentSession>, AgentError> {
+        if self.processes.is_stopped() {
+            return Err(AgentError::Failed);
+        }
         let storage = self.storage.clone().ok_or(AgentError::Unavailable)?;
         match request.choice.agent {
             Agent::Claude => {

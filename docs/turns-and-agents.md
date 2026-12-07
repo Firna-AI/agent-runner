@@ -156,13 +156,32 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 - The runner reaps an agent process only after the last signal to its
   group. Reason: the reap frees the group number for a new group. A check
   of the group just before each signal leaves this race open.
+- A host program that embeds the runner keeps each child of the runner
+  waitable. It does not ignore `SIGCHLD` or set `SA_NOCLDWAIT`. It waits
+  only for its own children, and only by process ID. The rule covers every
+  child of the runner, not only the agent processes. Reason: without the
+  rule, the host or the kernel can reap an agent process before the last
+  signal to its group. That reap frees the group number.
+- When the runner finds such a reap, it logs a warning. It then sends no
+  further signal to the group of that process. So a process of that group
+  can stay as an orphan. Rejected alternative: a further signal to the
+  group while a check finds a live process in it. Reason: the group can
+  empty, and a new group can take its number, between the check and the
+  signal.
 - The runner removes the private files of an agent process, such as its
   turn token, only after the process has exited.
-- A host program can force the stop of all agent processes. A force stop
-  sends `SIGKILL` at once to the group of each agent process that runs. It
-  returns after each of these processes has exited and the runner has
-  tried to remove its private files. A removal that fails gives a warning
-  in the log of the runner.
+- A host program can force the stop of all agent processes through a
+  handle that it gives to the runner. A force stop sends `SIGKILL` at once
+  to the group of each agent process that runs. It returns after each of
+  these processes has exited and the runner has tried to remove its
+  private files. A removal that fails gives a warning in the log of the
+  runner.
+- After a force stop, the handle refuses each agent start. The turn of a
+  refused start fails with `agent_failed`, unless Stop or a shutdown ended
+  it. A host program that runs a new runner after a force stop gives it a
+  new handle. Rejected alternative: a rule that the host shuts down the
+  runner before the force stop. Reason: an agent start that is in progress
+  can still start its process after the force stop.
 - An agent process that fails or exits early fails its turn with
   `agent_failed`, unless Stop or a shutdown ended it.
 

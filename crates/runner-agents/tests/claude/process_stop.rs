@@ -3,7 +3,7 @@
 use std::fs;
 #[cfg(target_os = "linux")]
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::pin::pin;
 use std::time::Duration;
@@ -13,7 +13,7 @@ use std::time::Instant;
 use runner_agents::{AgentProcesses, Driver};
 use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::turns::Agent;
-use runner_core::{AgentDriver, AgentStart, Settings};
+use runner_core::{AgentDriver, AgentError, AgentStart, Settings};
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 use serde::Deserialize;
@@ -84,6 +84,23 @@ impl RunningAgent {
     fn pid(&self) -> Pid {
         Pid::from_raw(self.pid).unwrap()
     }
+}
+
+#[tokio::test]
+async fn an_agent_start_after_force_stop_fails_and_prepares_no_files() {
+    let fixture = HoldingAgent::new(false);
+    let processes = AgentProcesses::default();
+    let driver = bounded(Driver::discover(&fixture.settings))
+        .await
+        .unwrap()
+        .with_processes(processes.clone());
+    bounded(processes.force_stop()).await;
+    let before = paths_under(fixture.root.path());
+
+    let result = bounded(driver.start(fixture.request())).await;
+
+    assert_eq!(paths_under(fixture.root.path()), before);
+    assert_eq!(result.err(), Some(AgentError::Failed));
 }
 
 #[tokio::test]
@@ -177,4 +194,25 @@ async fn drive_paused<T>(work: impl Future<Output = T>) -> Option<T> {
         result = work => Some(result),
         () = async { while Instant::now() < deadline { yield_now().await; } } => None,
     }
+}
+
+fn paths_under(root: &Path) -> Vec<PathBuf> {
+    fn visit(path: &Path, paths: &mut Vec<PathBuf>) {
+        let mut entries = fs::read_dir(path)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect::<Vec<_>>();
+        entries.sort_by_key(std::fs::DirEntry::path);
+        for entry in entries {
+            let path = entry.path();
+            paths.push(path.clone());
+            if path.is_dir() {
+                visit(&path, paths);
+            }
+        }
+    }
+
+    let mut paths = Vec::new();
+    visit(root, &mut paths);
+    paths
 }

@@ -9,6 +9,14 @@ use crate::process_lifecycle::{ProcessGroup, ProcessGuard};
 use crate::process_platform::Platform;
 
 /// A shared handle for the agent processes of one or more drivers.
+///
+/// A host program that embeds the runner keeps each child of the runner
+/// waitable. It does not ignore `SIGCHLD`. It does not set `SA_NOCLDWAIT`. It
+/// waits only by process ID for its own children. A wait outside the runner can
+/// reap an agent process before its last group signal. The runner then logs a
+/// warning and sends that group no further signal. After a force stop, the
+/// handle refuses each later agent start. So a new runner after a force stop
+/// needs a new handle.
 #[derive(Clone, Default)]
 pub struct AgentProcesses(Arc<Mutex<Registry>>);
 
@@ -16,6 +24,7 @@ pub struct AgentProcesses(Arc<Mutex<Registry>>);
 #[derive(Default)]
 pub(crate) struct Registry {
     active: Vec<Arc<ProcessGroup>>,
+    stopped: bool,
 }
 
 impl AgentProcesses {
@@ -26,6 +35,9 @@ impl AgentProcesses {
     /// logs a `tracing` warning if removal fails. Each call kills and waits for
     /// the agent processes that are registered when it runs. Once sent, the
     /// kills and cleanup continue if the call is dropped.
+    /// After the call starts, the handle refuses each later agent start with
+    /// `AgentError::Failed`, so its turn fails with `agent_failed`, unless Stop
+    /// or a shutdown already ended it.
     pub async fn force_stop(&self) {
         ProcessGroup::stop_registered(&self.0).await;
     }
@@ -36,10 +48,18 @@ impl AgentProcesses {
         spawn: impl FnOnce() -> Result<(T, Box<dyn Platform>), AgentError>,
     ) -> Result<(T, ProcessGuard), AgentError> {
         let mut registry = self.lock();
+        if registry.stopped {
+            return Err(AgentError::Failed);
+        }
         let (value, platform) = spawn()?;
         let group = Arc::new(ProcessGroup::new(platform, Arc::downgrade(&self.0)));
         registry.active.push(group.clone());
         Ok((value, ProcessGuard::new(group)))
+    }
+
+    /// Report whether a force stop has marked this handle.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.lock().stopped
     }
 
     fn lock(&self) -> MutexGuard<'_, Registry> {
@@ -48,6 +68,11 @@ impl AgentProcesses {
 }
 
 impl Registry {
+    /// Mark the handle so that no later agent can register.
+    pub(crate) fn mark_stopped(&mut self) {
+        self.stopped = true;
+    }
+
     /// Take a snapshot of every active registration.
     pub(crate) fn snapshot(&self) -> Vec<Arc<ProcessGroup>> {
         self.active.clone()
@@ -66,3 +91,7 @@ impl fmt::Debug for AgentProcesses {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "_tests_/agent_processes_tests.rs"]
+mod agent_processes_tests;

@@ -1,7 +1,7 @@
 //! Shared registration and force stop for agent processes.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use runner_core::AgentError;
 
@@ -21,6 +21,10 @@ use crate::process_platform::Platform;
 pub struct AgentProcesses(Arc<Mutex<Registry>>);
 
 /// The processes that have yet to finish cleanup.
+///
+/// A mutable registry exists only while the handle lock is held. The `stop`
+/// and `admit` methods keep their steps in one lock scope. Each agent start
+/// then joins the snapshot of a force stop or is refused.
 #[derive(Default)]
 pub(crate) struct Registry {
     active: Vec<Arc<ProcessGroup>>,
@@ -48,13 +52,7 @@ impl AgentProcesses {
         spawn: impl FnOnce() -> Result<(T, Box<dyn Platform>), AgentError>,
     ) -> Result<(T, ProcessGuard), AgentError> {
         let mut registry = self.lock();
-        if registry.stopped {
-            return Err(AgentError::Failed);
-        }
-        let (value, platform) = spawn()?;
-        let group = Arc::new(ProcessGroup::new(platform, Arc::downgrade(&self.0)));
-        registry.active.push(group.clone());
-        Ok((value, ProcessGuard::new(group)))
+        registry.admit(spawn, Arc::downgrade(&self.0))
     }
 
     /// Report whether a force stop has marked this handle.
@@ -68,14 +66,25 @@ impl AgentProcesses {
 }
 
 impl Registry {
-    /// Mark the handle so that no later agent can register.
-    pub(crate) fn mark_stopped(&mut self) {
+    /// Mark the handle and take a snapshot of every active registration.
+    pub(crate) fn stop(&mut self) -> Vec<Arc<ProcessGroup>> {
         self.stopped = true;
+        self.active.clone()
     }
 
-    /// Take a snapshot of every active registration.
-    pub(crate) fn snapshot(&self) -> Vec<Arc<ProcessGroup>> {
-        self.active.clone()
+    /// Admit a process while the registry lock is held.
+    fn admit<T>(
+        &mut self,
+        spawn: impl FnOnce() -> Result<(T, Box<dyn Platform>), AgentError>,
+        weak_registry: Weak<Mutex<Registry>>,
+    ) -> Result<(T, ProcessGuard), AgentError> {
+        if self.stopped {
+            return Err(AgentError::Failed);
+        }
+        let (value, platform) = spawn()?;
+        let group = Arc::new(ProcessGroup::new(platform, weak_registry));
+        self.active.push(group.clone());
+        Ok((value, ProcessGuard::new(group)))
     }
 
     /// Release this registration after the reap and removal of the private files.

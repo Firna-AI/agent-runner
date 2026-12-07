@@ -77,8 +77,7 @@ impl ProcessGroup {
     pub(crate) fn stop_registered(registry: &Mutex<Registry>) -> impl Future<Output = ()> + use<> {
         let active = {
             let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
-            registry.mark_stopped();
-            registry.snapshot()
+            registry.stop()
         };
         for group in &active {
             group.kill();

@@ -13,6 +13,12 @@ use crate::process_platform::{LeaderState, Platform};
 
 const GRACE_PERIOD: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// Report a reap of the leader by code outside the runner before its last group signal.
+fn warn_foreign_reap() {
+    tracing::warn!(
+        "an agent process was reaped outside the runner, so its process group gets no further signal"
+    );
+}
 
 /// Start the reaper if the process owner drops before cleanup completes.
 pub(crate) struct ProcessGuard {
@@ -70,8 +76,8 @@ impl ProcessGroup {
     /// Release the registry lock before a reaper can run cleanup in place.
     pub(crate) fn stop_registered(registry: &Mutex<Registry>) -> impl Future<Output = ()> + use<> {
         let active = {
-            let registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
-            registry.snapshot()
+            let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
+            registry.stop()
         };
         for group in &active {
             group.kill();
@@ -111,6 +117,7 @@ impl ProcessGroup {
             return;
         };
         if platform.leader() == LeaderState::Reaped {
+            warn_foreign_reap();
             state.signals_open = false;
             return;
         }
@@ -132,6 +139,7 @@ impl ProcessGroup {
             LeaderState::Running => false,
             LeaderState::Exited => !platform.has_live_members(),
             LeaderState::Reaped => {
+                warn_foreign_reap();
                 state.signals_open = false;
                 true
             }
@@ -220,3 +228,7 @@ impl ProcessGroup {
 #[cfg(test)]
 #[path = "_tests_/process_lifecycle_tests.rs"]
 mod process_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "_tests_/tracing_capture.rs"]
+mod tracing_capture;

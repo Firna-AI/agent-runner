@@ -60,6 +60,10 @@ impl Composition {
     }
 
     /// Register the runner's agent processes with a host-provided force-stop handle.
+    /// The host keeps each child of the runner waitable. It does not ignore
+    /// `SIGCHLD` or set `SA_NOCLDWAIT`. It waits only by process ID for its own
+    /// children. See [`AgentProcesses`] for the full host rule. A runner after a
+    /// force stop needs a new handle.
     pub fn with_agent_processes(mut self, processes: AgentProcesses) -> Self {
         self.agent_processes = processes;
         self

@@ -31,7 +31,6 @@
 - **Wider fix:** D. Its wrap seam serves each test of a store callback.
 - **Previous examples:** Commit `9309580` of 2026-12-03 moved the metering tests from hand-written stores to the file stores, and added `Gateway::load_with_usage`.
 - **Related:**
-  - `plans/follow-ups/refusal-report-can-name-a-replaced-login.md`: same code. Its option A changes the report recorder, and its regression test needs a store that replaces a login during a request, so `MemoryLogins` keeps a recorder.
   - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: work that waits. The regression test of its fix needs a report that arrives after the answer and before `finish` returns. C and D support that.
   - `plans/follow-ups/fixed-tokens-wait-on-oauth-rotation.md`: same code. Its regression test needs the held save and the in-place replace of `MemoryLogins`.
   - `plans/follow-ups/shared-warning-callsite-caches-never.md`: linked cause. Option A here captures warnings in the integration tests, and the bug of that item can mute such a capture when another thread logs first.

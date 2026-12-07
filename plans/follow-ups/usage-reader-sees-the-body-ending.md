@@ -18,7 +18,7 @@
   - `Answer::finish` fills each other field of the record: the model, the token counts, `provider_usage`, `provider_tool_usage`, the service tier, the web searches, and `partial`. Only `partial` uses `ended`.
   - `docs/model-usage.md`, "Complete and partial answers", says at `:180` to `:182`: "An answer is complete when its final event, or its whole JSON value, arrived with its usage, and its body ended without an error."
   - On 2026-12-03 the user chose that a body failure after the final usage still gives a partial record. The doc rejects the other choice at `:183` to `:185`, because the record would then not show the failure.
-  - The same section says at `:200`: "A partial record holds the counts that the gateway could read." The "Usage sink" section of `crates/runner-sidecar/README.md` says of `partial` at line 171: "The fields then hold what the gateway could read."
+  - The same section says at `:200`: "A partial record holds the counts that the gateway could read." The "Usage sink" section of `crates/runner-sidecar/README.md` says of `partial` at line 200: "The fields then hold what the gateway could read."
   - Three tests check the existing fields after a body failure:
     - `forwards_an_upstream_error_and_reports_partial_usage_once` at `body_tests.rs:61`, from commit `dab30a8` of 2026-12-02. It compares the whole record of a Claude JSON answer.
     - `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `body_tests.rs:105`, from commit `2b43ab6` of 2026-12-02. It compares the whole record of a left Claude JSON answer.
@@ -46,5 +46,6 @@
 - **Previous examples:** Commit `2b43ab6` of 2026-12-02 added a failed-body test for the retained usage of a left answer. Commit `4db3fb2` of 2026-12-02 added a failed-body test for the Codex service tier and web searches. On 2026-12-03 the branch that found this item added `provider_tool_usage` to that test.
 - **Related:**
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Both items name `Report::finish` at `crates/runner-sidecar/src/usage/body.rs:151` and the tests in `body_tests.rs`. B adds one line to `Report::finish`. Option D of that item changes only how the body jobs spawn, and it adds tests to `body_tests.rs`. The fixes do not conflict.
+  - `plans/follow-ups/long-readmes-pass-300-lines.md`: same file. Its option A moves the "Usage sink" section of `crates/runner-sidecar/README.md`, which **Background** here cites by its line, to a new page. The later of the two branches updates the reference of the other.
 - **Recommendation:** B. Unlike C, it keeps the body ending out of the usage reader, so a change in `answer.rs` alone cannot make a field depend on it.
 - **Action:** fix after merge, apply B, because B reaches `body.rs` outside the diff, and the branch that found it had used both review fix rounds.

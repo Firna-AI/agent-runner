@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-04, from pull request #21 (the embedding change), review finding 214. It is the wider fix of that finding. It is blocked, because it removes a public function that the task of that change listed.
-- **Location:** `crates/runner-cli/src/process.rs:27`, `shutdown_signal`, with its doc comment above it, and `:1`, the module doc, which names the shutdown signals. `crates/runner-cli/src/lib.rs:12`, its export. `crates/runner-cli/src/main.rs:110` and `crates/runner-cli/src/measure.rs:103`, the two callers in the `agent-runner` binary. `crates/runner-cli/README.md:72` to `:78`, the text about `shutdown_signal()`. `crates/runner-cli/README.md:281` to `:283`, the Key Code entry "Library", which names `shutdown_signal`. `crates/runner-cli/README.md:291` to `:292`, the Key Code entry "Release and shutdown".
+- **Location:** `crates/runner-cli/src/process.rs:27`, `shutdown_signal`, with its doc comment above it, and `:1`, the module doc, which names the shutdown signals. `crates/runner-cli/src/lib.rs:12`, its export. `crates/runner-cli/src/main.rs:110` and `crates/runner-cli/src/measure.rs:103`, the two callers in the `agent-runner` binary. `crates/runner-cli/README.md:72` to `:78`, the text about `shutdown_signal()`. `crates/runner-cli/README.md:306` to `:308`, the Key Code entry "Library", which names `shutdown_signal`. `crates/runner-cli/README.md:316` to `:317`, the Key Code entry "Release and shutdown".
 - **Reason:** Cal answered "follow up" on 2026-12-04: the item waits for a later branch, and he did not choose an option yet. The task of 2026-12-04 listed "the shutdown signal" among the parts that a host program needs from the library.
 
 - **Terms:**
@@ -11,9 +11,10 @@
   - **Tokio signal handler:** the handler that Tokio installs for the whole process when a program first listens for a signal with `tokio::signal::unix::signal`. It stays for the life of the process, and Tokio drops a signal that no listener takes.
 - **Background:**
   - `runner_cli::shutdown_signal()` returns a shutdown future that ends on SIGINT or SIGTERM. The `agent-runner` binary uses it for `run` and `measure`.
-  - On `origin/main`, the function was the private `fn shutdown()` at `crates/runner-cli/src/main.rs:190`. The embedding change of 2026-12-04 moved it into the library and made it public.
+  - Before commit `0c440ee`, the function was the private `fn shutdown()` at `crates/runner-cli/src/main.rs:190`. The embedding change of 2026-12-04 moved it into the library and made it public.
   - On the same day, a review found that the README example of the library called the function inside a function that runs one runner. The direct fix of that day made the example take a shutdown future that the host owns. It also added a warning to the doc comment and the README.
   - A host program runs the runner with `Runner::run(shutdown)`, so it can stop each run from its own signal handling.
+  - The runner can also change the `SIGCHLD` handling of the process. On macOS, and on Linux when the pidfd call fails, Tokio 1.54.1, the locked version, installs its own `SIGCHLD` handler for the whole process. It does so at the first child that it starts, such as the version check of an agent program. That handler replaces a host setting that ignores `SIGCHLD`. Otherwise, on Linux, Tokio waits for each child through a pidfd and installs no handler. These facts come from a read of the source of Tokio and of `signal-hook-registry` 1.4.8, not from a run. On 2026-12-06 Cal chose a host rule, which "Embed the runner" of `crates/runner-cli/README.md` states: a host program does not ignore `SIGCHLD` or set `SA_NOCLDWAIT`.
 - **Problem:** After a host program calls `shutdown_signal()` and drops the future, the process no longer stops on SIGINT or SIGTERM by default, for the rest of its life. The library offers a function whose effect reaches the whole process, and only its doc comment and the README warn about it.
 - **Impact if no action:** A host program that calls the function for each run, or keeps working after a run, can ignore Ctrl+C or the stop request of a supervisor. Each host that adopts the function makes a later removal a breaking change.
 - **Root question:** How does a host program keep its own handling of SIGINT and SIGTERM for the whole life of its process, while it decides when each runner stops?
@@ -24,11 +25,11 @@
 - **Left out:**
   - Restoring the default handlers when a run ends. Tokio offers no way to do it, and it would break the other Tokio listeners of the process.
   - A shared listener behind the same function. After the last run it still takes each signal, so the host still misses it.
-- **Wider fix:** B. It is structural: the library then installs no signal handler, so no call into the library changes the signal handling of the process. C guards B.
+- **Wider fix:** B. It is structural: the library then installs no signal handler, so no call into the library changes the signal handling of the process. C guards B. B covers SIGINT and SIGTERM only. It does not remove the `SIGCHLD` handler that Tokio can install, as **Background** says.
 - **Previous examples:** None found.
 - **Related:**
   - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same files. Both items change `crates/runner-cli/src/lib.rs` and the text of `crates/runner-cli/README.md` that describes the public API of the library. One branch can apply both answers.
-  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: a similar cause. Both items concern settings of the host process for signals and children. Option D there adds a host rule to the same README.
-  - `plans/follow-ups/force-stop-allows-later-agent-starts.md`: same file. Both items change the host stop text of `crates/runner-cli/README.md`. The later of the two branches updates the text of the other.
+  - `plans/follow-ups/long-readmes-pass-300-lines.md`: same file. Its option A moves "Embed the runner" of `crates/runner-cli/README.md` to a new page, which moves the Key Code lines that **Location** here cites. The later of the two branches updates the references of the other.
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: a similar cause. Its **Background** gives the same Tokio facts on `SIGCHLD`, which decide whether its probe fails when the host ignores `SIGCHLD`. The fixes do not conflict.
 - **Recommendation:** B. A host program that must act on a signal before the runner stops must own its signals anyway, and while no host uses the function, its removal breaks nothing.
 - **Action:** fix after merge, apply B, because Cal answered "follow up" on 2026-12-04: the item waits for a later branch, and he did not choose an option yet. The later branch confirms B with Cal before it removes the function. Until then, no host should call the function: `mokly connect` owns its own signals.

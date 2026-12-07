@@ -9,6 +9,7 @@ use std::time::Duration;
 use rustix::process::Signal;
 use tokio::sync::oneshot;
 use tokio::time::advance;
+use tracing::Level;
 use unimock::{MockFn, Unimock, matching};
 
 use crate::AgentProcesses;
@@ -16,6 +17,7 @@ use crate::process_platform::{
     LeaderState, MockLeader, MockLiveMembers, MockReap, MockRemoveFiles, MockSignal,
 };
 
+use super::tracing_capture::{Capture, Fields};
 use super::{ProcessGroup, ProcessGuard};
 
 fn register(platform: &Unimock) -> (AgentProcesses, ProcessGuard) {
@@ -72,6 +74,8 @@ async fn graceful_close_at_deadline_kills_before_reaping() {
 
 #[tokio::test]
 async fn graceful_close_never_signals_a_group_with_a_reaped_leader() {
+    let capture = Capture::default();
+    let _subscriber = capture.install();
     let platform = Unimock::new((
         MockLeader
             .each_call(matching!())
@@ -81,6 +85,44 @@ async fn graceful_close_never_signals_a_group_with_a_reaped_leader() {
     ));
     let group = Arc::new(ProcessGroup::new(Box::new(platform.clone()), Weak::new()));
     group.close().await;
+    assert_eq!(
+        capture.events().as_slice(),
+        [warning(
+            "an agent process was reaped outside the runner, so its process group gets no further signal"
+        )]
+    );
+}
+
+#[tokio::test]
+async fn graceful_close_warns_when_the_leader_is_reaped_during_grace() {
+    let capture = Capture::default();
+    let _subscriber = capture.install();
+    let platform = Unimock::new((
+        MockLeader
+            .each_call(matching!())
+            .returns(LeaderState::Running)
+            .once()
+            .then()
+            .returns(LeaderState::Reaped),
+        MockSignal.next_call(matching!(&Signal::TERM)).returns(()),
+        MockReap.next_call(matching!(_)).returns(true),
+        MockRemoveFiles.next_call(matching!()).returns(()),
+    ));
+    let group = Arc::new(ProcessGroup::new(Box::new(platform.clone()), Weak::new()));
+    group.close().await;
+    assert_eq!(
+        capture.events().as_slice(),
+        [warning(
+            "an agent process was reaped outside the runner, so its process group gets no further signal"
+        )]
+    );
+}
+
+fn warning(message: &str) -> (Level, Fields) {
+    (
+        Level::WARN,
+        Fields(vec![("message".to_owned(), message.to_owned())]),
+    )
 }
 
 #[tokio::test]

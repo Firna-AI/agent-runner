@@ -29,14 +29,14 @@
 - **Left out:**
   - Taking the credential from the first read, because it breaks the final-read rule of "Logins" in `docs/sidecar-stores.md`. D uses that read only to choose the path.
   - Changing nothing, because it fails the goal.
-  - A store rule that gives a new login ID at each replace, because it is a new rule for hosts, and the gateway must still serve the stores that replace in place.
+  - A store rule for every store that gives a new login ID at each replace, because it is a new rule for hosts, and the gateway must still serve the stores that replace in place. On 2026-12-06 Cal chose such a rule only for a store that acts on refusal reports, as "Login refusals" of `docs/sidecar-stores.md` says. A store that follows it never replaces an OAuth grant under the same ID, so it does not meet the first problem.
 - **Wider fix:** B. A static credential never enters the state that governs OAuth rotation.
 - **Previous examples:** None found.
 - **Related:**
-  - `plans/follow-ups/refusal-report-can-name-a-replaced-login.md`: same cause, an in-place replace under the same login ID. Its option B, a store-issued revision, also serves option C here.
   - `plans/follow-ups/refresh-error-body-holds-the-rotation-right.md`: same code. A slow token exchange holds the per-login lock longer, and a fixed token waits on it under A. B and D remove that wait.
   - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same code, `OAuth::select` and the renewal loop. The fixes do not conflict.
   - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: same code. The regression test of the fix here needs the held save and the in-place replace of `MemoryLogins`, which that item keeps for such tests.
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Both items change `OAuth::select` in `crates/runner-sidecar/src/oauth/rotation.rs`, and its option D also changes how the save retry spawns, which option C here changes. The fixes do not conflict.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A can move `## Login refusals` of `docs/sidecar-stores.md`, which **Left out** here cites, to a new page. The later of the two branches updates the reference of the other.
 - **Recommendation:** B. It is the only option under which no part of OAuth rotation can refuse or delay a fixed token that the final read shows. Choose D when one more store read for each OAuth request costs more than a rare wait.
 - **Action:** fix after merge, apply B, because it is a rare product bug of Medium severity. The protocol change needs no decision: the pending-save refusal of "Refresh" came from a review fix in commit `c5d56f8` of 2026-12-01, not from a user decision, and under the user's process rule of 2026-12-05 a change that removes a refusal for a fixed token is an edge case inside the user's decision of 2026-12-04 on fixed tokens. It adds no gate, no rejection, no stored format, and no rule for hosts.

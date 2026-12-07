@@ -151,8 +151,16 @@ it for turns.
   first 401 of an OAuth login gives none. It starts a refresh. Rejected
   alternative: a report of each failed request. Reason: a backend would
   then mark a working login after a short outage.
-- Each refused request or renewal gives one report. A report names the
-  login and its case. It holds no token, no secret, and no turn ID.
+- Each refused request or renewal gives one report. A report names its
+  case and the ID of the login that the refused request or renewal read.
+  It holds no token, no secret, and no turn ID.
+- A login store that acts on reports gives a login a new ID when it
+  replaces the credential or the settings of the login. A save of rotated
+  tokens keeps the ID. Reason: a late report then never names a
+  credential that replaced the refused one. The gateway cannot check this
+  rule. Rejected alternative: a comparison value of the refused credential
+  in each report. Reason: it changes the login store interface of each
+  backend that supplies a store.
 - The gateway sends each report in the background. The answer does not
   wait for the report. A report that has started runs to its end, also
   when its request ends first.

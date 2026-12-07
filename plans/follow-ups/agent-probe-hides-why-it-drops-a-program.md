@@ -21,6 +21,8 @@
     - `:37`, output that is not UTF-8.
     - `:42`, a failed exit status or a wrong version.
   - `program.rs` logs nothing, and the driver leaves the agent out of `hello`. A `turn` for that agent fails with `agent_unavailable`, as `docs/turns-and-agents.md:83` to `:84` says.
+  - On 2026-12-06 Cal chose a host rule, which "Agent programs and processes" of `docs/turns-and-agents.md` now states: a host program that embeds the runner keeps each child of the runner waitable. It does not ignore `SIGCHLD` or set `SA_NOCLDWAIT`. A host that breaks the rule can make the probe fail with no log, which hides that host setting.
+  - On Linux, Tokio 1.54.1, the locked version, waits for each child through a pidfd. So the wait of the probe fails when the host ignores `SIGCHLD`. On macOS, and on Linux when the pidfd call fails, Tokio installs its own `SIGCHLD` handler at the first child that it starts. That handler replaces an ignored setting, so the probe can succeed there. These facts come from a read of the source of Tokio and of `signal-hook-registry` 1.4.8, not from a run.
 - **Problem:** A user sees no offer for a configured program and no cause. With `SIGCHLD` ignored, a force stop test failed with `Unavailable`, because the wait of the probe failed and the driver offered no agent. The discovery flakes of `plans/follow-ups/codex-fixture-discovery-flakes.md` show only as `Unavailable` or `left: []` for the same reason.
 - **Impact if no action:** A user or a host must guess why an agent is missing: a wrong path, a wrong version, a slow program, or a host setting. Each flaky discovery in the tests also hides its cause.
 - **Root question:** How does a user or a host learn why the runner does not offer a configured agent program?
@@ -36,6 +38,7 @@
   - `plans/follow-ups/handshake-fixtures-omit-new-fields.md`: option B here adds a field to `hello`, and that item covers the fixtures of each new `hello` field.
   - `plans/follow-ups/startup-cleanup-failure-reports-settings-error.md`: same code, `Driver::discover`. Both items hide a cause at startup, and both fixes change what discovery reports. One branch can apply both.
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same code. Its failures show only as a missing offer, and option A here puts their cause in the log.
-  - `plans/follow-ups/host-reap-skips-final-group-signal.md`: same cause. With `SIGCHLD` ignored, the probe fails with no log, which hides the host setting of that item.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, which **Background** here cites, to a new page. The later of the two branches updates the references of the other.
+  - `plans/follow-ups/library-signal-function-changes-process-handling.md`: a similar cause. Its **Background** gives the same Tokio facts on `SIGCHLD`: on macOS, Tokio installs its own `SIGCHLD` handler at its first child. The fixes do not conflict.
 - **Recommendation:** A. It puts the cause of each drop in the log with no change of a requirement or a frame message.
 - **Action:** fix after merge, apply A, because the problem is outside the scope of its branch, and a warning changes no requirement and adds no rejection.

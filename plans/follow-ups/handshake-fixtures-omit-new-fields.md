@@ -18,5 +18,6 @@
 - **Left out:** A generated JSON fixture can inherit the same spelling change as the serializer and miss the wire regression.
 - **Wider fix:** D. The compiler requires the author to name each added field, and the independent JSON fixture checks its wire spelling.
 - **Previous examples:** Commits `740307a`, `5c75eaa`, and `fb0be38` introduced `commandBudget`, `noticeBudget`, and `stopCancel` without corresponding literal handshake fixtures.
+- **Related:** `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: same code. Its option B adds a field to `hello`, and this item covers the fixtures of each new `hello` field.
 - **Recommendation:** D. It keeps independent wire expectations while making field coverage explicit.
 - **Action:** ask the user, because D establishes a test for the whole class of future handshake field omissions.

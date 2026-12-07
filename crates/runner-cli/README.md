@@ -160,6 +160,7 @@ impl Connector for HostConnector {
 /// Runs the runner on one pipe until the pipe closes or `shutdown` ends.
 /// The host owns SIGINT and SIGTERM and makes `shutdown` from them.
 /// The host gives each run a clone of the same `AgentProcesses`.
+/// After a force stop, the host gives the next run a new `AgentProcesses`.
 async fn run_runner(
     backend: DuplexStream,
     shutdown: Shutdown,
@@ -178,6 +179,7 @@ async fn run_runner(
 
 /// The host calls this on a second stop signal to end every agent process at once.
 /// It returns after each one has exited and the runner has tried to remove its files.
+/// After the call, each clone of `processes` refuses each agent start.
 async fn force_stop_agents(processes: &AgentProcesses) {
     processes.force_stop().await;
 }
@@ -188,9 +190,12 @@ After a stream rotation, `run` returns
 `runner_core::Error::RestartRequired`. Then start a new `Composition`
 with the same state file and a new pipe.
 
-The host keeps one `AgentProcesses` and gives a clone to each
-`Composition` that it runs. For example, a host can end `shutdown` on its
-first stop signal, and call `force_stop` on its handle on a second one.
+Until a force stop, the host keeps one `AgentProcesses` and gives a clone
+to each `Composition` that it runs. A force stop then also waits for the
+cleanup of an earlier run, such as the run before a stream rotation. For
+example, a host can end `shutdown` on its first stop signal, and call
+`force_stop` on its handle on a second one.
+
 The call sends `SIGKILL` at once to the group of each agent process that
 the handle holds when the call runs. It returns after each of these agent
 processes has exited and the runner has tried to remove its private
@@ -199,6 +204,26 @@ has no deadline of its own. A host that needs one wraps the call in
 its own timeout. A dropped call keeps its kills, and the cleanup goes on.
 The [runner-agents README](../runner-agents/README.md#what-this-crate-does)
 gives the stop order.
+
+After `force_stop` through any clone, every clone of the handle refuses
+each agent start. The turn of a refused start fails with `agent_failed`,
+unless Stop or a shutdown ended it. So a host that runs a new runner
+after a force stop gives it a new `AgentProcesses`.
+
+The runner runs in the process of the host, so each child of the runner
+is also a child of the host. The host keeps each child of the runner
+waitable. It does not ignore `SIGCHLD` or set `SA_NOCLDWAIT`. It waits
+only for its own children, and only by process ID. The
+[agent process requirements](../../docs/turns-and-agents.md#agent-programs-and-processes)
+state this rule.
+
+Without the rule, the host or the kernel can reap an agent process
+before the last signal to its group. That reap frees the group number.
+The runner then logs a warning through `tracing` and sends no further
+signal to that group. So a descendant of the agent process can run on
+after a stop. When the host ignores `SIGCHLD`, the version probe of an
+agent program can fail, so the runner does not offer that agent. An
+approved secret run can fail for the same reason.
 
 The runner offers an agent only when its program has the pinned version.
 `runner_agents::CLAUDE_VERSION` and `runner_agents::CODEX_VERSION` give

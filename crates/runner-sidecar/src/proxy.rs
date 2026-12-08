@@ -46,13 +46,13 @@ pub(crate) async fn forward(
             .send(Route::ChatGptAccounts, upstream, query, upload, None)
             .await?;
         if !response.status().is_success() {
-            return proxy.answer(route, response);
+            return proxy.answer(response);
         }
         let account = proxy.login.account_id().ok_or(Refusal::Login)?;
         let (routing, sanitized) =
             account::read(response, upstream, account, proxy.login.upstream.is_some()).await?;
         if direct {
-            return proxy.answer(route, sanitized);
+            return proxy.answer(sanitized);
         }
         destination = routing.upstream;
         override_header = routing.constraint;
@@ -60,7 +60,7 @@ pub(crate) async fn forward(
     let response = proxy
         .send(route, &destination, query, body, override_header)
         .await?;
-    proxy.answer(route, response)
+    proxy.answer(response)
 }
 
 struct Proxy<'a> {
@@ -145,18 +145,18 @@ impl Proxy<'_> {
         Ok(self.state.http.send(url, request).await?)
     }
 
-    fn answer(&self, route: Route, response: Response) -> Result<Reply, Refusal> {
+    fn answer(&self, response: Response) -> Result<Reply, Refusal> {
         let (mut parts, body) = response.into_parts();
         let success = parts.status.is_success();
         if !success && account::encoded(&parts.headers) {
             return Err(Refusal::Upstream);
         }
         let mask = Mask::new(&self.login)?;
-        let downstream = headers::downstream(&parts.headers, route.chatgpt(), &mask);
+        let downstream = headers::downstream(&parts.headers, self.request.route.chatgpt(), &mask);
         let (body, records_usage) = if !success {
             (mask.body(body), false)
         } else if let Some(sink) = &self.state.usage
-            && route.metered()
+            && self.request.route.metered()
             && sink.meters(&self.request.claims.login_id)
         {
             MeteredBody::wrap(

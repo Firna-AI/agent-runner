@@ -1,0 +1,35 @@
+# No test fails a GitHub login read
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-08, from pull request #27 (the GitHub token change), outside the scope of its review.
+- **Location:** `crates/runner-sidecar/tests/support/stores/logins.rs:141`, `MemoryLogins::github_login`, which ignores the `unavailable` switch that `MemoryLogins::model_login` checks at `:135`. The failed model read case of `added_logins_work_and_removed_logins_are_refused` at `crates/runner-sidecar/tests/gateway/store_login_tests.rs:117`. The Git route test `a_bad_github_grant_reports_the_github_login_id` at `crates/runner-sidecar/tests/gateway/refresh_refusal_tests.rs:170`.
+- **Reason:** The gap lies in test support that the GitHub token change did not touch, and the gateway code already gives the required answer.
+
+- **Terms:**
+  - **`MemoryLogins`:** the in-memory login store of the embedded-gateway tests, in `crates/runner-sidecar/tests/support/stores/logins.rs`. Its public `unavailable` switch makes its model login reads fail.
+  - **Git route:** `POST /v1/git/credential`, which answers a turn token with a fresh token of the GitHub login that the token names.
+  - **`Gateway::github_token`:** the public method that gives a backend that embeds the gateway a fresh token of one GitHub login, outside a turn.
+- **Background:**
+  - `docs/sidecar-stores.md`, section "Logins", requires: "A failed read of the login store gets HTTP 403 with `login_unavailable`. ... This holds for each read, also for the final read."
+  - Two request paths read a GitHub login through `LoginStore::github_login`: the Git route and `Gateway::github_token`. A failed read gives HTTP 403 with `login_unavailable` on the Git route, and `runner_sidecar::error::LoginUnavailable` from the method.
+  - Renewal, at `crates/runner-sidecar/src/oauth/renewal.rs:26`, and the save retry, at `crates/runner-sidecar/src/oauth/retry.rs:71`, also read GitHub logins. They answer no request, so the requirement on failed reads does not cover them, and this item leaves them out.
+  - The Git route first reads the model login of the turn token, and only then the GitHub login. So one switch that fails every read stops a Git request at its model read.
+  - The test `added_logins_work_and_removed_logins_are_refused` sets `MemoryLogins::unavailable` and checks the HTTP 403 for a model login read.
+  - The file login store of the sidecar binary fails a read only when the lock on its records is poisoned, at `crates/runner-sidecar/src/file_logins.rs:41` and `:46`. So a test of a failed read needs a test store, such as `MemoryLogins`.
+  - The two tests of `Gateway::github_token`, in `crates/runner-sidecar/tests/gateway/github_token_tests.rs`, run on the file store through `load_gateway`. A failed-read case of the method needs its own gateway from `embedded` with `MemoryLogins`, both in `crates/runner-sidecar/tests/support/stores/mod.rs`.
+- **Problem:** `MemoryLogins::github_login` returns the record also when `unavailable` is set, so no test makes a GitHub login read fail. A change that answers a failed GitHub read with another status, or with a token of an earlier read, passes every test.
+- **Impact if no action:** The requirement on failed reads has no check for GitHub logins. A regression there reaches a backend that embeds the gateway, whose store is the one that can fail a read.
+- **Root question:** How do the tests check that a failed read of a GitHub login gives `login_unavailable` on the Git route and `LoginUnavailable` from `Gateway::github_token`?
+- **Options:**
+  - **A.** Make `MemoryLogins::github_login` check `unavailable`, as `model_login` does. Add a failed-read case for `Gateway::github_token` on a gateway from `embedded`. The Git route stays unchecked, because its model read fails first on the same switch. Effort: Small.
+  - **B.** Give `MemoryLogins` a second switch that fails only GitHub login reads. Add a failed-read case for the Git route beside `a_bad_github_grant_reports_the_github_login_id`, which uses an API key model login, so that its model read passes and its GitHub read fails. Add a failed-read case for `Gateway::github_token` on a gateway from `embedded`. Effort: Small.
+  - **C.** Add the failure of one read to the spy around the file login store that option D of `plans/follow-ups/refusal-tests-use-the-memory-store.md` adds, and test both paths on the file store through that spy. It waits for that item. Effort: Medium.
+- **Left out:**
+  - A unit test of the read helper in `crates/runner-sidecar/src/login_record.rs` with the generated `LoginStoreMock`. The `testing` skill tests through the entry point that real callers use, not a private helper.
+  - No change. The requirement then keeps no check for GitHub logins.
+- **Wider fix:** B. A switch for each kind of read lets each test fail exactly the read that it checks, also when a request makes two reads.
+- **Previous examples:** None found.
+- **Related:** `plans/follow-ups/refusal-tests-use-the-memory-store.md`: same code. Its option D adds a spy around the file login store, and option C here builds on that spy.
+- **Recommendation:** B. It checks the requirement on both request paths that read a GitHub login, at Small cost, with no wait for the other item.
+- **Action:** fix after merge, apply B, because the gap lies in test support outside the GitHub token change, and the code already gives the required answer.

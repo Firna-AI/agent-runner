@@ -1,0 +1,38 @@
+# The CI job builds with no Cargo cache
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-08, from pull request #27 (the GitHub token change), outside the scope of its review, as "CI cache fills the runner disk". Rewritten on 2026-12-08 by pull request #29 (the request hooks change), which removed the cache step.
+- **Location:** `.github/workflows/ci.yml:17` to `:37`, the steps of the Rust job, with no cache step. `.github/workflows/ci.yml:15`, `runs-on: instabox-medium`.
+- **Reason:** A cache that fits the runner needs a disk measurement and runs on the CI runner, and pull request #29 removed the failing cache step only to unblock its own CI.
+
+- **Terms:**
+  - **Cache step:** the CI step `Cache Cargo` that the Rust job had until pull request #29. It restored and saved `~/.cargo/registry` and `target` with `actions/cache@v4`. Its key held the hash of `rust-toolchain.toml` and `Cargo.lock`, and its restore key `cargo-Linux-` took the newest cache entry of any key.
+  - **`instabox-medium`:** the runner label of the Rust job since commit `b30abb4` of 2026-12-07.
+- **Background:**
+  - CI runs one job, `Rust`, on pull requests and on pushes to `main`. The job runs `cargo xtask check` and two groups of ignored `runner-core` tests.
+  - Commit `b30abb4` of 2026-12-07, pull request #25, moved the job from the GitHub-hosted image to the `instabox-medium` runner.
+  - The runs on the GitHub-hosted image on 2026-12-05, 47523862565 and 47524622654, show no disk error. Run 47524622654 saved the one cache entry, `cargo-Linux-531d64e26145b7a1f51c55c697e0e4869820fa22cd693870067f34369843668d`, 5.20 GiB, at 2026-12-05T13:34:36Z. On 2026-12-08, `gh cache list` showed no other entry.
+  - Each run on `instabox-medium` failed both parts of the cache step: runs 47803541042 (`950ccaa`), 47805131220 (`b30abb4`), 47906715592 (`75770ae`), 47908164282 (`c853e2f`), 48037286843 (`127daa0`), both attempts of 48138440079 (`2a67997`), and both attempts of 48172262841 (`fa5d81c`, pull request #29).
+    - The restore downloaded the one cache entry, "Cache Size: ~5325 MB (5584103458 B)", to `/data/home/work/_temp`, and unpacked it into `/data/home/work/agent-runner/agent-runner`.
+    - `tar` then printed about 500 lines such as "/usr/bin/tar: target/debug/deps/libtower_layer-b9ce531dff4264ac.rmeta: Cannot write: No space left on device". The step warned "Failed to restore: "/usr/bin/tar" failed with error: The process '/usr/bin/tar' failed with exit code 2".
+    - The save printed "zstd: error 70 : Write error : cannot write block : No space left on device" and "Failed to save: "/usr/bin/tar" failed with error: The process '/usr/bin/tar' failed with exit code 2".
+    - In the logs of the runs of `main`, the cache steps showed as "UNKNOWN STEP", so a search by the step name missed these lines.
+    - In run 48037286843, the failed restore took 2 minutes 14 seconds of the 5 minutes 14 seconds of the job.
+  - The partly unpacked `target` folder stayed on the disk during the gate. Both attempts of run 48172262841 then failed in the last step of `cargo xtask check`, the build for `cargo run --locked -p runner-cli --bin agent-runner -- --version`. The error was "No space left on device (os error 28)", after all tests had passed.
+  - The second attempt of `main` run 48138440079, which started at 2026-12-08T22:40:17Z, passed with the same failed restore. So the smaller build of `main` still fit, and the failure counted as a failure of pull request #29.
+  - On 2026-12-08, the Mokly workspace that requested pull request #29 chose to fix the failure there with the old option A of this item, the removal of the cache step, and to keep the smaller cache, option B below, for later. Pull request #29 removed the step.
+- **Problem:** The Rust job has no cache. Each run builds the workspace and its dependencies from scratch, in the job time of a run with no restore.
+- **Impact if no action:** Each CI run spends the time of a full build. No run fails for lack of disk because of a cache.
+- **Root question:** How does the Rust job keep a working cache within the disk of its runner?
+- **Options:**
+  - **A.** Change nothing. Each run builds with no cache. Effort: Small.
+  - **B.** Cache less. Add `Swatinem/rust-cache`, which keeps the registry and the builds of the dependencies, and removes the builds of the workspace crates before it saves. Delete the old 5.20 GiB entry with `gh cache delete`, so that no restore key finds it. First measure the free disk with `df -h` in one run, so that the smaller cache is known to fit. Effort: Small.
+  - **C.** Run the job on a runner with a larger disk, and add a cache step again. It needs infrastructure, so the user decides on it. Effort: Small.
+- **Left out:**
+  - The removed cache step, as it was. Its 5.20 GiB entry does not fit the disk of `instabox-medium`, and its partial restore filled the disk for the gate.
+  - A retry of the job after a full disk. It hides the cause and repeats the cost.
+- **Wider fix:** B. A cache that keeps only the builds of the dependencies stays small while the workspace grows.
+- **Previous examples:** The runs named under **Background**.
+- **Recommendation:** B. It brings back a working cache on the current runner. When the measured disk cannot hold even the smaller cache, A stays, and C waits for the user.
+- **Action:** fix after merge, apply B, because the fix needs a disk measurement and runs on the CI runner, and each run passes without a cache.

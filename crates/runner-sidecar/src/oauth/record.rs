@@ -1,9 +1,9 @@
 //! Keep the provider settings and tokens of a selected login together.
 
+use crate::error::LoginUnavailable;
 use crate::login_record::{read_github, read_model};
 use crate::logins::{GitHubLogin, LoginId, LoginStore, ModelCredential, ModelLogin, Tokens};
 
-use super::LoginUnavailable;
 use super::provider::RefreshRequest;
 use super::rotation::SelectError;
 

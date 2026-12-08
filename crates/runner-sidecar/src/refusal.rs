@@ -5,8 +5,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse as _, Response};
 use serde::Serialize;
 
+use crate::error::LoginUnavailable;
 use crate::http::UpstreamUnavailable;
-use crate::oauth::LoginUnavailable;
 
 pub(crate) enum Refusal {
     InvalidTurn { chatgpt: bool },

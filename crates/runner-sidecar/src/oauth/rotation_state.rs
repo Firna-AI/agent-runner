@@ -8,9 +8,8 @@ use runner_protocol::wire::Timestamp;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
+use crate::error::LoginUnavailable;
 use crate::logins::{LoginId, LoginStoreError, TokenLock, Tokens};
-
-use super::LoginUnavailable;
 
 type RotationMap = std::sync::Mutex<HashMap<LoginId, Arc<RotationCell>>>;
 

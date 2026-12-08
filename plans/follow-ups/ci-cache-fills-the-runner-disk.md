@@ -1,0 +1,34 @@
+# CI cache fills the runner disk
+
+- **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-08, from pull request #27 (the GitHub token change), outside the scope of its review.
+- **Location:** `.github/workflows/ci.yml:24` to `:32`, the step `Cache Cargo`, which restores and saves `~/.cargo/registry` and `target` with `actions/cache@v4`. `.github/workflows/ci.yml:15`, `runs-on: instabox-medium`.
+- **Reason:** The problem lies in the CI setup, which the GitHub token change did not touch, and each run still passes.
+
+- **Terms:**
+  - **Cache step:** the CI step `Cache Cargo`. Its key holds the hash of `rust-toolchain.toml` and `Cargo.lock`, and its restore key `cargo-Linux-` takes the newest cache entry of any key. Its post step, `Post Cache Cargo`, saves the cache.
+  - **`instabox-medium`:** the runner label of the Rust job since commit `b30abb4` of 2026-12-07.
+- **Background:**
+  - CI runs one job, `Rust`, on pull requests and on pushes to `main`. The job restores the cache, runs `cargo xtask check` and two groups of ignored `runner-core` tests, and then saves the cache.
+  - Commit `b30abb4` of 2026-12-07, pull request #25, moved the job from the GitHub-hosted image to the `instabox-medium` runner.
+  - Each run on `instabox-medium` fails both cache steps: runs 47803541042 (`950ccaa`), 47805131220 (`b30abb4`), 47906715592 (`75770ae`), 47908164282 (`c853e2f`), and 48037286843 (`127daa0`).
+    - The restore downloads the one cache entry, "Cache Size: ~5325 MB (5584103458 B)", to `/data/home/work/_temp`, and unpacks it into `/data/home/work/agent-runner/agent-runner`.
+    - `tar` then prints about 500 lines such as "/usr/bin/tar: target/debug/deps/libtower_layer-b9ce531dff4264ac.rmeta: Cannot write: No space left on device". The step warns "Failed to restore: "/usr/bin/tar" failed with error: The process '/usr/bin/tar' failed with exit code 2".
+    - The save prints "zstd: error 70 : Write error : cannot write block : No space left on device" and "Failed to save: "/usr/bin/tar" failed with error: The process '/usr/bin/tar' failed with exit code 2".
+  - In the logs of the runs of `main`, the cache steps show as "UNKNOWN STEP", so a search by the step name misses these lines.
+  - The runs on the GitHub-hosted image on 2026-12-05, 47523862565 and 47524622654, show none of these errors. Run 47524622654 saved the one cache entry, `cargo-Linux-531d64e26145b7a1f51c55c697e0e4869820fa22cd693870067f34369843668d`, 5.20 GiB, at 2026-12-05T13:34:36Z. `gh cache list` shows no other entry.
+  - In run 48037286843, the failed restore took 2 minutes 14 seconds of the 5 minutes 14 seconds of the job.
+- **Problem:** The disk of `instabox-medium` cannot hold the 5.2 GiB cache entry and its archive. So each run spends about two minutes on a restore that fails, starts the gate on a full disk, and saves no new cache.
+- **Impact if no action:** Each run loses about two minutes and builds with no working cache. A build or test step that needs more disk can fail with "No space left on device", which looks like a failure of the branch.
+- **Root question:** How does the Rust job keep a working cache within the disk of its runner?
+- **Options:**
+  - **A.** Remove the cache step. Each run then builds with no cache, as it does now in effect, and saves the time of the failed restore and the failed save. Effort: Small.
+  - **B.** Cache less. Use `Swatinem/rust-cache`, which keeps the registry and the builds of the dependencies, and removes the builds of the workspace crates before it saves. Delete the old entry with `gh cache delete`, so that the first run saves the smaller cache. First measure the free disk with `df -h` in one run, so that the smaller cache is known to fit. Effort: Small.
+  - **C.** Run the job on a runner with a larger disk. It needs infrastructure, so the user decides on it. Effort: Small.
+- **Left out:**
+  - A retry of the job after a full disk. It hides the cause and repeats the cost.
+- **Wider fix:** B. A cache that keeps only the builds of the dependencies stays small while the workspace grows.
+- **Previous examples:** The four runs before 48037286843, named under **Background**.
+- **Recommendation:** B. It keeps a working cache on the current runner. When the measured disk cannot hold even the smaller cache, A gives the two minutes back at once, and C waits for the user.
+- **Action:** fix after merge, apply B, because each run still passes, and the fix needs runs on the CI runner.

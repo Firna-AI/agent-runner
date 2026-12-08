@@ -4,7 +4,7 @@
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-04, from pull request #21 (the embedding change), review finding 216. It is the wider fix that the change split off that finding.
 - **Location:** The items under `plans/follow-ups/` that cite a doc by line, which `grep -rlE 'docs/[a-z-]+\.md:[0-9]+' plans/follow-ups --exclude=follow-ups-cite-docs-by-line.md` lists. Also the follow-up template of the shared `plans` skill, `skills/plans/templates/follow-up.md` in the shared skills repository `Firna-AI/skills` (`AGENTS.md` calls it `futex-ai/skills`), whose **Location** slot asks for "Each file path and line".
-- **Reason:** The conversion edits about 18 items outside the change that found the problem, and the template lives in `Firna-AI/skills`, outside this repository.
+- **Reason:** The conversion edits the 24 items that **Problem** counts, outside the change that found the problem, and the template lives in `Firna-AI/skills`, outside this repository.
 
 - **Terms:**
   - **Follow-up item:** a file under `plans/follow-ups/` that records work that waits until after a merge, with every fact that the work needs.
@@ -17,7 +17,7 @@
   - The embedding change of 2026-12-04 added four lines to `docs/secrets.md` and one line to `docs/architecture.md` above the cited rules. It moved eight of the ten citations further. It converted all ten to section links.
   - Code line citations go stale in the same way. The embedding change also corrected stale code line citations, for example in `approval-outcome-has-two-deciders.md` and `mcp-urls-and-args-stay-unmasked.md`.
   - The rule "Keeping an item current" of the `plans` skill finds the items to update by the path and the heading of each edited section, and some items already cite docs by section link only.
-- **Problem:** At the time of writing, `grep -rnoE 'docs/[a-z-]+\.md:[0-9]+' plans/follow-ups --exclude=follow-ups-cite-docs-by-line.md | wc -l` counts 47 doc line citations, and the command of **Location** lists 18 items. The regex misses a line number without its path, such as `:273` in "`docs/protocol.md:104` and `:273`", and a section start, such as "from `:226`", so 47 is a lower bound. Each doc edit can move some of them, and only a manual search finds them.
+- **Problem:** On 2026-12-08, at commit `127daa0`, `grep -rnoE 'docs/[a-z-]+\.md:[0-9]+' plans/follow-ups --exclude=follow-ups-cite-docs-by-line.md | wc -l` counts 68 doc line citations, and the command of **Location** lists 24 items. The regex misses a line number without its path, such as `:273` in "`docs/protocol.md:104` and `:273`", and a section start, such as "from `:226`", so 68 is a lower bound. Each doc edit can move some of them, and only a manual search finds them.
 - **Impact if no action:** A reader who follows a moved citation lands on another rule and must search for the evidence. Each new item with line citations adds to the work.
 - **Root question:** How do follow-up items keep pointing at the doc rules that they cite while the docs change?
 - **Options:**
@@ -27,8 +27,10 @@
 - **Left out:**
   - A check of line citations in the gate. The `testing` skill gives plans no test.
   - Explicit anchors for single rules inside the protocol docs. No doc uses them, and each later doc edit would have to keep hidden targets that only plan files use.
-- **Wider fix:** B. Its template change stops new doc line citations in each repository that uses the skill. That part lives in `Firna-AI/skills`, outside this repository, so this item cannot apply it. It waits for the owner of `Firna-AI/skills`.
+- **Wider fix:** B. Its template change stops new doc line citations in each repository that uses the skill. That part lives in `Firna-AI/skills`, outside this repository, so this item cannot apply it. It waits for the owner of `Firna-AI/skills`. `plans/follow-ups/item-rules-let-copied-facts-go-stale.md` keeps that part as a decision for that owner, also after this item closes.
 - **Previous examples:** The embedding change of 2026-12-04 moved eight doc citations in three items: `update-feed-repeats-the-tls-setup.md`, `mcp-urls-and-args-stay-unmasked.md`, and `approval-outcome-has-two-deciders.md`. Before it, commits `f9104d3` and `dab30a8` had moved nine citations of the same items by one line.
-- **Related:** `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its split moves doc sections and their anchors, so the later of the two branches updates the links of the other.
+- **Related:**
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its split moves doc sections and their anchors, so the later of the two branches updates the links of the other.
+  - `plans/follow-ups/item-rules-let-copied-facts-go-stale.md`: shared wider fix. It keeps the template part of B here as a decision for the owner of `Firna-AI/skills`, together with a rule for copied counts, so the branch that applies A here can delete this item.
 - **Recommendation:** A. It removes the existing cases in this repository, and B waits for the owner of `Firna-AI/skills`.
-- **Action:** fix after merge, apply A, because it edits about 18 items outside the change that found the problem.
+- **Action:** fix after merge, apply A, because it edits the 24 items that **Problem** counts, outside the change that found the problem.

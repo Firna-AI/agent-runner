@@ -7,12 +7,12 @@ use runner_protocol::wire::Timestamp;
 use tokio::time::{Instant, timeout_at};
 
 use crate::clock::Clock;
+use crate::error::LoginUnavailable;
 use crate::jobs::Jobs;
 use crate::login_record::store_result;
 use crate::logins::{GitHubLogin, LoginId, LoginRefusal, LoginStore, LoginStoreError, ModelLogin};
 use crate::warning::Warning;
 
-use super::LoginUnavailable;
 use super::provider::{Refresh, RefreshError};
 use super::record::OAuthLogin;
 use super::rotation_state::{LockedRotation, PendingSave, Rotations};

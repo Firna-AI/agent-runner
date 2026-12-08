@@ -8,6 +8,8 @@ mod account_tests;
 mod fixed_token_settings_tests;
 #[path = "gateway/git_tests.rs"]
 mod git_tests;
+#[path = "gateway/github_token_tests.rs"]
+mod github_token_tests;
 #[path = "gateway/idle_tests.rs"]
 mod idle_tests;
 #[path = "gateway/oauth_refusal_tests.rs"]

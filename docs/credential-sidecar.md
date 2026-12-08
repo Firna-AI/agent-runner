@@ -244,6 +244,16 @@ The sidecar forwards only these routes relative to those bases:
   gives Git no credential.
 - The `token` operation of the helper prints only the token, for the
   GitHub CLI, as in `agent-runner git-credential token`.
+- A backend that serves the gateway can ask it for a fresh token of a
+  GitHub login, for the GitHub requests of the backend outside a turn.
+  The gateway refreshes the login under the rules of
+  [Refresh](sidecar-stores.md#refresh), as for a Git request. Rejected
+  alternative: a refresh by the backend itself. Reason: GitHub spends a
+  refresh token at its first use, so a second refresh path can race the
+  gateway and lose the grant.
+- Where a Git request gets HTTP 403 with `login_unavailable` for its
+  GitHub login, the backend gets an error with no detail. An example is
+  a login that the login store does not hold.
 
 ## Accepted risks
 

@@ -1,0 +1,37 @@
+# Item rules let copied facts go stale
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** Yes.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-08, from pull request #27 (the GitHub token change), review finding 1 of round 1. It is the blocked wider fix of that finding. It also keeps the template part of option B of `plans/follow-ups/follow-ups-cite-docs-by-line.md`, so that the part stays when that item closes.
+- **Location:** The shared skills repository `Firna-AI/skills` (`AGENTS.md` calls it `futex-ai/skills`): the rule "Keeping an item current" and the section "Writing an item" in `skills/plans/references/follow-up-items.md`, and the **Location** slot of `skills/plans/templates/follow-up.md`.
+- **Reason:** Each option changes the shared `plans` skill in `Firna-AI/skills`, outside this repository, and the owner of that repository decides on a change of the skill.
+
+- **Terms:**
+  - **Follow-up item:** a file under `plans/follow-ups/` that records work that waits until after a merge, with every fact that the work needs.
+  - **Copied fact:** a count, a line citation, or a list that an item copies from the repository, such as the number of lines that `git grep -n '<doc>.md#' -- '*.md'` gives for one doc.
+  - **Section link:** a Markdown link to a heading of a doc, such as `docs/secrets.md#the-request`. An edit inside or above the section does not move it.
+- **Background:**
+  - The shared `plans` skill tells an item to copy each fact that its work needs: "Copy a failure text, a count, or a command. Do not point to it." Its template asks the **Location** slot for "Each file path and line".
+  - Its rule "Keeping an item current" tells a change that replaces a decision or edits a protocol section to correct each field of an item that the change makes wrong. It does not say whether a count marked "at the time of writing" is a current fact or a fact of one date.
+  - Earlier changes kept the link counts of `plans/follow-ups/long-docs-pass-the-length-target.md` current by hand. For example, commits `61bbf8b`, `9b5bb10`, `64d67b3`, and `26f714f` recounted them. Two parallel branches recounted the same line, and the merge commit `dd2a584` combined their counts.
+  - The brief of the GitHub token change of 2026-12-08 read "at the time of writing" as a fact of one date. So the change left two of those counts stale, and its review found them. The change then corrected them, and dated each count that was marked "at the time of writing" in `long-docs-pass-the-length-target.md`, `long-readmes-pass-300-lines.md`, and `follow-ups-cite-docs-by-line.md`, as "On 2026-12-08, at commit `127daa0`". The counts of `follow-ups-cite-docs-by-line.md` had gone stale too: 47 citations and about 18 items, where the commands gave 68 and 24.
+  - Other copied counts carry no mark, and each change treats them as current. Examples are the line counts of files in `long-docs-pass-the-length-target.md`, `long-readmes-pass-300-lines.md`, and `encoded-error-answers-lack-a-requirement.md`.
+  - Doc line citations go stale in the same way. `follow-ups-cite-docs-by-line.md` converts those of this repository to section links. Its option B also changes the template of the skill, and that part waits for the owner of `Firna-AI/skills`.
+- **Problem:** The skill lets an item copy a count or a doc line citation with no date and no mark that it is current. Each change can then read it in either way, so copied facts go stale, or branches recount them by hand and conflict.
+- **Impact if no action:** Readers of items act on wrong counts and citations, and each new item adds more facts to keep true by hand.
+- **Root question:** Which rules should the shared `plans` skill give, so that the facts that follow-up items copy stay true while the repository changes?
+- **Options:**
+  - **A.** Add one rule to "Keeping an item current": an item marks each copied count as current, which each later change corrects, or gives the date and the commit of the count, which no later change corrects. The rule allows no undated mark such as "at the time of writing". Effort: Small.
+  - **B.** A, and change the **Location** slot of the template, so that an item cites a doc by a section link, and code by path and line. This is the template part of option B of `follow-ups-cite-docs-by-line.md`. Effort: Small.
+  - **C.** Tell items to copy the command and not its count, for each count that changes with the repository. The items then stop showing the size of their work, which supports their **Harder later** grade. Effort: Small.
+  - **D.** No change. Each branch keeps the counts and citations true by hand, and its brief decides how to read an undated count. Effort: Small.
+- **Left out:**
+  - A check of copied counts or citations in the gate. The `testing` skill gives plans no test, and a new gate needs the user's approval.
+- **Wider fix:** B. It covers both kinds of copied fact that go stale, counts and doc line citations, in each repository that uses the skill.
+- **Previous examples:** The recounts and the merge named under **Background**. The review of the GitHub token change of 2026-12-08 found two stale link counts, 21 and 13, where the command gave 22 and 14. The embedding change of 2026-12-04 moved eight doc line citations in three items.
+- **Related:**
+  - `plans/follow-ups/follow-ups-cite-docs-by-line.md`: shared wider fix. It converts the doc line citations of this repository, and B here keeps its template change after it closes.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md` and `plans/follow-ups/long-readmes-pass-300-lines.md`: same facts. They hold dated counts and unmarked line counts that A and C govern.
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same facts. Its line count of `docs/credential-sidecar.md` carries no mark, and A and C govern it.
+- **Recommendation:** B. One change of the skill stops both kinds of stale copied fact, at Small cost.
+- **Action:** ask the user, because each option changes the shared `plans` skill in `Firna-AI/skills`, and the owner of that repository decides on a change of the skill.

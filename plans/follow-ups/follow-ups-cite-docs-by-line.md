@@ -27,10 +27,9 @@
 - **Left out:**
   - A check of line citations in the gate. The `testing` skill gives plans no test.
   - Explicit anchors for single rules inside the protocol docs. No doc uses them, and each later doc edit would have to keep hidden targets that only plan files use.
-- **Wider fix:** B. Its template change stops new doc line citations in each repository that uses the skill. That part lives in `Firna-AI/skills`, outside this repository, so this item cannot apply it. It waits for the owner of `Firna-AI/skills`. `plans/follow-ups/item-rules-let-copied-facts-go-stale.md` keeps that part as a decision for that owner, also after this item closes.
+- **Wider fix:** B. Its template change stops new doc line citations in each repository that uses the skill. That part lives in `Firna-AI/skills`, and Cal, its owner, declined it on 2026-12-08 with answer D to the deleted item `item-rules-let-copied-facts-go-stale.md`, so the skill keeps its template.
 - **Previous examples:** The embedding change of 2026-12-04 moved eight doc citations in three items: `update-feed-repeats-the-tls-setup.md`, `mcp-urls-and-args-stay-unmasked.md`, and `approval-outcome-has-two-deciders.md`. Before it, commits `f9104d3` and `dab30a8` had moved nine citations of the same items by one line.
 - **Related:**
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its split moves doc sections and their anchors, so the later of the two branches updates the links of the other.
-  - `plans/follow-ups/item-rules-let-copied-facts-go-stale.md`: shared wider fix. It keeps the template part of B here as a decision for the owner of `Firna-AI/skills`, together with a rule for copied counts, so the branch that applies A here can delete this item.
 - **Recommendation:** A. It removes the existing cases in this repository, and B waits for the owner of `Firna-AI/skills`.
 - **Action:** fix after merge, apply A, because it edits the 24 items that **Problem** counts, outside the change that found the problem.

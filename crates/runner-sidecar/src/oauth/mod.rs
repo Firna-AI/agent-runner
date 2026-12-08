@@ -12,11 +12,6 @@ pub(crate) mod store;
 
 pub(crate) use self::rotation::{OAuth, SelectError};
 
-/// A login could not be refreshed or saved.
-#[derive(Debug, thiserror::Error)]
-#[error("[runner-sidecar/oauth] login unavailable")]
-pub struct LoginUnavailable;
-
 #[cfg(test)]
 #[path = "_tests_/acquisition_tests.rs"]
 mod acquisition_tests;

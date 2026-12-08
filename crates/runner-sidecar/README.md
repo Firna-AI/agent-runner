@@ -351,6 +351,19 @@ reports. It gives each failed save one last attempt. Keep both stores
 and the usage sink usable until `finish` returns. `Gateway::serve` does
 the same steps for one listener.
 
+`Gateway::github_token(id)` gives the backend the current access token
+of the GitHub login `id`, as a `SensitiveString`. Use it for the GitHub
+requests of the backend outside a turn, for example to open a pull
+request. When the token is expired or about to expire, the gateway first
+refreshes the login and saves it, as for the Git credential route. Do
+not refresh a GitHub login in the backend. When the login is unknown, or
+when the gateway cannot read, refresh, or save it, the method returns
+`runner_sidecar::error::LoginUnavailable`. The error carries no detail.
+A refused grant also reaches `login_refused` of the login store. Finish
+each call before you call `finish`.
+[GitHub credentials](../../docs/credential-sidecar.md#github-credentials)
+gives the requirements.
+
 ## Development
 
 ```bash
@@ -384,7 +397,8 @@ the workspace file.
 
 - [Gateway](src/gateway.rs) builds the gateway from `GatewaySettings` or
   the TOML settings, gives the tests a TOML gateway with a usage sink,
-  and serves its router.
+  serves its router, and gives a backend the fresh access token of a
+  GitHub login.
 - [Logins](src/logins.rs) defines the login records, `LoginRefusal`,
   `LoginStore`, and `TokenLock`.
 - [Login checks](src/login_record.rs) checks each login that a store

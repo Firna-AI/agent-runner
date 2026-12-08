@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use axum::Router;
 use ed25519_dalek::VerifyingKey;
+use runner_protocol::sensitive::SensitiveString;
 use tokio::net::TcpListener;
 
 use crate::clock::{Clock, WallClock};
-use crate::error::Error;
+use crate::error::{Error, LoginUnavailable};
 use crate::http;
 use crate::jobs::Jobs;
 use crate::logins::LoginStore;
@@ -114,6 +115,19 @@ impl Gateway {
     /// The gateway routes, with on-demand login refresh.
     pub fn router(&self) -> Router {
         self.state.clone().router()
+    }
+
+    /// The current access token of the GitHub login `id`, for a GitHub
+    /// request of the embedding server outside a turn.
+    /// When that token is expired or expiring, the gateway first refreshes the
+    /// login and saves it in the login store, through the rotation of the Git
+    /// credential route, with the same wait limit for the rotation right.
+    /// It fails with `LoginUnavailable` when the login is unknown, or when the
+    /// gateway cannot read, refresh, or save it.
+    /// Finish each call before you call `finish`.
+    pub async fn github_token(&self, id: &str) -> Result<SensitiveString, LoginUnavailable> {
+        let login = self.state.oauth.github(id).await?;
+        Ok(login.tokens.access_token)
     }
 
     /// Renew idle logins until the caller drops the returned future.

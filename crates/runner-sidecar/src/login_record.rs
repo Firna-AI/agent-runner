@@ -6,11 +6,10 @@ use runner_protocol::turns::Agent;
 use url::Url;
 
 use crate::endpoint::{check_endpoint, resolve_endpoint};
-use crate::error::Error;
+use crate::error::{Error, LoginUnavailable};
 use crate::logins::{
     GitHubLogin, LoginStore, LoginStoreError, ModelCredential, ModelLogin, Tokens,
 };
-use crate::oauth::LoginUnavailable;
 use crate::oauth::provider::RefreshRequest;
 use crate::warning::Warning;
 

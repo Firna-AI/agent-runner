@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-04, from pull request #21 (the embedding change). The docs work of that branch touched two of the docs and found the problem.
-- **Location:** `docs/protocol.md` (418 lines), `docs/sidecar-stores.md` (313 lines), `docs/model-usage.md` (276 lines), `docs/files-and-stats.md` (267 lines), `docs/credential-sidecar.md` (267 lines), `docs/architecture.md` (262 lines), and `docs/turns-and-agents.md` (273 lines).
+- **Location:** `docs/protocol.md` (418 lines), `docs/sidecar-stores.md` (313 lines), `docs/model-usage.md` (276 lines), `docs/files-and-stats.md` (267 lines), `docs/credential-sidecar.md` (277 lines), `docs/architecture.md` (262 lines), and `docs/turns-and-agents.md` (273 lines).
 - **Reason:** A split moves sections that many docs and follow-up items cite, and the embedding change, fixed-token change, agent reap order and force stop change, and change of 2026-12-07 each kept their documentation changes narrow without a split.
 
 - **Terms:**
@@ -16,7 +16,7 @@
   - The fixed-token change of 2026-12-04 took `docs/sidecar-stores.md` from 235 to 305 lines, with the new section `## Login refusals`. It also took `docs/credential-sidecar.md` to 267 lines and `docs/architecture.md` to 260 lines, without a split. Its brief, which the orchestrator of the user's Mokly plan wrote, kept that change to its two features and their docs: a fixed-token Claude login, and refusal reports through the login store. The user made no decision on a split in that change.
   - The agent reap order and force stop change of 2026-12-04 and 2026-12-05 touched `docs/turns-and-agents.md`, from 240 to 254 lines, and `docs/architecture.md`, from 258 to 260 lines, without a split.
   - The change of 2026-12-07 applied three answers of the user of 2026-12-06: a host rule for the children of the runner, the refusal of agent starts after a force stop, and a store rule for refusal reports. It took `docs/turns-and-agents.md` from 254 to 273 lines and `docs/sidecar-stores.md` from 305 to 313 lines, without a split. The orchestrator of the user's Mokly plan kept that change narrow.
-- **Problem:** `wc -l docs/*.md` gives seven docs over 250 lines: `protocol.md` 418, `sidecar-stores.md` 313, `model-usage.md` 276, `files-and-stats.md` 267, `credential-sidecar.md` 267, `architecture.md` 262, and `turns-and-agents.md` 273. The rule of the skill did not stop the growth. The commits under **Previous examples** grew these docs past the target or further past it.
+- **Problem:** `wc -l docs/*.md` gives seven docs over 250 lines: `protocol.md` 418, `sidecar-stores.md` 313, `model-usage.md` 276, `files-and-stats.md` 267, `credential-sidecar.md` 277, `architecture.md` 262, and `turns-and-agents.md` 273. The rule of the skill did not stop the growth. The commits under **Previous examples** grew these docs past the target or further past it.
 - **Impact if no action:** The seven docs keep growing, and each new link into them makes a later split cost more. A reader and an agent read more text for each page.
 - **Root question:** How do the protocol docs and the architecture doc stay near the length target?
 - **Options:**
@@ -25,7 +25,7 @@
     - `docs/sidecar-stores.md`, about 63 lines too long: `## Login refusals` from `:114`, 56 lines, or `## Turn revocation` from `:170` with `## The revocation store` from `:187`, 36 lines.
     - `docs/model-usage.md`, about 26 lines too long: `## The Codex price inputs` from `:97` and `## The raw tool usage` from `:125`.
     - `docs/files-and-stats.md`, about 17 lines too long: `## Attachments` from `:194`, or `## Stats` from `:237`.
-    - `docs/credential-sidecar.md`, about 17 lines too long: `## GitHub credentials` from `:224`, 24 lines. `## Accepted risks` covers the whole sidecar, so it stays.
+    - `docs/credential-sidecar.md`, about 27 lines too long: `## GitHub credentials` from `:224`, 34 lines. `## Accepted risks` covers the whole sidecar, so it stays.
     - `docs/architecture.md`, about 12 lines too long: follow the rule for architecture docs above. One way is to move `## Terms`, `:212` to `:258`, to a terms page, and fix the opening paragraph at `:3` to `:5`.
     - `docs/turns-and-agents.md`, about 23 lines too long: `## Agents` from `:136`, with `### Agent programs and processes` and the sections below it, to a new linked page.
     - Then update each link to a moved anchor. For each doc, run `git grep -n '<doc>.md#' -- '*.md' ':!plans/follow-ups/long-docs-pass-the-length-target.md'`. At the time of writing, this gives 25 lines for `architecture.md#`, 21 lines for `sidecar-stores.md#`, 13 lines for `credential-sidecar.md#`, 12 lines for `turns-and-agents.md#`, and 44 lines for three other docs: 16 for `protocol.md#`, 12 for `model-usage.md#`, and 16 for `files-and-stats.md#`. `git grep -l 'architecture.md#terms' -- '*.md' ':!plans/follow-ups/long-docs-pass-the-length-target.md'` gives 11 files that link to `architecture.md#terms`.

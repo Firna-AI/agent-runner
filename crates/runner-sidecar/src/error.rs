@@ -27,3 +27,9 @@ pub enum Error {
 #[derive(Debug, thiserror::Error)]
 #[error("[runner-sidecar/token] invalid turn token")]
 pub struct InvalidToken;
+
+/// The login is unknown, or the gateway could not read, refresh, or save it.
+/// It carries no detail, so it holds no token and no store error.
+#[derive(Debug, thiserror::Error)]
+#[error("[runner-sidecar/oauth] login unavailable")]
+pub struct LoginUnavailable;

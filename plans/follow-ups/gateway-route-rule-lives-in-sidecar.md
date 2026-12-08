@@ -28,6 +28,7 @@
 - **Wider fix:** D. One protocol rule can serve admission and revocation for all callers.
 - **Previous examples:** Commit `6d719f8` moved common gateway URL parsing into `runner-protocol` for admission, drivers, and sidecar clients. Commit `1c05862` covers refusal through the production builder and CLI.
 - **Related:**
+  - `plans/follow-ups/chatgpt-answer-headers-lack-a-test.md`: same section, "Gateway routes" of `docs/credential-sidecar.md`, in different paragraphs. Its option C states the answer headers of the ChatGPT routes there. The fixes do not conflict.
   - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same section, "Gateway routes" of `docs/credential-sidecar.md`, in different paragraphs: option D here edits the route rule at `:131` to `:134`, and its option A edits near the masking rule at `:176` to `:177`. The fixes do not conflict.
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same code, the revocation path of a turn. This item decides where to check the route, and that item covers the timing of the revocation call after the check.
   - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: a similar cause. The binary applies a rule that the libraries leave to each embedder, and only the binary's tests cover it.

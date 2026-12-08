@@ -54,6 +54,7 @@
   - The request hooks change of 2026-12-08 took `docs/credential-sidecar.md` from 277 to 279 lines, `docs/model-usage.md` from 276 to 277, `docs/sidecar-stores.md` from 313 to 314, and `docs/architecture.md` from 262 to 266.
   - Commit `1de4f8c` of 2026-11-27 split `docs/files-and-stats.md` from 336 to 257 lines, still above the target. Commits from `898fe23` to the merge `67ba242` then took it to 267 lines.
 - **Related:**
+  - `plans/follow-ups/chatgpt-answer-headers-lack-a-test.md`: same file. Its option C adds lines to "Gateway routes" of `docs/credential-sidecar.md`, which option A here splits. The later of the two branches updates the line count and the links of the other.
   - `plans/follow-ups/follow-ups-cite-docs-by-line.md`: same files. Its conversion points follow-up items at doc sections by link, so the later of the two branches updates the links of the other.
   - `plans/follow-ups/received-turns-lost-at-shutdown.md`: same file. Its option E changes `### Stop admission` of `docs/protocol.md`, which option A moves. The later of the two branches updates the references of the other.
   - `plans/follow-ups/reconnects-resend-closed-repairs.md`: same file. Its option D edits `docs/protocol.md`, and it links `#command-budget` and `#stop-admission`.

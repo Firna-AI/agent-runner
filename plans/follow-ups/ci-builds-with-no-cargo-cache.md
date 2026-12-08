@@ -22,8 +22,8 @@
   - The partly unpacked `target` folder stayed on the disk during the gate. Both attempts of run 48172262841 then failed in the last step of `cargo xtask check`, the build for `cargo run --locked -p runner-cli --bin agent-runner -- --version`. The error was "No space left on device (os error 28)", after all tests had passed.
   - The second attempt of `main` run 48138440079, which started at 2026-12-08T22:40:17Z, passed with the same failed restore. So the smaller build of `main` still fit, and the failure counted as a failure of pull request #29.
   - On 2026-12-08, the Mokly workspace that requested pull request #29 chose to fix the failure there with the old option A of this item, the removal of the cache step, and to keep the smaller cache, option B below, for later. Pull request #29 removed the step.
-- **Problem:** The Rust job has no cache. Each run builds the workspace and its dependencies from scratch, in the job time of a run with no restore.
-- **Impact if no action:** Each CI run spends the time of a full build. No run fails for lack of disk because of a cache.
+- **Problem:** The Rust job has no cache, so each run builds the workspace and its dependencies with no saved build. Run 48180992411 of pull request #29, the first run with no cache step, took 2 minutes 19 seconds, and its step `Workspace gate` took 111 seconds. The runs with the failing restore took longer: 3 minutes 25 seconds to 5 minutes 14 seconds, for example 4 minutes 45 seconds for the passing rerun of `main` run 48138440079.
+- **Impact if no action:** Each run builds with no saved build, and the build time grows with the workspace. No run fails for lack of disk because of a cache.
 - **Root question:** How does the Rust job keep a working cache within the disk of its runner?
 - **Options:**
   - **A.** Change nothing. Each run builds with no cache. Effort: Small.

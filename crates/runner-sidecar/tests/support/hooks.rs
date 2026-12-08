@@ -205,6 +205,28 @@ impl HookedGateway {
         self.remaining()
     }
 
+    /// Stop serving, then release a held start and the held end call that
+    /// follows it. Check that the finish of the gateway waits for each, and
+    /// return that end call.
+    pub async fn finish_held_start_and_end(
+        mut self,
+        start: oneshot::Sender<()>,
+        end: oneshot::Sender<()>,
+    ) -> (RequestEnd, Finished) {
+        self.stop_serving().await;
+        let ended = {
+            let mut finish = pin!(self.gateway.finish());
+            assert_eq!(futures_util::poll!(&mut finish), Poll::Pending);
+            start.send(()).unwrap();
+            let ended = guarded(self.ends.recv()).await.unwrap();
+            assert_eq!(futures_util::poll!(&mut finish), Poll::Pending);
+            end.send(()).unwrap();
+            guarded(finish).await;
+            ended
+        };
+        (ended, self.remaining())
+    }
+
     async fn stop_serving(&mut self) {
         if let Some(sidecar) = self.sidecar.take() {
             guarded(sidecar.stop()).await;

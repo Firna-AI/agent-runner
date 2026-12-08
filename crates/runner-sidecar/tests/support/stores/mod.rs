@@ -34,6 +34,7 @@ pub fn embedded(logins: Arc<MemoryLogins>, revocations: Arc<dyn RevocationStore>
         logins,
         revocations,
         usage: None,
+        hooks: None,
     })
     .unwrap()
 }

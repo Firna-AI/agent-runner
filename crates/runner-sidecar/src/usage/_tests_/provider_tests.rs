@@ -5,6 +5,8 @@ use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 use serde_json::{Value, json};
 
+use crate::hooks::RequestId;
+
 use super::super::RawUsage;
 use super::answer_tests::read;
 use super::{Answer, ModelUsage};
@@ -141,6 +143,7 @@ fn codex_partial_stream_keeps_price_inputs_after_body_error() {
         TurnId::new("answer-test-turn").unwrap(),
         "answer-test-login".to_owned(),
         Agent::Codex,
+        RequestId::from_u128(1),
     );
     answer.observe(
         br#"data: {"type":"response.in_progress","response":{"service_tier":"priority","tool_usage":{"web_search":{"num_requests":0}}}}

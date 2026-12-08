@@ -4,6 +4,8 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 
+use crate::hooks::RequestId;
+
 use super::{Answer, ModelUsage, TokenUsage};
 
 const CLAUDE_START: &str =
@@ -292,7 +294,8 @@ pub(super) fn read(
     ]);
     let mut answer = Answer::new(agent, &headers);
     let turn = TurnId::new("answer-test-turn").unwrap();
-    let mut record = ModelUsage::new(turn, "answer-test-login".to_owned(), agent);
+    let request = RequestId::from_u128(1);
+    let mut record = ModelUsage::new(turn, "answer-test-login".to_owned(), agent, request);
     answer.observe(bytes);
     answer.finish(&mut record, true);
     record

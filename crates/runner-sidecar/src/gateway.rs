@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 
 use crate::clock::{Clock, WallClock};
 use crate::error::{Error, LoginUnavailable};
+use crate::hooks::RequestHooks;
 use crate::http;
 use crate::jobs::Jobs;
 use crate::logins::LoginStore;
@@ -34,6 +35,9 @@ pub struct GatewaySettings {
     pub revocations: Arc<dyn RevocationStore>,
     /// The optional destination for usage from successful model answers.
     pub usage: Option<Arc<dyn UsageSink>>,
+    /// The optional calls of the backend at the start and the end of each
+    /// model and Git request.
+    pub hooks: Option<Arc<dyn RequestHooks>>,
 }
 
 /// The model and Git credential gateway.
@@ -51,23 +55,36 @@ impl Gateway {
             settings.logins,
             settings.revocations,
             settings.usage,
+            settings.hooks,
         )
     }
 
     /// Load the sidecar's private TOML settings and file stores.
     pub async fn load(path: &Path) -> Result<Self, Error> {
-        Self::load_file_stores(path, None).await
+        Self::load_file_stores(path, None, None).await
     }
 
     /// Load the sidecar's private TOML settings and file stores with a usage sink for tests.
     #[cfg(feature = "test-support")]
     pub async fn load_with_usage(path: &Path, usage: Arc<dyn UsageSink>) -> Result<Self, Error> {
-        Self::load_file_stores(path, Some(usage)).await
+        Self::load_file_stores(path, Some(usage), None).await
+    }
+
+    /// Load the sidecar's private TOML settings and file stores with request
+    /// hooks and an optional usage sink, for tests.
+    #[cfg(feature = "test-support")]
+    pub async fn load_with_hooks(
+        path: &Path,
+        usage: Option<Arc<dyn UsageSink>>,
+        hooks: Arc<dyn RequestHooks>,
+    ) -> Result<Self, Error> {
+        Self::load_file_stores(path, usage, Some(hooks)).await
     }
 
     async fn load_file_stores(
         path: &Path,
         usage: Option<Arc<dyn UsageSink>>,
+        hooks: Option<Arc<dyn RequestHooks>>,
     ) -> Result<Self, Error> {
         let (listen, keys, logins, revocations) = settings::load(path).await?;
         let revocations = DenyList::open(
@@ -82,6 +99,7 @@ impl Gateway {
             Arc::new(logins),
             Arc::new(revocations),
             usage,
+            hooks,
         )
     }
 
@@ -91,6 +109,7 @@ impl Gateway {
         logins: Arc<dyn LoginStore>,
         revocations: Arc<dyn RevocationStore>,
         usage: Option<Arc<dyn UsageSink>>,
+        hooks: Option<Arc<dyn RequestHooks>>,
     ) -> Result<Self, Error> {
         let client = http::client()?;
         let clock: Arc<dyn Clock> = Arc::new(WallClock);
@@ -102,6 +121,7 @@ impl Gateway {
             oauth: Arc::new(OAuth::new(clock, refresher, logins, jobs.clone())),
             revocations,
             usage,
+            hooks,
             jobs,
         });
         Ok(Self { listen, state })
@@ -136,7 +156,7 @@ impl Gateway {
     }
 
     /// Stop reading abandoned model answers and drain rotations, revocations,
-    /// usage reports, and login refusal reports.
+    /// usage reports, login refusal reports, and request hook calls.
     /// Call this after stopping the server and renewal loop.
     /// Pending rotation saves make a final attempt before the gateway finishes.
     pub async fn finish(&self) {

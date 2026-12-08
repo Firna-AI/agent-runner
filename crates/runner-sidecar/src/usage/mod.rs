@@ -13,6 +13,8 @@ mod wire;
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 
+use crate::hooks::RequestId;
+
 pub(crate) use self::body::MeteredBody;
 
 /// One provider usage JSON object as text, with each top-level value unchanged.
@@ -53,6 +55,9 @@ pub struct ModelUsage {
     pub login_id: String,
     /// The agent in the verified turn token.
     pub agent: Agent,
+    /// The ID of the request of this answer. The request hooks get the
+    /// same ID.
+    pub request_id: RequestId,
     /// The model name reported by the provider, when present.
     pub model: Option<String>,
     /// The token counts as reported by the provider.
@@ -74,12 +79,14 @@ pub struct ModelUsage {
 }
 
 impl ModelUsage {
-    /// Create a record with the turn identity and unset usage fields.
-    pub fn new(turn_id: TurnId, login_id: String, agent: Agent) -> Self {
+    /// Create a record with the turn identity, the request ID, and unset
+    /// usage fields.
+    pub fn new(turn_id: TurnId, login_id: String, agent: Agent, request_id: RequestId) -> Self {
         Self {
             turn_id,
             login_id,
             agent,
+            request_id,
             model: None,
             tokens: TokenUsage::default(),
             provider_usage: None,

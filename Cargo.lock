@@ -1591,6 +1591,7 @@ dependencies = [
  "tracing-subscriber",
  "unimock",
  "url",
+ "uuid",
 ]
 
 [[package]]

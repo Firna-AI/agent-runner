@@ -12,6 +12,7 @@ use http_body_util::BodyExt as _;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
+use crate::hooks::RequestId;
 use crate::jobs::Jobs;
 use crate::token::Claims;
 use crate::warning::Warning;
@@ -34,11 +35,13 @@ struct Report {
 }
 
 impl MeteredBody {
-    /// Observe the body with the response headers and the logged-in turn's verified claims.
+    /// Observe the body with the response headers, the logged-in turn's
+    /// verified claims, and the ID of its request.
     pub(crate) fn wrap(
         inner: Body,
         headers: &HeaderMap,
         claims: &Claims,
+        request: RequestId,
         sink: Arc<dyn UsageSink>,
         jobs: Jobs,
     ) -> Body {
@@ -55,6 +58,7 @@ impl MeteredBody {
                     claims.turn_id.clone(),
                     claims.login_id.clone(),
                     claims.agent,
+                    request,
                 ),
             }),
             jobs,

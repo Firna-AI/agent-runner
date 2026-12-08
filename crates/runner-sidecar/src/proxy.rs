@@ -8,29 +8,28 @@ use url::Url;
 use crate::account;
 use crate::endpoint::append;
 use crate::headers;
+use crate::hooks::{RequestStart, Route};
 use crate::logins::{LoginId, LoginRefusal, ModelCredential, ModelLogin};
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
-use crate::route::Route;
 use crate::server::{SelectedModelLogin, State};
-use crate::token::Claims;
 use crate::usage::MeteredBody;
 
 pub(crate) async fn forward(
     state: &State,
-    claims: &Claims,
     login: SelectedModelLogin,
-    route: Route,
+    request: &RequestStart,
     query: Option<&str>,
     headers: &HeaderMap,
-    body: Bytes,
 ) -> Result<Response, Refusal> {
     let login = login.into_login();
     let upstream = &login.endpoint().or(Err(Refusal::Login))?;
+    let route = request.route;
+    let body = request.body.clone();
     let mut proxy = Proxy {
         state,
         login,
-        claims,
+        request,
         headers,
         renewed: false,
     };
@@ -67,7 +66,7 @@ pub(crate) async fn forward(
 struct Proxy<'a> {
     state: &'a State,
     login: ModelLogin,
-    claims: &'a Claims,
+    request: &'a RequestStart,
     headers: &'a HeaderMap,
     renewed: bool,
 }
@@ -88,7 +87,7 @@ impl Proxy<'_> {
             let answer = self.call(method, url, upload, routing_override).await?;
             if answer.status() == StatusCode::UNAUTHORIZED {
                 self.state.oauth.report_refusal(
-                    LoginId::Model(self.claims.login_id.clone()),
+                    LoginId::Model(self.request.claims.login_id.clone()),
                     LoginRefusal::Unauthorized,
                 );
                 if matches!(self.login.credential, ModelCredential::FixedToken(_)) {
@@ -110,7 +109,7 @@ impl Proxy<'_> {
                 return Ok(answer);
             }
         }
-        let login_id = &self.claims.login_id;
+        let login_id = &self.request.claims.login_id;
         if self.renewed {
             self.state.oauth.reject(login_id, &self.login).await;
             return Err(Refusal::Upstream);
@@ -158,12 +157,13 @@ impl Proxy<'_> {
             mask.body(body)
         } else if let Some(sink) = &self.state.usage
             && route.metered()
-            && sink.meters(&self.claims.login_id)
+            && sink.meters(&self.request.claims.login_id)
         {
             MeteredBody::wrap(
                 body,
                 &parts.headers,
-                self.claims,
+                &self.request.claims,
+                self.request.id,
                 sink.clone(),
                 self.state.jobs.clone(),
             )

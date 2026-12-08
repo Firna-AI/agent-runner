@@ -112,6 +112,7 @@ impl RequestEnd {
 
 /// The calls of a backend at the start and the end of each model and Git
 /// request of a turn.
+#[cfg_attr(test, unimock::unimock(api = RequestHooksMock))]
 #[async_trait::async_trait]
 pub trait RequestHooks: Send + Sync {
     /// Admit or refuse a request that passed the checks of the gateway,
@@ -124,3 +125,7 @@ pub trait RequestHooks: Send + Sync {
     /// `Gateway::finish` waits for.
     async fn end(&self, end: RequestEnd);
 }
+
+#[cfg(test)]
+#[path = "_tests_/request_tests.rs"]
+mod request_tests;

@@ -185,9 +185,11 @@ The sidecar forwards only these routes relative to those bases:
   It reads that answer to its end and drops it, as
   [Model usage](model-usage.md#answers-that-the-agent-leaves) says. The
   sidecar binary has no usage sink, so it always cancels.
-- The sidecar adds no model filter, no rate limit, and no limit on an
-  answer. Reason: subagents send requests in parallel, and agents choose
-  their own models.
+- The sidecar binary and a gateway without
+  [request hooks](request-hooks.md) add no model filter, no rate limit,
+  and no limit on an answer. Reason: subagents send requests in
+  parallel, and agents choose their own models. A backend can refuse a
+  request with its request hooks.
 - The sidecar keeps no copy of a request or an answer, beyond the small
   state of the [usage reader](model-usage.md#the-usage-reader). It
   writes no body and no header value to a log.

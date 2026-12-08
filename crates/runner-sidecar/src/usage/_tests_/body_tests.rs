@@ -245,7 +245,8 @@ fn wrap(inner: Body, sink: Arc<dyn UsageSink>) -> (Body, Jobs) {
     };
     let jobs = Jobs::default();
     let request = RequestId::from_u128(1);
-    let body = MeteredBody::wrap(inner, &headers, &claims, request, sink, jobs.clone());
+    let (body, metered) = MeteredBody::wrap(inner, &headers, &claims, request, sink, jobs.clone());
+    assert!(metered);
     (body, jobs)
 }
 

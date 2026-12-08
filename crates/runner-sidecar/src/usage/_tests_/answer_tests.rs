@@ -1,12 +1,9 @@
 //! The completeness and counts reported for different answer endings.
 
-use axum::http::{HeaderMap, HeaderValue, header};
-use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
 
-use crate::hooks::RequestId;
-
-use super::{Answer, ModelUsage, TokenUsage};
+use super::answer_reader::read;
+use super::{ModelUsage, TokenUsage};
 
 const CLAUDE_START: &str =
     "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n\n";
@@ -279,24 +276,4 @@ fn assert_partial_counts(record: ModelUsage, input: Option<u64>, output: Option<
         ..TokenUsage::default()
     };
     assert_eq!((record.tokens, record.partial), (tokens, true));
-}
-
-/// Read a model answer through normal body completion.
-pub(super) fn read(
-    agent: Agent,
-    media: &'static str,
-    encoding: &'static str,
-    bytes: &[u8],
-) -> ModelUsage {
-    let headers = HeaderMap::from_iter([
-        (header::CONTENT_TYPE, HeaderValue::from_static(media)),
-        (header::CONTENT_ENCODING, HeaderValue::from_static(encoding)),
-    ]);
-    let mut answer = Answer::new(agent, &headers);
-    let turn = TurnId::new("answer-test-turn").unwrap();
-    let request = RequestId::from_u128(1);
-    let mut record = ModelUsage::new(turn, "answer-test-login".to_owned(), agent, request);
-    answer.observe(bytes);
-    answer.finish(&mut record, true);
-    record
 }

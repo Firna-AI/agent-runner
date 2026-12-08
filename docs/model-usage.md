@@ -39,6 +39,7 @@ Each record holds these values:
 
 - The turn ID, the login ID, and the agent of the
   [turn token](credential-sidecar.md#the-turn-token).
+- The [request ID](request-hooks.md#the-request-id) of the answer.
 - The model that the answer names. It is empty when the answer names no
   model.
 - The token counts.

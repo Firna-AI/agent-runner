@@ -13,6 +13,9 @@ own server, with its own login store and revocation store.
   [metered routes](../../docs/model-usage.md#metered-routes) to an
   optional usage sink of the backend, for the logins that the sink
   meters.
+- Ask the optional [request hooks](../../docs/request-hooks.md) of the
+  backend whether each model and Git request can start, and tell them
+  how it ended.
 - Refresh and save OAuth credentials for Claude, ChatGPT, and GitHub. Each
   login has one refresh at a time across the gateways of a login store.
 - Report each [lasting refusal](../../docs/sidecar-stores.md#login-refusals)
@@ -36,14 +39,15 @@ error.
 
 `Gateway::load` builds the gateway of the binary from its TOML settings,
 with file stores that stay private to this crate. The gateway of the
-binary has no usage sink. `Gateway::new` builds a gateway from a
-`GatewaySettings`: the public keys by `kid`, a login store, a revocation
-store, and an optional usage sink. It refuses an empty key list, an empty
-`kid`, and a weak key. A gateway from `Gateway::new` has no listen
-address, so `Gateway::listen` returns `None`. The gateway reports its
-warnings through `tracing`, so an embedding server collects them with its
-own subscriber. Each warning is a fixed text with no field, and its
-target is `runner_sidecar::warning`.
+binary has no usage sink and no request hooks. `Gateway::new` builds a
+gateway from a `GatewaySettings`: the public keys by `kid`, a login
+store, a revocation store, an optional usage sink, and optional request
+hooks. It refuses an empty key list, an empty `kid`, and a weak key. A
+gateway from `Gateway::new` has no listen address, so `Gateway::listen`
+returns `None`. The gateway reports its warnings through `tracing`, so
+an embedding server collects them with its own subscriber. Each warning
+is a fixed text with no field, and its target is
+`runner_sidecar::warning`.
 
 Backends can use `runner_sidecar::token::sign` to issue a signed `tt1`
 token. Use the prefix that matches the client and login kind.
@@ -165,7 +169,8 @@ does not read the answers. The record uses `TurnId` and `Agent` from
 sink.
 
 - A `ModelUsage` holds the `turn_id`, `login_id`, and `agent` of the
-  verified turn token. It also holds the `model` that the answer names,
+  verified turn token, and the `request_id` of its request. It also
+  holds the `model` that the answer names,
   the counts in `tokens`, the price inputs `provider_usage`,
   `provider_tool_usage`, `service_tier`, and `web_searches`, and the
   `partial` flag.
@@ -224,6 +229,42 @@ sink.
   does not break a backend. A backend cannot build them with a struct
   literal. In a test, call `ModelUsage::new` or `TokenUsage::default`,
   then set the fields.
+
+### Request hooks
+
+A backend implements `runner_sidecar::hooks::RequestHooks` with
+`#[async_trait::async_trait]` to decide on each model and Git request of
+a turn before the gateway forwards it. It sets the hooks in
+`GatewaySettings::hooks`. Without hooks, the gateway admits each request
+that passes its checks. [Request hooks](../../docs/request-hooks.md)
+gives the requirements.
+
+- `start` gets a `RequestStart` after the checks of the gateway and
+  before the final read of the login: the `id`, the verified `claims`,
+  the `route`, and the `body` exactly as the upstream gets it. It returns
+  `Ok(())` to admit the request, or a `RequestRefusal`: `Refused` gives
+  HTTP 403 with `request_refused`, `Busy` gives HTTP 429 with
+  `request_busy` and no `retry-after`, and `Unavailable` gives HTTP 503
+  with `request_check_unavailable`. A `start` that panics gives the
+  answer of `Unavailable`.
+- `start` runs on a background task, so it runs to its end also when the
+  agent leaves the request. The request waits for its result.
+- `end` gets a `RequestEnd` once for each admitted request, after `start`
+  returned, on a background task. The answer never waits for it. It
+  holds the `id`, the `status` of the answer of the gateway or `None`
+  when the request ended with no answer, and `records_usage`.
+- `records_usage` is `true` only when the usage sink gets a record of the
+  answer. That record carries the same ID in `ModelUsage::request_id`.
+  It can reach the sink before or after `end`.
+- `Route` names the route, and `Route::metered` says whether its answers
+  give usage records. `RequestId` is a random version 4 UUID, and its
+  `Display` gives the hyphenated lower-case form.
+- The hooks get no token and no secret. Keep no copy of the body after
+  `start` returns, and write no part of it to a log or an error. Return
+  from each call, because `Gateway::finish` waits for each started call.
+- `RequestStart`, `RequestEnd`, `RequestRefusal`, and `Route` are
+  `#[non_exhaustive]`. In a test, build the values with
+  `RequestStart::new`, `RequestEnd::new`, and `RequestId::from_u128`.
 
 ## Quick Start
 
@@ -289,7 +330,8 @@ address. See the [provisioning instructions](../../docs/sidecar-stores.md#first-
 This backend serves the gateway under `/gateway` beside its own routes.
 It supplies a login store and a revocation store, as [Stores](#stores)
 says. Its `usage` argument is a [usage sink](#usage-sink), or `None` for
-no usage records.
+no usage records. Its `hooks` argument is the
+[request hooks](#request-hooks), or `None` to admit each request.
 
 ```rust
 use std::collections::BTreeMap;
@@ -299,6 +341,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::routing::get;
 use ed25519_dalek::VerifyingKey;
+use runner_sidecar::hooks::RequestHooks;
 use runner_sidecar::logins::LoginStore;
 use runner_sidecar::revocation::RevocationStore;
 use runner_sidecar::usage::UsageSink;
@@ -310,6 +353,7 @@ async fn serve(
     logins: Arc<dyn LoginStore>,
     revocations: Arc<dyn RevocationStore>,
     usage: Option<Arc<dyn UsageSink>>,
+    hooks: Option<Arc<dyn RequestHooks>>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let gateway = Gateway::new(GatewaySettings {
@@ -317,6 +361,7 @@ async fn serve(
         logins,
         revocations,
         usage,
+        hooks,
     })?;
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -328,7 +373,7 @@ async fn serve(
         served = server => served,
         () = gateway.renew_logins() => Ok(()),
     };
-    // The stores and the sink stay usable here, until `finish` returns.
+    // The stores, the sink, and the hooks stay usable until `finish` returns.
     gateway.finish().await;
     served?;
     Ok(())
@@ -346,9 +391,10 @@ idle logins until the caller drops it. Run it also when
 rotation state of removed logins and expired rejection markers. Stop
 serving and drop `renew_logins` before you call `finish`. `finish` stops
 the reads of answers that the agent left. It waits for the started
-refreshes, save retries, revocation saves, usage reports, and refusal
-reports. It gives each failed save one last attempt. Keep both stores
-and the usage sink usable until `finish` returns. `Gateway::serve` does
+refreshes, save retries, revocation saves, usage reports, refusal
+reports, and request hook calls. It gives each failed save one last
+attempt. Keep both stores, the usage sink, and the request hooks usable
+until `finish` returns. `Gateway::serve` does
 the same steps for one listener.
 
 `Gateway::github_token(id)` gives the backend the current access token
@@ -373,10 +419,14 @@ cargo test --locked -p runner-sidecar
 The Cargo feature `test-support` adds
 `Gateway::load_with_usage(path, usage)`, for tests only. It loads the
 TOML settings and the file stores as `Gateway::load` does, and sets the
-usage sink `usage`. The crate's integration tests turn the feature on.
-The metering tests use it with the recording
-[usage sink](tests/support/usage.rs) of the tests. The sidecar binary
-has no usage sink and no setting for one.
+usage sink `usage`. The feature also adds
+`Gateway::load_with_hooks(path, usage, hooks)`, which sets the request
+hooks `hooks` and the optional usage sink `usage`. The crate's
+integration tests turn the feature on. The metering tests use them with
+the recording [usage sink](tests/support/usage.rs) of the tests, and the
+hooks tests with the recording [request hooks](tests/support/hooks.rs).
+The sidecar binary has no usage sink, no request hooks, and no setting
+for them.
 
 The crate's `clippy.toml` forbids `tokio::spawn`, `tokio::task::spawn`,
 `tokio::runtime::Handle::spawn`, and
@@ -396,9 +446,16 @@ the workspace file.
 ### Key Code
 
 - [Gateway](src/gateway.rs) builds the gateway from `GatewaySettings` or
-  the TOML settings, gives the tests a TOML gateway with a usage sink,
-  serves its router, and gives a backend the fresh access token of a
-  GitHub login.
+  the TOML settings, gives the tests a TOML gateway with a usage sink or
+  request hooks, serves its router, and gives a backend the fresh access
+  token of a GitHub login.
+- [Request hooks](src/hooks/request.rs) defines `RequestHooks`,
+  `RequestStart`, `RequestEnd`, `RequestRefusal`, and `RequestId`.
+- [Admission](src/hooks/admission.rs) runs the start call of each
+  request on the gateway task tracker, and the end call of each admitted
+  request.
+- [Route](src/hooks/route.rs) defines `Route`, the allowlist of gateway
+  routes.
 - [Logins](src/logins.rs) defines the login records, `LoginRefusal`,
   `LoginStore`, and `TokenLock`.
 - [Login checks](src/login_record.rs) checks each login that a store
@@ -433,3 +490,4 @@ the workspace file.
 - [Credential sidecar](../../docs/credential-sidecar.md)
 - [Sidecar stores](../../docs/sidecar-stores.md)
 - [Model usage](../../docs/model-usage.md)
+- [Request hooks](../../docs/request-hooks.md)

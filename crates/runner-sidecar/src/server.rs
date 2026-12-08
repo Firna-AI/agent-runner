@@ -12,7 +12,7 @@ use runner_protocol::turns::Agent;
 
 use crate::git::Grant;
 use crate::headers;
-use crate::hooks::{RequestHooks, RequestId, RequestStart, Route};
+use crate::hooks::{self, Reply, RequestHooks, RequestId, RequestStart, Route};
 use crate::http::ModelHttp;
 use crate::jobs::Jobs;
 use crate::login_record::read_model;
@@ -34,10 +34,6 @@ pub(crate) struct State {
     pub(crate) usage: Option<Arc<dyn UsageSink>>,
     /// The optional calls of the backend at the start and the end of each
     /// model and Git request.
-    #[expect(
-        dead_code,
-        reason = "the gateway calls the request hooks in the next commit"
-    )]
     pub(crate) hooks: Option<Arc<dyn RequestHooks>>,
     pub(crate) jobs: Jobs,
 }
@@ -232,11 +228,16 @@ async fn handle(state: &State, request: Request) -> Result<Response, Refusal> {
         upload::receive(&parts.headers, body, route.codex_upload()).await?
     };
     let request = RequestStart::new(RequestId::random(), verified.claims().clone(), route, body);
-    if route == Route::GitCredential {
-        return state.github(&verified).await;
+    let admission = hooks::admit(state.hooks.as_ref(), &state.jobs.tracker, &request).await?;
+    let reply = async {
+        if route == Route::GitCredential {
+            return state.github(&verified).await.map(Reply::unmetered);
+        }
+        let login = state
+            .select_model(route, &verified, header_kind, &login)
+            .await?;
+        proxy::forward(state, login, &request, parts.uri.query(), &parts.headers).await
     }
-    let login = state
-        .select_model(route, &verified, header_kind, &login)
-        .await?;
-    proxy::forward(state, login, &request, parts.uri.query(), &parts.headers).await
+    .await;
+    Ok(admission.answer(reply))
 }

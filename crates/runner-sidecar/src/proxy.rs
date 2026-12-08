@@ -8,7 +8,7 @@ use url::Url;
 use crate::account;
 use crate::endpoint::append;
 use crate::headers;
-use crate::hooks::{RequestStart, Route};
+use crate::hooks::{Reply, RequestStart, Route};
 use crate::logins::{LoginId, LoginRefusal, ModelCredential, ModelLogin};
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
@@ -21,7 +21,7 @@ pub(crate) async fn forward(
     request: &RequestStart,
     query: Option<&str>,
     headers: &HeaderMap,
-) -> Result<Response, Refusal> {
+) -> Result<Reply, Refusal> {
     let login = login.into_login();
     let upstream = &login.endpoint().or(Err(Refusal::Login))?;
     let route = request.route;
@@ -145,7 +145,7 @@ impl Proxy<'_> {
         Ok(self.state.http.send(url, request).await?)
     }
 
-    fn answer(&self, route: Route, response: Response) -> Result<Response, Refusal> {
+    fn answer(&self, route: Route, response: Response) -> Result<Reply, Refusal> {
         let (mut parts, body) = response.into_parts();
         let success = parts.status.is_success();
         if !success && account::encoded(&parts.headers) {
@@ -153,8 +153,8 @@ impl Proxy<'_> {
         }
         let mask = Mask::new(&self.login)?;
         let downstream = headers::downstream(&parts.headers, route.chatgpt(), &mask);
-        let body = if !success {
-            mask.body(body)
+        let (body, records_usage) = if !success {
+            (mask.body(body), false)
         } else if let Some(sink) = &self.state.usage
             && route.metered()
             && sink.meters(&self.request.claims.login_id)
@@ -168,9 +168,12 @@ impl Proxy<'_> {
                 self.state.jobs.clone(),
             )
         } else {
-            body
+            (body, false)
         };
         parts.headers = downstream;
-        Ok(Response::from_parts(parts, body))
+        Ok(Reply {
+            response: Response::from_parts(parts, body),
+            records_usage,
+        })
     }
 }

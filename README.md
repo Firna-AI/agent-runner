@@ -96,6 +96,8 @@ Windows is not supported.
   and the login and revocation stores.
 - [Model usage](docs/model-usage.md): the usage sink, the usage records of
   the gateway, the token counts, and the metered routes.
+- [Request hooks](docs/request-hooks.md): the start call and the end call
+  of a backend for each model and Git request, and the refusals.
 - [Secrets](docs/secrets.md): the request, the approval, the run, backend
   tools, and the output filter.
 - [Files and stats](docs/files-and-stats.md): the roots, the reports, the

@@ -36,7 +36,8 @@ enum NextCall {
 }
 
 impl MemoryUsage {
-    fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<ModelUsage>) {
+    /// Make a sink and the receiver of its records.
+    pub fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<ModelUsage>) {
         let (records, received) = mpsc::unbounded_channel();
         let sink = Self {
             records,

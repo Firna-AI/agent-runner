@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::hooks::RequestId;
 
 use super::super::RawUsage;
-use super::answer_tests::read;
+use super::answer_reader::read;
 use super::{Answer, ModelUsage};
 
 const CLAUDE_START: &str =

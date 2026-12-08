@@ -13,6 +13,8 @@ These docs hold the requirements:
 - [Credential sidecar](credential-sidecar.md): the turn token and the
   gateway. [Sidecar stores](sidecar-stores.md) gives the logins and stores.
   [Model usage](model-usage.md) gives the usage records of the gateway.
+  [Request hooks](request-hooks.md) gives the calls of a backend at the
+  start and the end of each request.
 - [Secrets](secrets.md): approved runs with secret values, backend tools,
   and the output filter.
 - [Files and stats](files-and-stats.md): the roots, the file reports, the
@@ -132,7 +134,9 @@ These rules hold at the boundaries:
    When a backend that serves the gateway gives it a usage sink, the
    gateway reports the provider usage of the answers of the
    [metered routes](model-usage.md#metered-routes) to that sink, for the
-   logins that the sink meters.
+   logins that the sink meters. When the backend gives it
+   [request hooks](request-hooks.md), the gateway asks them whether each
+   model and Git request can start, and tells them how it ended.
 3. **Secret runs and backend tools.** The agent calls a tool of the
    runner server. The server asks the runner over a private socket. The
    runner sends `secret.request` or `tool.call` to the backend, and gets

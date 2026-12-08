@@ -36,7 +36,8 @@ struct Report {
 
 impl MeteredBody {
     /// Observe the body with the response headers, the logged-in turn's
-    /// verified claims, and the ID of its request.
+    /// verified claims, and the ID of its request. Also return whether the
+    /// sink gets a record of the body.
     pub(crate) fn wrap(
         inner: Body,
         headers: &HeaderMap,
@@ -44,12 +45,12 @@ impl MeteredBody {
         request: RequestId,
         sink: Arc<dyn UsageSink>,
         jobs: Jobs,
-    ) -> Body {
+    ) -> (Body, bool) {
         let Ok(runtime) = Handle::try_current() else {
             Warning::IncompleteUsage.log();
-            return inner;
+            return (inner, false);
         };
-        Body::new(Self {
+        let body = Body::new(Self {
             inner,
             report: Some(Report {
                 sink,
@@ -63,7 +64,8 @@ impl MeteredBody {
             }),
             jobs,
             runtime,
-        })
+        });
+        (body, true)
     }
 
     fn report(&mut self, ended: bool) {

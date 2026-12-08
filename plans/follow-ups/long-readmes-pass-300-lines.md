@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-07, from branch `calummoore/mokly-connect-212-d-213-a-420-c-in-agent-jgja`, found in the implementation of its docs.
-- **Location:** `crates/runner-cli/README.md` (329 lines), with `### Embed the runner` at `:115` to `:272`. `crates/runner-sidecar/README.md` (435 lines), with `### Stores` at `:62` to `:154`, `### Usage sink` at `:155` to `:227`, and `### Embed the gateway` at `:287` to `:366`.
+- **Location:** `crates/runner-cli/README.md` (329 lines), with `### Embed the runner` at `:115` to `:272`. `crates/runner-sidecar/README.md` (493 lines), with `### Stores` at `:66` to `:158`, `### Usage sink` at `:159` to `:232`, `### Request hooks` at `:233` to `:268`, and `### Embed the gateway` at `:328` to `:412`.
 - **Reason:** The change that found the problem kept its docs work narrow, and a split moves anchors that other docs and follow-up items link.
 
 - **Terms:**
@@ -14,14 +14,15 @@
   - The gate of the repository checks only the length of Rust files. `cargo xtask rust-file-length-lint` keeps each Rust file under `crates/` and `xtask/` at 300 lines or fewer.
   - On `origin/main` at `00656b3`, `crates/runner-cli/README.md` had 304 lines and `crates/runner-sidecar/README.md` had 415.
   - The change of 2026-12-07 applied three answers of the user of 2026-12-06. It added the host rule for the children of the runner and the refusal of agent starts after a force stop to `crates/runner-cli/README.md`. It added the store ID rule for refusal reports to `crates/runner-sidecar/README.md`. It did not split them, because the orchestrator of the user's Mokly plan kept that change narrow, and a split moves anchors that other docs and follow-up items link.
+  - The request hooks change of 2026-12-08 added the section `### Request hooks` and the hooks of the embedding example to `crates/runner-sidecar/README.md`. It did not split the README, because its brief, which the orchestrator of the user's Mokly plan wrote, asked for the README update of the new public API and kept the docs work narrow.
   - Each option below keeps the 300-line rule as a requirement, because the always-on rules of the user state it for every file.
-- **Problem:** `wc -l crates/runner-cli/README.md crates/runner-sidecar/README.md` gives 329 and 435 lines, both over the 300-line rule. Both passed it before the change of 2026-12-07, so the rule did not stop the growth.
+- **Problem:** `wc -l crates/runner-cli/README.md crates/runner-sidecar/README.md` gives 329 and 493 lines, both over the 300-line rule. Both passed it before the change of 2026-12-07, so the rule did not stop the growth.
 - **Impact if no action:** The two READMEs keep growing with each public behaviour of their crates, and each new link into them makes a later split cost more. A host developer reads more text to find the API that the host needs.
 - **Root question:** How do the crate READMEs stay under the length rule of the user while they document the public behaviour of each crate?
 - **Options:**
   - **A.** Split each README into linked pages in one docs-only branch, and change no requirement. Move whole sections to new pages in the crate folder, and link each page from the README, until each file is near the target of about 200 lines. Effort: Medium. Candidates:
     - `crates/runner-cli/README.md`, 29 lines over 300: `### Embed the runner`, `:115` to `:272`, 158 lines. Quick Start then keeps "Run the binary" and links the new page.
-    - `crates/runner-sidecar/README.md`, 135 lines over 300: `### Stores`, `:62` to `:154`, 93 lines, and `### Usage sink`, `:155` to `:227`, 73 lines. `### Embed the gateway`, `:287` to `:366`, 80 lines, can follow them.
+    - `crates/runner-sidecar/README.md`, 193 lines over 300: `### Stores`, `:66` to `:158`, 93 lines, `### Usage sink`, `:159` to `:232`, 74 lines, and `### Request hooks`, `:233` to `:268`, 36 lines. `### Embed the gateway`, `:328` to `:412`, 85 lines, can follow them.
     - Then update each link to a moved anchor. `git grep -n 'runner-cli/README.md#\|runner-sidecar/README.md#' -- ':!plans/follow-ups/long-readmes-pass-300-lines.md'` lists them, 5 lines on 2026-12-08, at commit `127daa0`, all into `crates/runner-cli/README.md`: two to `#embed-the-runner`, two to `#first-start-measurement`, and one to `#quick-start`.
     - Also update the links inside each README that point to a moved section. `grep -n '](#' <README>` lists them. On 2026-12-08, at commit `127daa0`, `crates/runner-cli/README.md:84` links `#embed-the-runner`. `crates/runner-sidecar/README.md:120` links `#embed-the-gateway`, `:290` links `#stores`, and `:291` links `#usage-sink`.
     - Also update each follow-up item that cites a moved section or a line of these READMEs, as "Keeping an item current" of the `plans` skill says. `grep -l 'crates/runner-cli/README.md\|crates/runner-sidecar/README.md' plans/follow-ups/*.md | grep -v long-readmes-pass-300-lines` lists them, 6 items on 2026-12-08, at commit `127daa0`.
@@ -37,6 +38,7 @@
   - Commit `0c440ee` of 2026-12-04 took `crates/runner-cli/README.md` from 110 to 264 lines. Commit `64d67b3` of 2026-12-05 took it from 273 to 303 lines, past 300, and commit `4e6a7e3` took it to 304.
   - Commit `dab30a8` of 2026-12-02 took `crates/runner-sidecar/README.md` from 260 to 311 lines, past 300. Commits `ab7cb91`, `3f95c1f`, `4db3fb2`, `9309580`, and `9b5bb10` then took it to 415.
   - The change of 2026-12-07 took the two READMEs to 329 and 421 lines.
+  - The request hooks change of 2026-12-08 took `crates/runner-sidecar/README.md` from 435 to 493 lines, with the new section `### Request hooks`.
 - **Related:**
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same class. Seven docs under `docs/` pass the length target of the `documentation` skill. One docs-only branch can split those docs and these READMEs together, and update the links of both.
   - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same file. It cites "Embed the runner" of `crates/runner-cli/README.md` by its lines, and its option B changes the examples there. Option A here moves that section, so the later of the two branches updates the references of the other.

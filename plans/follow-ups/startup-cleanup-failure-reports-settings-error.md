@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, a problem outside the scope from the check of finding 380.
-- **Location:** `crates/runner-agents/src/storage.rs:40`, `Storage::prepare`, which removes the `turns` folder at `:55` and returns `AgentError::Failed` at `:58`. `crates/runner-agents/src/driver.rs:32`, `Driver::discover`, which opens the storage at `:52`. `crates/runner-cli/src/composition.rs:110`, where `Composition::run` maps each error of `Driver::discover` to `Error::Settings("agents")`. `docs/credential-sidecar.md:217` to `:219`, the rule on the removal at startup.
+- **Location:** `crates/runner-agents/src/storage.rs:40`, `Storage::prepare`, which removes the `turns` folder at `:55` and returns `AgentError::Failed` at `:58`. `crates/runner-agents/src/driver.rs:32`, `Driver::discover`, which opens the storage at `:52`. `crates/runner-cli/src/composition.rs:110`, where `Composition::run` maps each error of `Driver::discover` to `Error::Settings("agents")`. `docs/credential-sidecar.md:219` to `:221`, the rule on the removal at startup.
 - **Reason:** The startup removal is the same on `origin/main`, so the problem is outside the change of the branch that found it.
 
 - **Terms:**
@@ -13,7 +13,7 @@
 - **Background:**
   - Each agent process gets a private process folder in the `turns` folder, at `crates/runner-agents/src/storage.rs:77` to `:83`.
   - A crash of the runner can leave private process folders. So `Storage::prepare` removes the whole `turns` folder at each start, at `:55`, and makes it again at `:60`.
-  - `docs/credential-sidecar.md:217` to `:219` requires this: "Before its first connection, it removes each such file that a crash left."
+  - `docs/credential-sidecar.md:219` to `:221` requires this: "Before its first connection, it removes each such file that a crash left."
   - The removal uses `std::fs::remove_dir_all`, which stops at its first error. For each error other than "not found", `prepare` returns `AgentError::Failed`.
   - `Driver::discover` then fails, and `Composition::run` reports `Error::Settings("agents")`, with the text `[runner-core] invalid runner setting agents`.
   - `Storage::open` runs `prepare` when the driver found an agent program, and also when the `.agents` folder already exists.
@@ -26,7 +26,7 @@
   - **C.** Keep the removal, and warn through `tracing` with the path of the folder that stays and the kind of the error, before the start fails with the same error. C needs no change of a public type. Effort: Small.
 - **Left out:**
   - Change nothing. The settings error names no cause, so it fails the goal.
-  - Start with a warning and leave the folder. It breaks the rule of `docs/credential-sidecar.md:217` to `:219` that the runner removes each file that a crash left before its first connection.
+  - Start with a warning and leave the folder. It breaks the rule of `docs/credential-sidecar.md:219` to `:221` that the runner removes each file that a crash left before its first connection.
 - **Wider fix:** B. One removal helper then serves the startup and every stop path.
 - **Previous examples:** `UnixProcess::remove_files` at `crates/runner-agents/src/process_platform.rs:111` stops at its first error in the same way. `plans/follow-ups/private-folder-removal-stops-at-first-error.md` holds that case.
 - **Related:**

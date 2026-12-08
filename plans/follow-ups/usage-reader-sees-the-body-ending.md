@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-03, from branch `calummoore/agents-panel-agent-runner-answers-of-c5f4`, review round 2, finding 113. Its finding check proposed this wider fix as option E, here option B, and the working agent split it off.
-- **Location:** `crates/runner-sidecar/src/usage/answer.rs:85`, `Answer::finish`, with its doc comment at `:84`, which takes `ended` and sets `record.partial = !ended || ...` at `:114`. `crates/runner-sidecar/src/usage/body.rs:151`, `Report::finish`, with its doc comment at `:150`, which passes `ended` to `Answer::finish` at `:157`. The two test calls of `Answer::finish`: `crates/runner-sidecar/src/usage/_tests_/provider_tests.rs:152`, in the test at `:134`, and `crates/runner-sidecar/src/usage/_tests_/answer_tests.rs:297`, in the helper `read`. `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:61` and `:105`, the two body tests with a failed body.
+- **Location:** `crates/runner-sidecar/src/usage/answer.rs:85`, `Answer::finish`, with its doc comment at `:84`, which takes `ended` and sets `record.partial = !ended || ...` at `:114`. `crates/runner-sidecar/src/usage/body.rs:157`, `Report::finish`, with its doc comment at `:156`, which passes `ended` to `Answer::finish` at `:163`. The two test calls of `Answer::finish`: `crates/runner-sidecar/src/usage/_tests_/provider_tests.rs:155`, in the test at `:136`, and `crates/runner-sidecar/src/usage/_tests_/answer_reader.rs:27`, in the helper `read` that the usage tests share. `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:62` and `:106`, the two body tests with a failed body.
 - **Reason:** B moves the body-ending check into `body.rs`, outside the diff of the branch that found it, and that branch had used both review fix rounds.
 
 - **Terms:**
@@ -13,16 +13,16 @@
   - **Left answer:** a successful answer that the agent stops reading before its end, which the body wrapper then reads to its end in a background task.
   - **Partial record:** a `ModelUsage` with `partial: true`, for an answer that is not complete as `docs/model-usage.md` defines it.
 - **Background:**
-  - `MeteredBody::wrap` creates the record with `ModelUsage::new` at `body.rs:54` to `:58`, which sets the turn ID, the login ID, and the agent.
-  - `Report::finish` at `body.rs:151` calls `Answer::finish(&mut record, ended)` at `:157`. It runs when the body ends or fails, through `MeteredBody::report` at `:65`. It also runs when the read of a left answer ends, fails, or stops, at `:118` to `:119`.
+  - `MeteredBody::wrap` creates the record with `ModelUsage::new` at `body.rs:58` to `:63`, which sets the turn ID, the login ID, and the agent.
+  - `Report::finish` at `body.rs:157` calls `Answer::finish(&mut record, ended)` at `:163`. It runs when the body ends or fails, through `MeteredBody::report` at `:71`. It also runs when the read of a left answer ends, fails, or stops, at `:124` to `:125`.
   - `Answer::finish` fills each other field of the record: the model, the token counts, `provider_usage`, `provider_tool_usage`, the service tier, the web searches, and `partial`. Only `partial` uses `ended`.
-  - `docs/model-usage.md`, "Complete and partial answers", says at `:180` to `:182`: "An answer is complete when its final event, or its whole JSON value, arrived with its usage, and its body ended without an error."
+  - `docs/model-usage.md`, "Complete and partial answers", says at `:181` to `:183`: "An answer is complete when its final event, or its whole JSON value, arrived with its usage, and its body ended without an error."
   - On 2026-12-03 the user chose that a body failure after the final usage still gives a partial record. The doc rejects the other choice at `:183` to `:185`, because the record would then not show the failure.
   - The same section says at `:200`: "A partial record holds the counts that the gateway could read." The "Usage sink" section of `crates/runner-sidecar/README.md` says of `partial` at line 200: "The fields then hold what the gateway could read."
   - Three tests check the existing fields after a body failure:
-    - `forwards_an_upstream_error_and_reports_partial_usage_once` at `body_tests.rs:61`, from commit `dab30a8` of 2026-12-02. It compares the whole record of a Claude JSON answer.
-    - `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `body_tests.rs:105`, from commit `2b43ab6` of 2026-12-02. It compares the whole record of a left Claude JSON answer.
-    - `codex_partial_stream_keeps_price_inputs_after_body_error` at `provider_tests.rs:134`, from commit `4db3fb2` of 2026-12-02. It checks the Codex service tier, the web searches, `provider_tool_usage`, and `partial`.
+    - `forwards_an_upstream_error_and_reports_partial_usage_once` at `body_tests.rs:62`, from commit `dab30a8` of 2026-12-02. It compares the whole record of a Claude JSON answer.
+    - `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `body_tests.rs:106`, from commit `2b43ab6` of 2026-12-02. It compares the whole record of a left Claude JSON answer.
+    - `codex_partial_stream_keeps_price_inputs_after_body_error` at `provider_tests.rs:136`, from commit `4db3fb2` of 2026-12-02. It checks the Codex service tier, the web searches, `provider_tool_usage`, and `partial`.
   - On 2026-12-03 the branch that found this item added `provider_tool_usage` to the Codex test. It also renamed that test from `codex_partial_stream_keeps_service_tier_and_finished_searches`. It added no other test on the failed-body path.
 - **Problem:** `Answer::finish` takes the body ending at `answer.rs:85`, and only the `partial` line at `:114` uses it. So a change in the usage reader can make any field depend on it, for example set `provider_tool_usage` only when `ended` is true. Only a test case on the failed-body path for each field catches that, and a new field gets none unless its author adds one.
 - **Impact if no action:** A later field, or a change to an existing field, can drop a value that the gateway read before a body failure. Only a test for that field catches it.
@@ -30,10 +30,10 @@
 - **Options:**
   - **A.** Change nothing. Each field keeps a test case on the failed-body path. Risk: a new field gets no such case unless its author adds one. A change can then drop its value after a body failure, and no test fails. Effort: Small.
   - **B.** Remove `ended` from `Answer::finish`. In `Report::finish`, set `record.partial |= !ended` after `answer.finish(&mut record)` and before the partial warning check. Cost: the completeness rule then lives in two places, the usage reader for the content and the body wrapper for the body ending. The change also reaches `body.rs` and two test files. Effort: Small.
-    - Update the two test calls of `Answer::finish`, at `provider_tests.rs:152` and `answer_tests.rs:297`.
-    - The test `codex_partial_stream_keeps_price_inputs_after_body_error` at `provider_tests.rs:134` then has no body error. Its stream still ends before its final event, so keep the test for that case. Rename it, for example to `codex_stream_without_a_final_event_keeps_price_inputs`.
-    - Change the doc comment of `Answer::finish` at `answer.rs:84`, which says that the method adds "the completeness of the body". Change the doc comment of `Report::finish` at `body.rs:150`, so that it names the body ending.
-    - The body tests at `body_tests.rs:61` and `:105` already check that the body wrapper keeps the output of the usage reader and sets the flag.
+    - Update the two test calls of `Answer::finish`, at `provider_tests.rs:155` and `answer_reader.rs:27`.
+    - The test `codex_partial_stream_keeps_price_inputs_after_body_error` at `provider_tests.rs:136` then has no body error. Its stream still ends before its final event, so keep the test for that case. Rename it, for example to `codex_stream_without_a_final_event_keeps_price_inputs`.
+    - Change the doc comment of `Answer::finish` at `answer.rs:84`, which says that the method adds "the completeness of the body". Change the doc comment of `Report::finish` at `body.rs:156`, so that it names the body ending.
+    - The body tests at `body_tests.rs:62` and `:106` already check that the body wrapper keeps the output of the usage reader and sets the flag.
     - `Report::finish` then gets both `ended` and the record, but it fills no field.
   - **C.** Keep `ended` in `Answer::finish`. Move the code that fills the fields into a private helper in `answer.rs`. Cost: `Answer::finish` still gets both `ended` and the record, so a later change there can again make a field depend on `ended`. Effort: Small.
     - The helper does not take `ended`. It returns whether the content was complete. `Answer::finish` calls it, then sets `record.partial` from that result and `ended`.
@@ -45,7 +45,7 @@
 - **Wider fix:** B. The usage reader then never gets the body ending, so a change in `answer.rs` alone cannot make a field depend on it. C is a structural fix too, but `Answer::finish` still gets both `ended` and the record.
 - **Previous examples:** Commit `2b43ab6` of 2026-12-02 added a failed-body test for the retained usage of a left answer. Commit `4db3fb2` of 2026-12-02 added a failed-body test for the Codex service tier and web searches. On 2026-12-03 the branch that found this item added `provider_tool_usage` to that test.
 - **Related:**
-  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Both items name `Report::finish` at `crates/runner-sidecar/src/usage/body.rs:151` and the tests in `body_tests.rs`. B adds one line to `Report::finish`. Option D of that item changes only how the body jobs spawn, and it adds tests to `body_tests.rs`. The fixes do not conflict.
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. Both items name `Report::finish` at `crates/runner-sidecar/src/usage/body.rs:157` and the tests in `body_tests.rs`. B adds one line to `Report::finish`. Option D of that item changes only how the body jobs spawn, and it adds tests to `body_tests.rs`. The fixes do not conflict.
   - `plans/follow-ups/long-readmes-pass-300-lines.md`: same file. Its option A moves the "Usage sink" section of `crates/runner-sidecar/README.md`, which **Background** here cites by its line, to a new page. The later of the two branches updates the reference of the other.
 - **Recommendation:** B. Unlike C, it keeps the body ending out of the usage reader, so a change in `answer.rs` alone cannot make a field depend on it.
 - **Action:** fix after merge, apply B, because B reaches `body.rs` outside the diff, and the branch that found it had used both review fix rounds.

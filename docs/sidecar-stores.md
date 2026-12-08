@@ -209,15 +209,16 @@ it for turns.
   agent left. It waits for the stopped reads and for the calls of the
   [usage sink](model-usage.md#shutdown) that have started. It also waits
   for the refreshes, the retries of failed saves, the revocation saves,
-  and the [refusal reports](#login-refusals) that have started.
+  the [refusal reports](#login-refusals), and the calls of the
+  [request hooks](request-hooks.md#shutdown) that have started.
 - A failed save that waits for its retry gets one last attempt. When
   that attempt fails, the gateway drops the unsaved tokens and releases
   the right. It logs a warning with no login detail. When the provider
   already replaced the refresh token, the login then needs a new
   sign-in. A crash has the same result.
 - A backend that serves the gateway stops its requests and its renewal
-  before it stops the gateway. It keeps both stores and its usage sink
-  usable until the gateway has stopped.
+  before it stops the gateway. It keeps both stores, its usage sink, and
+  its request hooks usable until the gateway has stopped.
 
 ## Guarantees of a store
 

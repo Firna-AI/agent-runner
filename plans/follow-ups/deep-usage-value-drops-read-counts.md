@@ -3,7 +3,7 @@
 - **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-02, from branch `calummoore/agents-panel-agent-runner-usage-follow-xr2r`, review round 2, outside the scope.
-- **Location:** `crates/runner-sidecar/src/usage/json.rs:234`, `JsonReader::open`, with the depth-limit branch at `:239` to `:243` that sets `self.capture = None` at `:241`. `crates/runner-sidecar/src/usage/json.rs:68`, `JsonReader::feed`, with the size-limit path at `:73` to `:78`. `crates/runner-sidecar/src/usage/json.rs:274`, `JsonReader::end_partial_capture`, which keeps only a `Path::Usage` capture at `:276`. `crates/runner-sidecar/src/usage/wire.rs:53`, `counts`. `docs/model-usage.md:240` to `:250`, "The usage reader". `crates/runner-sidecar/src/usage/_tests_/json_tests.rs`, the reader tests.
+- **Location:** `crates/runner-sidecar/src/usage/json.rs:234`, `JsonReader::open`, with the depth-limit branch at `:239` to `:243` that sets `self.capture = None` at `:241`. `crates/runner-sidecar/src/usage/json.rs:68`, `JsonReader::feed`, with the size-limit path at `:73` to `:78`. `crates/runner-sidecar/src/usage/json.rs:274`, `JsonReader::end_partial_capture`, which keeps only a `Path::Usage` capture at `:276`. `crates/runner-sidecar/src/usage/wire.rs:53`, `counts`. `docs/model-usage.md:241` to `:251`, "The usage reader". `crates/runner-sidecar/src/usage/_tests_/json_tests.rs`, the reader tests.
 - **Reason:** The code on `origin/main` has the same behaviour, and the branch that found the problem did not change the depth limit.
 
 - **Terms:**

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Request, State as RouterState};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
@@ -11,6 +12,7 @@ use runner_protocol::turns::Agent;
 
 use crate::git::Grant;
 use crate::headers;
+use crate::hooks::{self, Reply, RequestHooks, RequestId, RequestStart, Route};
 use crate::http::ModelHttp;
 use crate::jobs::Jobs;
 use crate::login_record::read_model;
@@ -19,7 +21,6 @@ use crate::oauth::{OAuth, SelectError};
 use crate::proxy;
 use crate::refusal::Refusal;
 use crate::revocation::{self, RevocationStore, VerifiedToken};
-use crate::route::Route;
 use crate::token::{Keyring, contains_token_marker};
 use crate::upload;
 use crate::usage::UsageSink;
@@ -31,6 +32,9 @@ pub(crate) struct State {
     pub(crate) revocations: Arc<dyn RevocationStore>,
     /// The optional sink for metered answers.
     pub(crate) usage: Option<Arc<dyn UsageSink>>,
+    /// The optional calls of the backend at the start and the end of each
+    /// model and Git request.
+    pub(crate) hooks: Option<Arc<dyn RequestHooks>>,
     pub(crate) jobs: Jobs,
 }
 
@@ -217,22 +221,23 @@ async fn handle(state: &State, request: Request) -> Result<Response, Refusal> {
         route.chatgpt(),
     )?;
     let login = state.authorize(route, &verified, header_kind).await?;
-    if route == Route::GitCredential {
-        return state.github(&verified).await;
-    }
     let (parts, body) = request.into_parts();
-    let body = upload::receive(&parts.headers, body, route.codex_upload()).await?;
-    let login = state
-        .select_model(route, &verified, header_kind, &login)
-        .await?;
-    proxy::forward(
-        state,
-        verified.claims(),
-        login,
-        route,
-        parts.uri.query(),
-        &parts.headers,
-        body,
-    )
-    .await
+    let body = if route == Route::GitCredential {
+        Bytes::new()
+    } else {
+        upload::receive(&parts.headers, body, route.codex_upload()).await?
+    };
+    let request = RequestStart::new(RequestId::random(), verified.claims().clone(), route, body);
+    let admission = hooks::admit(state.hooks.as_ref(), &state.jobs.tracker, &request).await?;
+    let reply = async {
+        if route == Route::GitCredential {
+            return state.github(&verified).await.map(Reply::unmetered);
+        }
+        let login = state
+            .select_model(route, &verified, header_kind, &login)
+            .await?;
+        proxy::forward(state, login, &request, parts.uri.query(), &parts.headers).await
+    }
+    .await;
+    Ok(admission.answer(reply))
 }

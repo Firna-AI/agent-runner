@@ -6,6 +6,7 @@ use axum::response::{IntoResponse as _, Response};
 use serde::Serialize;
 
 use crate::error::LoginUnavailable;
+use crate::hooks::RequestRefusal;
 use crate::http::UpstreamUnavailable;
 
 pub(crate) enum Refusal {
@@ -17,6 +18,7 @@ pub(crate) enum Refusal {
     Upstream,
     Login,
     RevocationStore,
+    Hook(RequestRefusal),
 }
 
 #[derive(Serialize)]
@@ -86,6 +88,24 @@ impl Refusal {
                 "api_error",
                 "revocation_unavailable",
                 "The gateway could not save the turn revocation.",
+            ),
+            Self::Hook(RequestRefusal::Refused) => (
+                StatusCode::FORBIDDEN,
+                "permission_error",
+                "request_refused",
+                "The turn may not start this request.",
+            ),
+            Self::Hook(RequestRefusal::Busy) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limit_error",
+                "request_busy",
+                "The request must wait until other requests end.",
+            ),
+            Self::Hook(RequestRefusal::Unavailable) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                "request_check_unavailable",
+                "The gateway could not check the request.",
             ),
         };
         (

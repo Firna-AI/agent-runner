@@ -4,7 +4,7 @@ use runner_protocol::turns::Agent;
 use serde_json::json;
 
 use super::super::RawUsage;
-use super::answer_tests::read;
+use super::answer_reader::read;
 use super::{ModelUsage, TokenUsage};
 
 #[test]

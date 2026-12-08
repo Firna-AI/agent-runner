@@ -9,6 +9,7 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use runner_protocol::ids::TurnId;
 use runner_protocol::turns::Agent;
+use runner_sidecar::hooks::RequestId;
 use runner_sidecar::usage::{ModelUsage, TokenUsage};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::error::TryRecvError;
@@ -23,6 +24,9 @@ const CLAUDE_JSON: &str = include_str!("../fixtures/usage/claude.json");
 const OPENAI_SSE: &str = include_str!("../fixtures/usage/openai.sse");
 const OPENAI_JSON: &str = include_str!("../fixtures/usage/openai.json");
 const CHATGPT_SSE: &str = include_str!("../fixtures/usage/chatgpt.sse");
+/// The request ID of each expected record. These tests leave the ID
+/// unchecked. The hooks tests check it.
+const UNCHECKED_REQUEST: RequestId = RequestId::from_u128(0);
 
 #[tokio::test]
 async fn claude_stream_reports_cumulative_usage_and_forwards_the_fixture() {
@@ -130,6 +134,7 @@ async fn failed_sink_call_preserves_the_answer_and_the_next_request() {
     assert_forwarded(&fixture, Endpoint::OpenAi, OPENAI_JSON).await;
     let usage = openai_json_usage();
     let [first, second] = fixture.finish().await.try_into().unwrap();
+    assert_ne!(first.request_id, second.request_id);
     assert_usage(first, &usage);
     assert_usage(second, &usage);
 }
@@ -168,9 +173,12 @@ async fn empty_successful_answer_reports_one_partial_record() {
         TurnId::new("metered-turn").unwrap(),
         "fixture-login".to_owned(),
         Agent::Codex,
+        UNCHECKED_REQUEST,
     );
     usage.partial = true;
-    assert_eq!(fixture.finish().await, [usage]);
+    let [mut record] = fixture.finish().await.try_into().unwrap();
+    record.request_id = UNCHECKED_REQUEST;
+    assert_eq!(record, usage);
 }
 
 #[tokio::test]
@@ -205,6 +213,7 @@ fn expected(
         TurnId::new("metered-turn").unwrap(),
         "fixture-login".to_owned(),
         agent,
+        UNCHECKED_REQUEST,
     );
     record.model = Some(model.to_owned());
     record.tokens = tokens;
@@ -283,6 +292,7 @@ async fn assert_answer(
 fn assert_usage(mut actual: ModelUsage, expected: &ExpectedUsage) {
     let raw = actual.provider_usage.take().unwrap();
     let parsed: Value = serde_json::from_str(raw.as_str()).unwrap();
+    actual.request_id = UNCHECKED_REQUEST;
     assert_eq!(actual, expected.record);
     assert_eq!(parsed, expected.provider_usage);
 }

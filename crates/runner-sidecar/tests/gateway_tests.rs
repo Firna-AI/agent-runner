@@ -10,6 +10,8 @@ mod fixed_token_settings_tests;
 mod git_tests;
 #[path = "gateway/github_token_tests.rs"]
 mod github_token_tests;
+#[path = "gateway/hooks_tests.rs"]
+mod hooks_tests;
 #[path = "gateway/idle_tests.rs"]
 mod idle_tests;
 #[path = "gateway/oauth_refusal_tests.rs"]

@@ -168,6 +168,10 @@ impl Summary {
 }
 
 #[cfg(test)]
+#[path = "_tests_/answer_reader.rs"]
+mod answer_reader;
+
+#[cfg(test)]
 #[path = "_tests_/answer_tests.rs"]
 mod answer_tests;
 

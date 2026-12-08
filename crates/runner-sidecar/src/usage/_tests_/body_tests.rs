@@ -17,6 +17,7 @@ use tracing::Level;
 use tracing::instrument::WithSubscriber as _;
 use unimock::{MockFn as _, Unimock, matching};
 
+use crate::hooks::RequestId;
 use crate::jobs::Jobs;
 use crate::token::Claims;
 use crate::tracing_capture::{Capture, Fields};
@@ -243,7 +244,9 @@ fn wrap(inner: Body, sink: Arc<dyn UsageSink>) -> (Body, Jobs) {
         github_login_id: None,
     };
     let jobs = Jobs::default();
-    let body = MeteredBody::wrap(inner, &headers, &claims, sink, jobs.clone());
+    let request = RequestId::from_u128(1);
+    let (body, metered) = MeteredBody::wrap(inner, &headers, &claims, request, sink, jobs.clone());
+    assert!(metered);
     (body, jobs)
 }
 
@@ -267,6 +270,7 @@ fn expected(partial: bool) -> ModelUsage {
         turn_id: TurnId::new("body-turn").unwrap(),
         login_id: "body-login".to_owned(),
         agent: Agent::Claude,
+        request_id: RequestId::from_u128(1),
         model: Some("example".to_owned()),
         tokens: TokenUsage {
             input: Some(7),

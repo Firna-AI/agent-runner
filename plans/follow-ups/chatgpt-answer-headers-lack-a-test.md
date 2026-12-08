@@ -1,0 +1,35 @@
+# ChatGPT answer headers lack a test
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-08, from pull request #29 (the request hooks change), the finding check of review finding 2 of round 1.
+- **Location:** `crates/runner-sidecar/src/headers.rs:41` to `:49`, `CHATGPT_RESPONSE`, and `:155`, `downstream`, which passes those headers only when its `chatgpt` flag is true, at `:161`. `crates/runner-sidecar/src/proxy.rs:155`, where `Proxy::answer` gives the flag from the route of the request. `crates/runner-sidecar/src/hooks/route.rs:67`, `Route::chatgpt`. [Gateway routes](../../docs/credential-sidecar.md#gateway-routes), the rule on allowed response headers.
+- **Reason:** The header filter is on `main` since commit `bd38a05`, and the request hooks change that found the gap did not change the filter.
+
+- **Terms:**
+  - **ChatGPT routes:** the four Codex routes of a ChatGPT sign-in under `/v1/model/codex/backend-api/`, for which `Route::chatgpt` is true.
+  - **Answer header filter:** `headers::downstream`, which keeps only the allowed headers of an upstream answer and masks the provider credentials in them.
+- **Background:**
+  - The gateway passes back only allowed answer headers, as "Gateway routes" in `docs/credential-sidecar.md` says. The doc does not list them.
+  - `RESPONSE` at `headers.rs:32` to `:40` and the `anthropic-ratelimit-` and `x-ratelimit-` prefixes hold the headers of every route.
+  - `CHATGPT_RESPONSE` adds seven headers for the ChatGPT routes only: `etag`, `x-models-etag`, `x-codex-turn-state`, `x-reasoning-included`, `openai-model`, `x-codex-safety-buffering-enabled`, and `x-codex-safety-buffering-faster-model`.
+  - The gateway also passes `x-codex-turn-state` upstream in the requests of the ChatGPT routes, through `CHATGPT_REQUEST` at `headers.rs:26` to `:31`. So an answer header of the upstream can come back in the next request of Codex. The repository holds no other source for what Codex does with these headers.
+  - No test checks any of the seven headers in an answer. A search of `crates/runner-sidecar/tests` and `crates/runner-sidecar/src` for `x-codex`, `etag`, `openai-model`, `x-reasoning`, and `safety-buffering`, without case, finds only `headers.rs` and `header::ETAG` at `crates/runner-sidecar/src/usage/_tests_/body_tests.rs:36`. That test uses `etag` as a trailer of a metered body, which does not pass through `headers::downstream`.
+- **Problem:** No requirement states the seven headers, and no test checks that they reach Codex on the ChatGPT routes and on no other route. On 2026-12-08, a scratch copy forced the `chatgpt` flag of `downstream` to `false`, then to `true`, and all 149 tests of the crate passed both times.
+- **Impact if no action:** A change can drop these headers on the ChatGPT routes, or pass them on the other routes, and the gate stays green.
+- **Root question:** How does the gateway keep passing to Codex the answer headers that a ChatGPT sign-in needs, and only on the ChatGPT routes?
+- **Options:**
+  - **A.** Add one gateway test over loopback HTTP in `crates/runner-sidecar/tests/gateway/`. A ChatGPT route answer with the seven headers reaches the agent with them, with a ChatGPT login over loopback as `tests/gateway/account_tests.rs` serves one. An answer of the OpenAI API key route, `POST /v1/model/codex/responses` as `tests/gateway/stream_tests.rs` uses it, reaches the agent without them. The test support in `crates/runner-sidecar/tests/support/` has no list of the names yet, so the test adds one. Cost: the test copies the seven names from the code, and the `testing` skill says "When the spec does not settle a case ... ask the user. Do not copy the answer from the code." Effort: Small.
+  - **B.** Add a unit test of `headers::downstream` with both flag values. It also copies the names from the code, and it does not catch a wrong flag at the call site in `Proxy::answer`. Effort: Small.
+  - **C.** State in "Gateway routes" of `docs/credential-sidecar.md` that the ChatGPT routes also pass back the answer headers that Codex uses on a ChatGPT sign-in, and name them. Then add the test of A. It writes down an existing behaviour, so the user reviews the new requirement. Cost: `docs/credential-sidecar.md` has 279 lines, over the 250-line target of the `documentation` skill, which asks for a split in the same change. `plans/follow-ups/long-docs-pass-the-length-target.md` owns that split. Effort: Medium.
+- **Left out:**
+  - Change nothing. The behaviour then has no test.
+- **Wider fix:** None. A missing test of one behaviour has no structural fix, and a test for the class needs the user's approval under the outcome rules of the `decisions-and-findings` skill.
+- **Previous examples:** `plans/follow-ups/encoded-error-answers-lack-a-requirement.md` records another answer behaviour of the gateway with no test and no stated requirement.
+- **Related:**
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same code. Both items name `Proxy::answer` in `crates/runner-sidecar/src/proxy.rs`, and its option A adds a gateway test there. The fixes do not conflict.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Option C here adds lines to "Gateway routes" of `docs/credential-sidecar.md`, which that item splits. The later of the two branches updates the line count and the links of the other.
+  - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same section. Its option D edits another paragraph of "Gateway routes". The fixes do not conflict.
+  - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. It cites `Proxy::answer`, whose header filter call option A tests. The fixes do not conflict.
+- **Recommendation:** C. A test can then check the headers against a stated requirement, and the requirement tells a reader which headers Codex gets.
+- **Action:** ask the user, because C writes a new requirement for the answer headers of the ChatGPT routes, which no protocol doc states, and the user reviews each new requirement.

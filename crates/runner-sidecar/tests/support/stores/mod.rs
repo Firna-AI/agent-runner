@@ -14,9 +14,11 @@ use runner_protocol::ids::TurnId;
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
+use runner_sidecar::hooks::RequestHooks;
 use runner_sidecar::logins::{GitHubLogin, ModelCredential, ModelLogin, Tokens};
 use runner_sidecar::revocation::RevocationStore;
 use runner_sidecar::token::{Claims, sign};
+use runner_sidecar::usage::UsageSink;
 use runner_sidecar::{Gateway, GatewaySettings};
 
 use super::{FUTURE, OPENAI_KEY, Server, signing_key};
@@ -29,11 +31,23 @@ pub const FIXED_TOKEN: &str = "fixture-subscription-token";
 const KID: &str = "fixture";
 
 pub fn embedded(logins: Arc<MemoryLogins>, revocations: Arc<dyn RevocationStore>) -> Gateway {
+    embedded_with(logins, revocations, None, None)
+}
+
+/// Build an embedded gateway with an optional usage sink and optional
+/// request hooks.
+pub fn embedded_with(
+    logins: Arc<MemoryLogins>,
+    revocations: Arc<dyn RevocationStore>,
+    usage: Option<Arc<dyn UsageSink>>,
+    hooks: Option<Arc<dyn RequestHooks>>,
+) -> Gateway {
     Gateway::new(GatewaySettings {
         keys: BTreeMap::from([(KID.to_owned(), signing_key().verifying_key())]),
         logins,
         revocations,
-        usage: None,
+        usage,
+        hooks,
     })
     .unwrap()
 }

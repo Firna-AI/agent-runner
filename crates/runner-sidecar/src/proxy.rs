@@ -8,29 +8,28 @@ use url::Url;
 use crate::account;
 use crate::endpoint::append;
 use crate::headers;
+use crate::hooks::{Reply, RequestStart, Route};
 use crate::logins::{LoginId, LoginRefusal, ModelCredential, ModelLogin};
 use crate::redaction::Mask;
 use crate::refusal::Refusal;
-use crate::route::Route;
 use crate::server::{SelectedModelLogin, State};
-use crate::token::Claims;
 use crate::usage::MeteredBody;
 
 pub(crate) async fn forward(
     state: &State,
-    claims: &Claims,
     login: SelectedModelLogin,
-    route: Route,
+    request: &RequestStart,
     query: Option<&str>,
     headers: &HeaderMap,
-    body: Bytes,
-) -> Result<Response, Refusal> {
+) -> Result<Reply, Refusal> {
     let login = login.into_login();
     let upstream = &login.endpoint().or(Err(Refusal::Login))?;
+    let route = request.route;
+    let body = request.body.clone();
     let mut proxy = Proxy {
         state,
         login,
-        claims,
+        request,
         headers,
         renewed: false,
     };
@@ -47,13 +46,13 @@ pub(crate) async fn forward(
             .send(Route::ChatGptAccounts, upstream, query, upload, None)
             .await?;
         if !response.status().is_success() {
-            return proxy.answer(route, response);
+            return proxy.answer(response);
         }
         let account = proxy.login.account_id().ok_or(Refusal::Login)?;
         let (routing, sanitized) =
             account::read(response, upstream, account, proxy.login.upstream.is_some()).await?;
         if direct {
-            return proxy.answer(route, sanitized);
+            return proxy.answer(sanitized);
         }
         destination = routing.upstream;
         override_header = routing.constraint;
@@ -61,13 +60,13 @@ pub(crate) async fn forward(
     let response = proxy
         .send(route, &destination, query, body, override_header)
         .await?;
-    proxy.answer(route, response)
+    proxy.answer(response)
 }
 
 struct Proxy<'a> {
     state: &'a State,
     login: ModelLogin,
-    claims: &'a Claims,
+    request: &'a RequestStart,
     headers: &'a HeaderMap,
     renewed: bool,
 }
@@ -88,7 +87,7 @@ impl Proxy<'_> {
             let answer = self.call(method, url, upload, routing_override).await?;
             if answer.status() == StatusCode::UNAUTHORIZED {
                 self.state.oauth.report_refusal(
-                    LoginId::Model(self.claims.login_id.clone()),
+                    LoginId::Model(self.request.claims.login_id.clone()),
                     LoginRefusal::Unauthorized,
                 );
                 if matches!(self.login.credential, ModelCredential::FixedToken(_)) {
@@ -110,7 +109,7 @@ impl Proxy<'_> {
                 return Ok(answer);
             }
         }
-        let login_id = &self.claims.login_id;
+        let login_id = &self.request.claims.login_id;
         if self.renewed {
             self.state.oauth.reject(login_id, &self.login).await;
             return Err(Refusal::Upstream);
@@ -146,31 +145,35 @@ impl Proxy<'_> {
         Ok(self.state.http.send(url, request).await?)
     }
 
-    fn answer(&self, route: Route, response: Response) -> Result<Response, Refusal> {
+    fn answer(&self, response: Response) -> Result<Reply, Refusal> {
         let (mut parts, body) = response.into_parts();
         let success = parts.status.is_success();
         if !success && account::encoded(&parts.headers) {
             return Err(Refusal::Upstream);
         }
         let mask = Mask::new(&self.login)?;
-        let downstream = headers::downstream(&parts.headers, route.chatgpt(), &mask);
-        let body = if !success {
-            mask.body(body)
+        let downstream = headers::downstream(&parts.headers, self.request.route.chatgpt(), &mask);
+        let (body, records_usage) = if !success {
+            (mask.body(body), false)
         } else if let Some(sink) = &self.state.usage
-            && route.metered()
-            && sink.meters(&self.claims.login_id)
+            && self.request.route.metered()
+            && sink.meters(&self.request.claims.login_id)
         {
             MeteredBody::wrap(
                 body,
                 &parts.headers,
-                self.claims,
+                &self.request.claims,
+                self.request.id,
                 sink.clone(),
                 self.state.jobs.clone(),
             )
         } else {
-            body
+            (body, false)
         };
         parts.headers = downstream;
-        Ok(Response::from_parts(parts, body))
+        Ok(Reply {
+            response: Response::from_parts(parts, body),
+            records_usage,
+        })
     }
 }

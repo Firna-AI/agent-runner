@@ -1,5 +1,6 @@
 //! Loopback servers and private files for gateway tests.
 
+pub mod hooks;
 pub mod stores;
 pub mod usage;
 

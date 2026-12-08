@@ -27,6 +27,7 @@
 - **Wider fix:** None. The `documentation` skill already requires a protocol doc to state each behaviour at the boundary.
 - **Previous examples:** Commit `9047325` of 2026-12-05 stated in "Login refusals" of `docs/sidecar-stores.md` a 64 KiB read limit that the code already had. Commit `200d356` of 2026-11-30 defined when turn files are unavailable. The open item `plans/follow-ups/stop-admission-refusal-precedence.md` records a protocol doc that is silent on an existing outcome.
 - **Related:**
+  - `plans/follow-ups/chatgpt-answer-headers-lack-a-test.md`: same code. Both items name `Proxy::answer` in `crates/runner-sidecar/src/proxy.rs`, and both add a gateway test of an answer there. The fixes do not conflict.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Option A adds lines to "Gateway routes" of `docs/credential-sidecar.md`, which that item's split cites by line count. The later of the two branches updates the other.
   - `plans/follow-ups/record-live-usage-fixtures.md`: same cause and same code. That item relies on `Accept-Encoding: identity` at `headers.rs:140` to `:143` and on the account step at `proxy.rs:38` to `:59`, and it says that the usage reader cannot read an encoded answer. Option B here changes those facts.
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. It cites `proxy.rs:158` to `:161` in `Proxy::answer`, the function that option B changes. The fixes do not conflict.

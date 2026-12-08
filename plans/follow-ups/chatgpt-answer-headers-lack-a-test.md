@@ -1,0 +1,31 @@
+# ChatGPT answer headers lack a test
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-08, from pull request #29 (the request hooks change), the finding check of review finding 2 of round 1.
+- **Location:** `crates/runner-sidecar/src/headers.rs:41` to `:49`, `CHATGPT_RESPONSE`, and `:155`, `downstream`, which passes those headers only when its `chatgpt` flag is true, at `:161`. `crates/runner-sidecar/src/proxy.rs:155`, where `Proxy::answer` gives the flag from the route of the request. `crates/runner-sidecar/src/hooks/route.rs:67`, `Route::chatgpt`. `docs/credential-sidecar.md:176` to `:178`, the rule on allowed response headers.
+- **Reason:** The header filter is on `main` since commit `bd38a05`, and the request hooks change that found the gap did not change the filter.
+
+- **Terms:**
+  - **ChatGPT routes:** the four Codex routes of a ChatGPT sign-in under `/v1/model/codex/backend-api/`, for which `Route::chatgpt` is true.
+  - **Answer header filter:** `headers::downstream`, which keeps only the allowed headers of an upstream answer and masks the provider credentials in them.
+- **Background:**
+  - The gateway passes back only allowed answer headers, as "Gateway routes" in `docs/credential-sidecar.md` says. The doc does not list them.
+  - `RESPONSE` at `headers.rs:32` to `:40` and the `anthropic-ratelimit-` and `x-ratelimit-` prefixes hold the headers of every route.
+  - `CHATGPT_RESPONSE` adds seven headers for the ChatGPT routes only: `etag`, `x-models-etag`, `x-codex-turn-state`, `x-reasoning-included`, `openai-model`, `x-codex-safety-buffering-enabled`, and `x-codex-safety-buffering-faster-model`. Codex reads them on a ChatGPT sign-in, for example `x-codex-turn-state` for the turn state of its requests.
+  - No test of the crate names any of the seven headers in an answer. A search of `crates/runner-sidecar/tests` and `crates/runner-sidecar/src` for `x-codex`, `etag`, `openai-model`, `x-reasoning`, and `safety-buffering` finds only `headers.rs`.
+- **Problem:** No test checks that the seven headers reach Codex on the ChatGPT routes and on no other route. On 2026-12-08, a scratch copy forced the `chatgpt` flag of `downstream` to `false`, then to `true`, and all 149 tests of the crate passed both times.
+- **Impact if no action:** A change can drop these headers on the ChatGPT routes, so that Codex loses, for example, its turn state, or pass them on the other routes, and the gate stays green.
+- **Root question:** How does the gateway keep passing to Codex the answer headers that a ChatGPT sign-in needs, and only on the ChatGPT routes?
+- **Options:**
+  - **A.** Add one gateway test over loopback HTTP. A ChatGPT route answer with the seven headers reaches the agent with them, and an OpenAI API key route answer with the same headers reaches it without them. Read the header names from one list in the test support. Effort: Small.
+  - **B.** Add a unit test of `headers::downstream` with both flag values. It does not catch a wrong flag at the call site in `Proxy::answer`. Effort: Small.
+  - **C.** State in "Gateway routes" of `docs/credential-sidecar.md` that the ChatGPT routes also pass back the Codex answer headers, such as `x-codex-turn-state`, and add the test of A. It writes down an existing behaviour, so the user reviews the new requirement. Effort: Small.
+- **Left out:**
+  - Change nothing. The behaviour then has no test.
+- **Wider fix:** None. A test of one behaviour is a direct fix, and the testing rules of the repository already ask for a test of each requirement.
+- **Previous examples:** `plans/follow-ups/encoded-error-answers-lack-a-requirement.md` records another answer behaviour of the gateway with no test and no stated requirement.
+- **Related:**
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same code. Both items name `Proxy::answer` in `crates/runner-sidecar/src/proxy.rs`, and its option A adds a gateway test there. The fixes do not conflict.
+- **Recommendation:** A. It tests the filter and the flag of its call site at the gateway boundary, and it states no new requirement.
+- **Action:** fix after merge, apply A, because the filter is outside the diff of the branch that found the gap.

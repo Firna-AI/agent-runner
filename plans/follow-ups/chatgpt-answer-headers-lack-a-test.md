@@ -1,10 +1,10 @@
 # ChatGPT answer headers lack a test
 
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
-- **Kind:** Outside the scope.
+- **Kind:** Fix after merge.
 - **Added:** 2026-12-08, from pull request #29 (the request hooks change), the finding check of review finding 2 of round 1.
 - **Location:** `crates/runner-sidecar/src/headers.rs:41` to `:49`, `CHATGPT_RESPONSE`, and `:155`, `downstream`, which passes those headers only when its `chatgpt` flag is true, at `:161`. `crates/runner-sidecar/src/proxy.rs:155`, where `Proxy::answer` gives the flag from the route of the request. `crates/runner-sidecar/src/hooks/route.rs:67`, `Route::chatgpt`. [Gateway routes](../../docs/credential-sidecar.md#gateway-routes), the rule on allowed response headers.
-- **Reason:** The header filter is on `main` since commit `bd38a05`, and the request hooks change that found the gap did not change the filter.
+- **Reason:** The header filter is on `main` since commit `bd38a05`, and the request hooks change that found the gap did not change the filter. On 2026-12-09 the orchestrator of the user's agents panel work chose C, as a design call that Cal can reverse, and left it for a later agent-runner change.
 
 - **Terms:**
   - **ChatGPT routes:** the four Codex routes of a ChatGPT sign-in under `/v1/model/codex/backend-api/`, for which `Route::chatgpt` is true.
@@ -32,4 +32,4 @@
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same section. Its option D edits another paragraph of "Gateway routes". The fixes do not conflict.
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. It cites `Proxy::answer`, whose header filter call option A tests. The fixes do not conflict.
 - **Recommendation:** C. A test can then check the headers against a stated requirement, and the requirement tells a reader which headers Codex gets.
-- **Action:** ask the user, because C writes a new requirement for the answer headers of the ChatGPT routes, which no protocol doc states, and the user reviews each new requirement.
+- **Action:** fix after merge, apply C, because the orchestrator of the user's agents panel work chose it on 2026-12-09 and left it for a later agent-runner change.

@@ -113,3 +113,7 @@ impl From<reqwest::Error> for SendError {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "_tests_/http_tests.rs"]
+mod http_tests;

@@ -8,7 +8,10 @@ use axum::response::IntoResponse as _;
 use axum::{Json, Router};
 use reqwest::Url;
 use runner_protocol::credentials::LoginKind;
+use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
+use runner_sidecar::logins::{ModelCredential, ModelLogin};
+use tokio::net::TcpSocket;
 
 use super::assert_error;
 use super::oauth_tests::rotation;
@@ -17,7 +20,7 @@ use super::support::stores::{
     MemoryLogins, MemoryRevocations, api_login, codex_request, embedded, embedded_without_loopback,
     oauth_login, turn,
 };
-use super::support::{Server, client};
+use super::support::{OPENAI_KEY, Server, client};
 
 const REFUSED: &str = r#"{"type":"error","error":{"type":"permission_error","code":"model_upstream_refused","message":"The gateway may not connect to the model upstream."}}"#;
 
@@ -46,6 +49,34 @@ async fn loopback_upstream_is_refused_unless_the_switch_permits_it() {
         .unwrap();
     assert_eq!(answer.status(), StatusCode::OK);
     assert_eq!(*calls.lock().unwrap(), ["/responses"]);
+}
+
+#[tokio::test]
+async fn permitted_upstream_that_does_not_listen_is_unavailable() {
+    let unlistened = TcpSocket::new_v4().unwrap();
+    unlistened.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let upstream = format!("http://{}", unlistened.local_addr().unwrap());
+    let logins = Arc::new(MemoryLogins::default());
+    logins.insert(ModelLogin {
+        agent: Agent::Codex,
+        upstream: Some(Url::parse(&upstream).unwrap()),
+        credential: ModelCredential::ApiKey(SensitiveString::new(OPENAI_KEY)),
+    });
+    let gateway = embedded(logins, Arc::new(MemoryRevocations::default()));
+    let sidecar = Server::start(gateway.router()).await;
+    let turn = turn(Agent::Codex, LoginKind::ApiKey, "unlistened-upstream");
+
+    let answer = codex_request(&client(), &sidecar, &turn)
+        .send()
+        .await
+        .unwrap();
+    assert_error(
+        answer,
+        StatusCode::BAD_GATEWAY,
+        "model_upstream_unavailable",
+        "unlistened upstream",
+    )
+    .await;
 }
 
 #[tokio::test]

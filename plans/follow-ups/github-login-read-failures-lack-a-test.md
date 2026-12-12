@@ -30,6 +30,8 @@
   - No change. The requirement then keeps no check for GitHub logins.
 - **Wider fix:** B. A switch for each kind of read lets each test fail exactly the read that it checks, also when a request makes two reads.
 - **Previous examples:** None found.
-- **Related:** `plans/follow-ups/refusal-tests-use-the-memory-store.md`: same code. Its option D adds a spy around the file login store, and option C here builds on that spy.
+- **Related:**
+  - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: same code. Its option D adds a spy around the file login store, and option C here builds on that spy.
+  - `plans/follow-ups/token-endpoint-refusals-share-the-refresh-answer.md`: same code. Its options B and C change the error type of `Gateway::github_token` from `LoginUnavailable` to a typed error. The later of the two branches updates the test of the other.
 - **Recommendation:** B. It checks the requirement on both request paths that read a GitHub login, at Small cost, with no wait for the other item.
 - **Action:** fix after merge, apply B, because the gap lies in test support outside the GitHub token change, and the code already gives the required answer.

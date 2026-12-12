@@ -451,9 +451,10 @@ integration tests turn the feature on. The metering tests use them with
 the recording [usage sink](tests/support/usage.rs) of the tests, and the
 hooks tests with the recording [request hooks](tests/support/hooks.rs).
 The sidecar binary has no usage sink, no request hooks, and no setting
-for them. The integration tests of a gateway from `Gateway::new` set
+for them. Most integration tests of a gateway from `Gateway::new` set
 `allow_loopback_upstreams` to `true`, because their upstreams run on
-loopback.
+loopback. The tests of the address check also build gateways with
+`false`.
 
 The crate's `clippy.toml` forbids `tokio::spawn`, `tokio::task::spawn`,
 `tokio::runtime::Handle::spawn`, and

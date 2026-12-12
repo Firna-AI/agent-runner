@@ -55,8 +55,11 @@ pub struct Gateway {
 
 impl Gateway {
     /// Build a gateway using stores supplied by the embedding server.
-    /// It connects only to public addresses, and also to loopback addresses
-    /// when `allow_loopback_upstreams` is set.
+    /// The gateway does not connect to a model upstream or a token endpoint
+    /// at a loopback, private, link-local, shared, unique-local, unspecified,
+    /// or multicast address, also in the IPv4-mapped IPv6 form.
+    /// [`GatewaySettings::allow_loopback_upstreams`] also permits loopback
+    /// addresses.
     pub fn new(settings: GatewaySettings) -> Result<Self, Error> {
         Self::build(
             None,

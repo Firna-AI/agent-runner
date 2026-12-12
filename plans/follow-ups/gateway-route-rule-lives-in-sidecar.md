@@ -35,5 +35,6 @@
   - `plans/follow-ups/stop-admission-refusal-precedence.md`: same code. Its option D moves the gateway URL check of admission after the Stop signal, and option D here changes what that check requires.
   - `plans/follow-ups/queued-stop-skips-pending-token-revocation.md`: same code. Its option A checks that the model gateway URL is usable before a queued Stop revokes, which is the check that option D here changes.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Option D here updates the credential contract in `docs/credential-sidecar.md`, which option A there splits, so the later of the two branches updates the other.
+  - `plans/follow-ups/http-upstreams-refuse-mapped-loopback.md`: same section, "Gateway routes" of `docs/credential-sidecar.md`, in different paragraphs. That item cites the scheme rule there, and option D here edits the route rule. The fixes do not conflict.
 - **Recommendation:** D. It would give core embedders and the shipped sidecar the same route contract.
 - **Action:** ask the user, because applying the binary's route rule in the core would change the credential contract for its embedders.

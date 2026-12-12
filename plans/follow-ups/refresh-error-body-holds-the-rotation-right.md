@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-05, from branch `calummoore/agents-panel-m6-fixed-token-logins-and-3inc`, review finding 424 of round 1.
-- **Location:** `crates/runner-sidecar/src/oauth/provider.rs:127`, the 30-second timeout of the refresh request, and `:146`, the read of the body of a failed answer. `crates/runner-sidecar/src/oauth/grant_error.rs:8`, `bad_grant_from_error_body`, with its read loop at `:16`. `crates/runner-sidecar/src/oauth/rotation.rs:121`, the per-login lock, `:164`, where `rotate` takes the store's rotation right, and `:188`, where it calls the exchange. `docs/sidecar-stores.md`, "Login refusals", which says that the answer does not wait for the report.
+- **Location:** `crates/runner-sidecar/src/oauth/provider.rs:129`, the 30-second timeout of the refresh request, and `:148`, the read of the body of a failed answer. `crates/runner-sidecar/src/oauth/grant_error.rs:8`, `bad_grant_from_error_body`, with its read loop at `:16`. `crates/runner-sidecar/src/oauth/rotation.rs:121`, the per-login lock, `:164`, where `rotate` takes the store's rotation right, and `:188`, where it calls the exchange. `docs/sidecar-stores.md`, "Login refusals", which says that the answer does not wait for the report.
 - **Reason:** The delay needs a token endpoint that sends error headers and then stalls its body, and the fix stays inside the gateway with no API change.
 
 - **Terms:**
@@ -32,6 +32,7 @@
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. B adds one more gateway job, which also loses the request log context until that item is fixed.
   - `plans/follow-ups/busy-login-delays-idle-renewal.md`: same cause. A slow exchange of one login delays the renewal of the others. B removes the stalled error body as a cause. A slow successful exchange or a slow store still delays the batch.
   - `plans/follow-ups/refusal-tests-use-the-memory-store.md`: the regression test of B, a 400 answer whose body waits on a gate, uses the store fixture that item picks.
+  - `plans/follow-ups/token-endpoint-refusals-share-the-refresh-answer.md`: same code. Both items change how `HttpRefresh` in `crates/runner-sidecar/src/oauth/provider.rs` ends a failed refresh. That item decides the answer to a token endpoint that the address check refuses. The fixes do not conflict.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. B changes the 64 KiB rule in "Login refusals" of `docs/sidecar-stores.md`, which option A there can move to a new page. The later of the two branches updates the other.
 - **Recommendation:** B. It gives back the timing of `main` before 2026-12-04 for the answer and the rotation right, and it keeps each report.
 - **Action:** fix after merge, apply B, because it is a rare product bug of Medium severity, and the fix needs no API change.

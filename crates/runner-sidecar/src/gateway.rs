@@ -12,9 +12,10 @@ use runner_protocol::sensitive::SensitiveString;
 use tokio::net::TcpListener;
 
 use crate::clock::{Clock, WallClock};
+use crate::destination::{AddressRule, SystemLookup};
 use crate::error::{Error, LoginUnavailable};
 use crate::hooks::RequestHooks;
-use crate::http;
+use crate::http::GatewayClient;
 use crate::jobs::Jobs;
 use crate::logins::LoginStore;
 use crate::oauth::OAuth;
@@ -38,6 +39,12 @@ pub struct GatewaySettings {
     /// The optional calls of the backend at the start and the end of each
     /// model and Git request.
     pub hooks: Option<Arc<dyn RequestHooks>>,
+    /// Lets the gateway connect to loopback addresses, such as `127.0.0.1`
+    /// and `::1`, of model upstreams and token endpoints, for development and
+    /// tests. Set `false` in production. The gateway never connects to a
+    /// private, link-local, shared, unique-local, unspecified, or multicast
+    /// address.
+    pub allow_loopback_upstreams: bool,
 }
 
 /// The model and Git credential gateway.
@@ -48,6 +55,11 @@ pub struct Gateway {
 
 impl Gateway {
     /// Build a gateway using stores supplied by the embedding server.
+    /// The gateway does not connect to a model upstream or a token endpoint
+    /// at a loopback, private, link-local, shared, unique-local, unspecified,
+    /// or multicast address, also in the IPv4-mapped IPv6 form.
+    /// [`GatewaySettings::allow_loopback_upstreams`] also permits loopback
+    /// addresses.
     pub fn new(settings: GatewaySettings) -> Result<Self, Error> {
         Self::build(
             None,
@@ -56,10 +68,15 @@ impl Gateway {
             settings.revocations,
             settings.usage,
             settings.hooks,
+            AddressRule::Public {
+                loopback: settings.allow_loopback_upstreams,
+            },
         )
     }
 
     /// Load the sidecar's private TOML settings and file stores.
+    /// The gateway connects to each address of the upstreams that the
+    /// settings name.
     pub async fn load(path: &Path) -> Result<Self, Error> {
         Self::load_file_stores(path, None, None).await
     }
@@ -100,6 +117,7 @@ impl Gateway {
             Arc::new(revocations),
             usage,
             hooks,
+            AddressRule::Any,
         )
     }
 
@@ -110,14 +128,15 @@ impl Gateway {
         revocations: Arc<dyn RevocationStore>,
         usage: Option<Arc<dyn UsageSink>>,
         hooks: Option<Arc<dyn RequestHooks>>,
+        rule: AddressRule,
     ) -> Result<Self, Error> {
-        let client = http::client()?;
+        let client = Arc::new(GatewayClient::new(rule, Arc::new(SystemLookup))?);
         let clock: Arc<dyn Clock> = Arc::new(WallClock);
         let refresher = Arc::new(HttpRefresh(client.clone(), clock.clone()));
         let jobs = Jobs::default();
         let state = Arc::new(State {
             keys,
-            http: Arc::new(client),
+            http: client,
             oauth: Arc::new(OAuth::new(clock, refresher, logins, jobs.clone())),
             revocations,
             usage,

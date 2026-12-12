@@ -15,6 +15,8 @@ These docs hold the requirements:
   [Model usage](model-usage.md) gives the usage records of the gateway.
   [Request hooks](request-hooks.md) gives the calls of a backend at the
   start and the end of each request.
+  [Upstream addresses](upstream-addresses.md) gives the addresses that
+  the gateway of a backend may connect to.
 - [Secrets](secrets.md): approved runs with secret values, backend tools,
   and the output filter.
 - [Files and stats](files-and-stats.md): the roots, the file reports, the
@@ -117,6 +119,9 @@ These rules hold at the boundaries:
 - The runner passes each event through the output filter before it saves
   or sends the event.
 - The state file never holds a token or a secret value.
+- A gateway that a backend serves connects to no address that
+  [Upstream addresses](upstream-addresses.md) refuses. Reason: a backend
+  can let its users name the upstream of a login.
 - No downloaded code runs before the runner checks the signed manifest.
   Agent processes cannot write the install folder of the releases.
 

@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-05, from branch `calummoore/agents-panel-m6-fixed-token-logins-and-3inc`, the finding check of review finding 428 of round 2.
-- **Location:** `docs/credential-sidecar.md`, "Gateway routes", the masking rule at `:176` to `:177`. `crates/runner-sidecar/src/proxy.rs:151`, where `Proxy::answer` refuses an error answer with a content encoding, and `:38` to `:59`, the account step of the ChatGPT routes. `crates/runner-sidecar/src/account.rs:40`, where the account check refuses an encoded answer, and `:85`, `encoded`. `crates/runner-sidecar/src/headers.rs:141` to `:142`, where each model request asks for `Accept-Encoding: identity`.
+- **Location:** `docs/credential-sidecar.md`, "Gateway routes", the masking rule at `:178` to `:179`. `crates/runner-sidecar/src/proxy.rs:151`, where `Proxy::answer` refuses an error answer with a content encoding, and `:38` to `:59`, the account step of the ChatGPT routes. `crates/runner-sidecar/src/account.rs:40`, where the account check refuses an encoded answer, and `:85`, `encoded`. `crates/runner-sidecar/src/headers.rs:141` to `:142`, where each model request asks for `Accept-Encoding: identity`.
 - **Reason:** The encoding check is on `main` since commit `bd38a05` of 2026-11-28, and the fixed-token change that found the gap did not change it.
 
 - **Terms:**
@@ -17,7 +17,7 @@
   - Two error answers do not reach that check. A 401 of a fixed token gets HTTP 403 with `login_unavailable` at `proxy.rs:93` to `:95`, as "Refresh" in `docs/sidecar-stores.md` says. A 401 of an OAuth login starts a refresh and is never passed on.
   - The ChatGPT account check also gets HTTP 502 when its answer has a content encoding. The gateway runs that check before each `POST /backend-api/codex/responses`, so that request gets the 502 too.
   - A metered 2xx answer with a content encoding still passes on, and its usage record is partial, as `docs/model-usage.md` says.
-- **Problem:** No requirement says that these encoded answers get HTTP 502 with `model_upstream_unavailable`, and no test covers it. `crates/runner-sidecar/tests/gateway_tests.rs:161` tests only the refusal of an encoded Codex upload, and `crates/runner-sidecar/tests/gateway/account_tests.rs:144` tests a reroute. A reader of "Gateway routes" cannot tell what the agent gets in these cases.
+- **Problem:** No requirement says that these encoded answers get HTTP 502 with `model_upstream_unavailable`, and no test covers it. `crates/runner-sidecar/tests/gateway_tests.rs:163` tests only the refusal of an encoded Codex upload, and `crates/runner-sidecar/tests/gateway/account_tests.rs:144` tests a reroute. A reader of "Gateway routes" cannot tell what the agent gets in these cases.
 - **Impact if no action:** A backend or an operator who meets the 502 cannot find its cause in the protocol docs. An upstream that ignores `Accept-Encoding: identity` is rare, so the gap costs little.
 - **Root question:** How does the protocol tell a reader what the agent gets for an upstream answer that the gateway cannot mask?
 - **Options:**
@@ -31,7 +31,7 @@
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Option A adds lines to "Gateway routes" of `docs/credential-sidecar.md`, which that item's split cites by line count. The later of the two branches updates the other.
   - `plans/follow-ups/record-live-usage-fixtures.md`: same cause and same code. That item relies on `Accept-Encoding: identity` at `headers.rs:140` to `:143` and on the account step at `proxy.rs:38` to `:59`, and it says that the usage reader cannot read an encoded answer. Option B here changes those facts.
   - `plans/follow-ups/gateway-jobs-drop-request-log-context.md`: same code. It cites `proxy.rs:158` to `:161` in `Proxy::answer`, the function that option B changes. The fixes do not conflict.
-  - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same section, "Gateway routes", in different paragraphs: its option D edits the route rule at `docs/credential-sidecar.md:131` to `:134`, and option A here edits near the masking rule at `:176` to `:177`. The fixes do not conflict.
+  - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same section, "Gateway routes", in different paragraphs: its option D edits the route rule at `docs/credential-sidecar.md:131` to `:134`, and option A here edits near the masking rule at `:178` to `:179`. The fixes do not conflict.
   - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: same file, but only its section "GitHub credentials". The fixes do not conflict.
   - Cal's answer D of 2026-12-08 to the deleted item `item-rules-let-copied-facts-go-stale.md`: the shared `plans` skill keeps its rules, so each change keeps the unmarked line count of `docs/credential-sidecar.md` that option A here cites current by hand.
 - **Recommendation:** A. It states behaviour that already exists, with its reason and a test, and changes no answer.

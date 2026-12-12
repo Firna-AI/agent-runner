@@ -41,13 +41,13 @@ error.
 with file stores that stay private to this crate. The gateway of the
 binary has no usage sink and no request hooks. `Gateway::new` builds a
 gateway from a `GatewaySettings`: the public keys by `kid`, a login
-store, a revocation store, an optional usage sink, and optional request
-hooks. It refuses an empty key list, an empty `kid`, and a weak key. A
-gateway from `Gateway::new` has no listen address, so `Gateway::listen`
-returns `None`. The gateway reports its warnings through `tracing`, so
-an embedding server collects them with its own subscriber. Each warning
-is a fixed text with no field, and its target is
-`runner_sidecar::warning`.
+store, a revocation store, an optional usage sink, optional request
+hooks, and the loopback switch `allow_loopback_upstreams`. It refuses
+an empty key list, an empty `kid`, and a weak key. A gateway from
+`Gateway::new` has no listen address, so `Gateway::listen` returns
+`None`. The gateway reports its warnings through `tracing`, so an
+embedding server collects them with its own subscriber. Each warning is
+a fixed text with no field, and its target is `runner_sidecar::warning`.
 
 Backends can use `runner_sidecar::token::sign` to issue a signed `tt1`
 token. Use the prefix that matches the client and login kind.
@@ -266,6 +266,27 @@ gives the requirements.
   `#[non_exhaustive]`. In a test, build the values with
   `RequestStart::new`, `RequestEnd::new`, and `RequestId::from_u128`.
 
+### Upstream addresses
+
+A gateway from `Gateway::new` refuses loopback, private, link-local,
+shared, unique-local, unspecified, and multicast addresses, also in the
+IPv4-mapped IPv6 form.
+[Upstream addresses](../../docs/upstream-addresses.md) gives the rule and
+the ranges.
+
+- `GatewaySettings::allow_loopback_upstreams` is a `bool`. Set it to
+  `false` in production. `true` lets the gateway also connect to
+  loopback addresses, for development and tests. The other kinds stay
+  refused.
+- The gateway resolves each host name itself, and connects only to the
+  permitted addresses of the name. It checks a host that is an IP
+  address before the request. The same holds for the token endpoint of
+  each refresh.
+- A model request to a refused upstream gets HTTP 403 with
+  `model_upstream_refused`, and makes no upstream call. A refused token
+  endpoint fails the refresh, so the request gets `login_unavailable`.
+- `Gateway::load` and the sidecar binary make no address check.
+
 ## Quick Start
 
 ### Run the sidecar
@@ -331,7 +352,10 @@ This backend serves the gateway under `/gateway` beside its own routes.
 It supplies a login store and a revocation store, as [Stores](#stores)
 says. Its `usage` argument is a [usage sink](#usage-sink), or `None` for
 no usage records. Its `hooks` argument is the
-[request hooks](#request-hooks), or `None` to admit each request.
+[request hooks](#request-hooks), or `None` to admit each request. It
+sets `allow_loopback_upstreams` to `false`. Set it to `true` only for
+development and tests, as [Upstream addresses](#upstream-addresses)
+says.
 
 ```rust
 use std::collections::BTreeMap;
@@ -362,6 +386,7 @@ async fn serve(
         revocations,
         usage,
         hooks,
+        allow_loopback_upstreams: false,
     })?;
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -426,7 +451,10 @@ integration tests turn the feature on. The metering tests use them with
 the recording [usage sink](tests/support/usage.rs) of the tests, and the
 hooks tests with the recording [request hooks](tests/support/hooks.rs).
 The sidecar binary has no usage sink, no request hooks, and no setting
-for them.
+for them. Most integration tests of a gateway from `Gateway::new` set
+`allow_loopback_upstreams` to `true`, because their upstreams run on
+loopback. The tests of the address check also build gateways with
+`false`.
 
 The crate's `clippy.toml` forbids `tokio::spawn`, `tokio::task::spawn`,
 `tokio::runtime::Handle::spawn`, and
@@ -456,6 +484,11 @@ the workspace file.
   request.
 - [Route](src/hooks/route.rs) defines `Route`, the allowlist of gateway
   routes.
+- [Destination](src/destination.rs) holds the address rule of a gateway,
+  and the resolver of its client, which keeps only the permitted
+  addresses.
+- [HTTP](src/http.rs) builds the HTTP clients of the crate, with the
+  gateway client that checks each address.
 - [Logins](src/logins.rs) defines the login records, `LoginRefusal`,
   `LoginStore`, and `TokenLock`.
 - [Login checks](src/login_record.rs) checks each login that a store
@@ -491,3 +524,4 @@ the workspace file.
 - [Sidecar stores](../../docs/sidecar-stores.md)
 - [Model usage](../../docs/model-usage.md)
 - [Request hooks](../../docs/request-hooks.md)
+- [Upstream addresses](../../docs/upstream-addresses.md)

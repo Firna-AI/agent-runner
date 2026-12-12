@@ -35,12 +35,29 @@ pub fn embedded(logins: Arc<MemoryLogins>, revocations: Arc<dyn RevocationStore>
 }
 
 /// Build an embedded gateway with an optional usage sink and optional
-/// request hooks.
+/// request hooks. It may connect to the loopback upstreams of the tests.
 pub fn embedded_with(
     logins: Arc<MemoryLogins>,
     revocations: Arc<dyn RevocationStore>,
     usage: Option<Arc<dyn UsageSink>>,
     hooks: Option<Arc<dyn RequestHooks>>,
+) -> Gateway {
+    build_embedded(logins, revocations, usage, hooks, true)
+}
+
+/// Build an embedded gateway that refuses loopback upstreams, as in
+/// production.
+pub fn embedded_without_loopback(logins: Arc<MemoryLogins>) -> Gateway {
+    let revocations = Arc::new(MemoryRevocations::default());
+    build_embedded(logins, revocations, None, None, false)
+}
+
+fn build_embedded(
+    logins: Arc<MemoryLogins>,
+    revocations: Arc<dyn RevocationStore>,
+    usage: Option<Arc<dyn UsageSink>>,
+    hooks: Option<Arc<dyn RequestHooks>>,
+    allow_loopback_upstreams: bool,
 ) -> Gateway {
     Gateway::new(GatewaySettings {
         keys: BTreeMap::from([(KID.to_owned(), signing_key().verifying_key())]),
@@ -48,6 +65,7 @@ pub fn embedded_with(
         revocations,
         usage,
         hooks,
+        allow_loopback_upstreams,
     })
     .unwrap()
 }

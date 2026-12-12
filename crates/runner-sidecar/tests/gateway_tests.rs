@@ -45,6 +45,8 @@ mod store_revocation_tests;
 #[path = "gateway/stream_tests.rs"]
 mod stream_tests;
 mod support;
+#[path = "gateway/upstream_address_tests.rs"]
+mod upstream_address_tests;
 #[path = "gateway/usage_login_tests.rs"]
 mod usage_login_tests;
 #[path = "gateway/usage_tests.rs"]

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Method, StatusCode, Url};
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turns::Agent;
 use runner_protocol::wire::Timestamp;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::clock::Clock;
 use crate::endpoint::resolve_endpoint;
 use crate::error::Error;
+use crate::http::GatewayClient;
 use crate::login_record::valid_secret;
 use crate::logins::{GitHubLogin, Tokens};
 
@@ -90,7 +91,7 @@ pub(crate) trait Refresh: Send + Sync {
     ) -> Result<Tokens, RefreshError>;
 }
 
-pub(crate) struct HttpRefresh(pub(crate) Client, pub(crate) Arc<dyn Clock>);
+pub(crate) struct HttpRefresh(pub(crate) Arc<GatewayClient>, pub(crate) Arc<dyn Clock>);
 
 #[derive(Serialize)]
 struct GrantRequest<'a> {
@@ -123,7 +124,8 @@ impl Refresh for HttpRefresh {
     ) -> Result<Tokens, RefreshError> {
         let response = self
             .0
-            .post(request.endpoint.clone())
+            .request(Method::POST, request.endpoint.clone())
+            .or(Err(RefreshError::Unavailable))?
             .timeout(Duration::from_secs(30))
             .header("accept", "application/json")
             .json(&GrantRequest {

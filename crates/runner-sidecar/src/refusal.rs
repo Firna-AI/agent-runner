@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::error::LoginUnavailable;
 use crate::hooks::RequestRefusal;
-use crate::http::UpstreamUnavailable;
+use crate::http::SendError;
 
 pub(crate) enum Refusal {
     InvalidTurn { chatgpt: bool },
@@ -16,6 +16,7 @@ pub(crate) enum Refusal {
     Request,
     TooLarge,
     Upstream,
+    UpstreamRefused,
     Login,
     RevocationStore,
     Hook(RequestRefusal),
@@ -77,6 +78,12 @@ impl Refusal {
                 "model_upstream_unavailable",
                 "The model upstream is unavailable.",
             ),
+            Self::UpstreamRefused => (
+                StatusCode::FORBIDDEN,
+                "permission_error",
+                "model_upstream_refused",
+                "The gateway may not connect to the model upstream.",
+            ),
             Self::Login => (
                 StatusCode::FORBIDDEN,
                 "permission_error",
@@ -123,9 +130,12 @@ impl Refusal {
     }
 }
 
-impl From<UpstreamUnavailable> for Refusal {
-    fn from(_: UpstreamUnavailable) -> Self {
-        Self::Upstream
+impl From<SendError> for Refusal {
+    fn from(error: SendError) -> Self {
+        match error {
+            SendError::Unavailable => Self::Upstream,
+            SendError::Refused => Self::UpstreamRefused,
+        }
     }
 }
 

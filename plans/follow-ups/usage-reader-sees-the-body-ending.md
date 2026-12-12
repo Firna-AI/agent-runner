@@ -18,7 +18,7 @@
   - `Answer::finish` fills each other field of the record: the model, the token counts, `provider_usage`, `provider_tool_usage`, the service tier, the web searches, and `partial`. Only `partial` uses `ended`.
   - `docs/model-usage.md`, "Complete and partial answers", says at `:181` to `:183`: "An answer is complete when its final event, or its whole JSON value, arrived with its usage, and its body ended without an error."
   - On 2026-12-03 the user chose that a body failure after the final usage still gives a partial record. The doc rejects the other choice at `:183` to `:185`, because the record would then not show the failure.
-  - The same section says at `:200`: "A partial record holds the counts that the gateway could read." The "Usage sink" section of `crates/runner-sidecar/README.md` says of `partial` at line 200: "The fields then hold what the gateway could read."
+  - The same section says at `:200`: "A partial record holds the counts that the gateway could read." The "Usage sink" section of `crates/runner-sidecar/README.md` says of `partial` at line 205: "The fields then hold what the gateway could read."
   - Three tests check the existing fields after a body failure:
     - `forwards_an_upstream_error_and_reports_partial_usage_once` at `body_tests.rs:62`, from commit `dab30a8` of 2026-12-02. It compares the whole record of a Claude JSON answer.
     - `reports_retained_usage_once_when_the_drain_hits_a_read_error` at `body_tests.rs:106`, from commit `2b43ab6` of 2026-12-02. It compares the whole record of a left Claude JSON answer.

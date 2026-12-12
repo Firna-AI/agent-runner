@@ -144,6 +144,8 @@ The sidecar forwards only these routes relative to those bases:
 - A login can name its own upstream base in place of the provider API.
 - Upstream requests use HTTPS, with HTTP allowed on numeric loopback
   addresses for local testing. The sidecar follows no redirects.
+- A gateway that a backend serves also checks the address of each
+  upstream connection, as [Upstream addresses](upstream-addresses.md) says.
 - The sidecar serves the model routes above, the
   [Git credential route](#github-credentials), and the
   [turn revoke route](sidecar-stores.md#turn-revocation). It refuses other

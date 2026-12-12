@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-05, from branch `calummoore/agents-panel-m6-fixed-token-logins-and-3inc`, review finding 424 of round 1.
-- **Location:** `crates/runner-sidecar/src/oauth/provider.rs:127`, the 30-second timeout of the refresh request, and `:146`, the read of the body of a failed answer. `crates/runner-sidecar/src/oauth/grant_error.rs:8`, `bad_grant_from_error_body`, with its read loop at `:16`. `crates/runner-sidecar/src/oauth/rotation.rs:121`, the per-login lock, `:164`, where `rotate` takes the store's rotation right, and `:188`, where it calls the exchange. `docs/sidecar-stores.md`, "Login refusals", which says that the answer does not wait for the report.
+- **Location:** `crates/runner-sidecar/src/oauth/provider.rs:129`, the 30-second timeout of the refresh request, and `:148`, the read of the body of a failed answer. `crates/runner-sidecar/src/oauth/grant_error.rs:8`, `bad_grant_from_error_body`, with its read loop at `:16`. `crates/runner-sidecar/src/oauth/rotation.rs:121`, the per-login lock, `:164`, where `rotate` takes the store's rotation right, and `:188`, where it calls the exchange. `docs/sidecar-stores.md`, "Login refusals", which says that the answer does not wait for the report.
 - **Reason:** The delay needs a token endpoint that sends error headers and then stalls its body, and the fix stays inside the gateway with no API change.
 
 - **Terms:**

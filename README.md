@@ -98,6 +98,8 @@ Windows is not supported.
   the gateway, the token counts, and the metered routes.
 - [Request hooks](docs/request-hooks.md): the start call and the end call
   of a backend for each model and Git request, and the refusals.
+- [Upstream addresses](docs/upstream-addresses.md): the addresses that
+  the gateway of a backend may connect to, and the development switch.
 - [Secrets](docs/secrets.md): the request, the approval, the run, backend
   tools, and the output filter.
 - [Files and stats](docs/files-and-stats.md): the roots, the reports, the

@@ -30,5 +30,6 @@
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its option C changes the restore of unconsumed input, a step of the failure cleanup of this item.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A extends the session close at `crates/runner-core/src/runtime/turn.rs:126`, which the Stop handling here includes.
   - [Turn revocation](../../docs/sidecar-stores.md#turn-revocation) runs before `Shared::finish` saves the terminal event. Option B must preserve that order.
+  - `plans/follow-ups/request-error-hides-agent-turn-end.md`: the same code. Its option C adds a wait inside `Running::run`, before the failure cleanup of `TurnWorker::run` that this item changes. A Stop during that wait cuts it through `until_stopped`, and the turn ends as stopped.
 - **Recommendation:** B. It prevents the runner from publishing one outcome with the file handling of another.
 - **Action:** fix after merge, apply B, because it requires Stop to arrive during failure cleanup and the fix does not change the public API.

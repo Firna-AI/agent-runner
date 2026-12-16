@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 9 of its review.
-- **Location:** `crates/runner-agents/src/claude/launch.rs:151` to `:156`, which picks the Claude config folder by login kind, and `:189` to `:191`, which passes the saved reference to `--resume`. `crates/runner-agents/src/claude/events.rs:140` to `:148`, which saves the reference with its login kind. `crates/runner-core/src/agent.rs:126`, `Conversation`. `crates/runner-core/src/runtime/prepare.rs:142`, `reserve`, with the `agent_mismatch` check at `:165` and the `thread_busy` check at `:172`. [Conversations](../../docs/machine-login.md#conversations) of `docs/machine-login.md`. [Conversations](../../docs/turns-and-agents.md#conversations) of `docs/turns-and-agents.md`.
+- **Location:** `crates/runner-agents/src/claude/launch.rs:151` to `:156`, which picks the Claude config folder by login kind, and `:189` to `:191`, which passes the saved reference to `--resume`. `crates/runner-agents/src/claude/events.rs:140` to `:148`, which saves the reference with its login kind. `crates/runner-core/src/agent.rs:128`, `Conversation`. `crates/runner-core/src/runtime/prepare.rs:142`, `reserve`, with the `agent_mismatch` check at `:165` and the `thread_busy` check at `:172`. [Conversations](../../docs/machine-login.md#conversations) of `docs/machine-login.md`. [Conversations](../../docs/turns-and-agents.md#conversations) of `docs/turns-and-agents.md`.
 - **Reason:** It is a rare product bug at Medium severity, and its options add a refusal or change the conversation rule, which the user chooses.
 
 - **Terms:**
@@ -14,10 +14,17 @@
   - A machine turn uses the Claude config folder of the runner user. A turn of a gateway kind sets `CLAUDE_CONFIG_DIR` to a folder of the runner, beside the state file.
   - "Conversations" of `docs/machine-login.md` says that a Claude thread that changes between the machine kind and a gateway kind fails its resume with `resume_failed`. `docs/turns-and-agents.md` repeats the rule.
   - The doc gives the two folders as the reason. No user decision chose the refusal. The branch of the machine login added the rule.
-  - On `origin/main`, the runner already resumes Claude conversations across `token` and `api-key`, which bill differently. The test at `crates/runner-core/tests/scenarios/lifecycle.rs:152` covers such a change.
+  - On `origin/main`, the runner already resumes Claude conversations across `token` and `api-key`, which bill differently.
+  - "Conversations" of `docs/turns-and-agents.md` requires that resume. Its rule says that a thread keeps its agent conversation across its turns and across restarts of the runner.
+  - The test `claude_uses_a_private_profile_and_joins_streamed_text` at `crates/runner-agents/tests/claude.rs:27` gives a `token` request a saved conversation of the kind `api-key`.
+  - Its fixture `crates/runner-agents/tests/fixtures/claude_turn.py` checks that `--resume` carries the saved reference, and that `--setting-sources` is `project`.
+  - The test also checks that `CLAUDE_CONFIG_DIR` is inside the folder of the state file, at `crates/runner-agents/tests/claude.rs:85` to `:93`.
+  - So a later change of the Claude launch that drops the resume between `token` and `api-key` fails that test.
+  - The test at `crates/runner-core/tests/scenarios/lifecycle.rs:152` gives no evidence of a Claude resume. It runs a scripted Codex turn with the test driver `ScriptedDriver`, at `crates/runner-core/tests/scenarios/lifecycle.rs:119`.
+  - That test checks that the core passes the saved reference and its login kind `api-key` to the driver of a `token` turn. The script then gives `ResumeFailed`, and the turn ends with `resume_failed`.
   - Codex keeps a conversation across login kinds. When the provider changes, the Codex driver forks the saved conversation, at `crates/runner-agents/src/codex/threads.rs:115`.
   - Claude saves the login kind of a conversation only when it reports a new session ID, at `crates/runner-agents/src/claude/events.rs:140` to `:148`. No production code reads that saved kind.
-- **Problem:** The launch passes the saved reference to `--resume` without a check of its saved login kind. If the reader's `CLAUDE_CONFIG_DIR` points to the runner's conversation folder, Claude can find and resume the old conversation.
+- **Problem:** The launch passes the saved reference to `--resume` without a check of its saved login kind. If the runner user's `CLAUDE_CONFIG_DIR` points to the runner's conversation folder, Claude can find and resume the old conversation.
 - **Impact if no action:** A turn can send an earlier conversation to Claude under a different account or billing arrangement. The harm is a broken protocol rule.
 - **Root question:** What happens to the conversation of a Claude thread that changes between the machine kind and a gateway kind, whatever folder `claude` uses?
 - **Options:**
@@ -34,7 +41,7 @@
     - A change between `token` and `api-key` still resumes. The check holds for every driver, also for a driver that an application embeds.
     - Test both directions with the fake driver, in a new file under `crates/runner-core/tests/scenarios/machine_login/`. The file `crates/runner-core/tests/scenarios/machine_login.rs` already has 270 lines.
     - Cost: a resume rule moves into the core, but the comment of `Conversation` leaves resume and fork to the driver.
-  - **E.** Keep the conversation of a Claude thread across `machine` and a gateway kind, as Codex keeps it across providers. At launch, the Claude driver copies the saved session file from the other folder into the folder of the turn. It resumes the copy with `--fork-session`. Change the rule in `docs/machine-login.md` and `docs/turns-and-agents.md`. It drops the assumption that a Claude conversation never continues across the two kinds. Cost: the runner reads and writes the session files that Claude keeps for itself, with no documented layout. It also writes into the reader's Claude folder. Effort: Medium.
+  - **E.** Keep the conversation of a Claude thread across `machine` and a gateway kind, as Codex keeps it across providers. At launch, the Claude driver copies the saved session file from the other folder into the folder of the turn. It resumes the copy with `--fork-session`. Change the rule in `docs/machine-login.md` and `docs/turns-and-agents.md`. It drops the assumption that a Claude conversation never continues across the two kinds. Cost: the runner reads and writes the session files that Claude keeps for itself, with no documented layout. It also writes into the runner user's Claude folder. Effort: Medium.
 - **Left out:**
   - A check of the two folder paths leaves the result dependent on a user setting. A comparison of login kinds, as in A, B, and D, is better on every point.
   - A fresh conversation under the old thread silently drops its context. It breaks the rule of "Conversations" in `docs/turns-and-agents.md` that a thread keeps its agent conversation across its turns.
@@ -42,11 +49,11 @@
 - **Wider fix:** D. No driver gets a conversation of the other kind, so the problem cannot come back through a new driver or a new Claude launch path.
 - **Previous examples:** Commit `0594bb7` of 2026-11-28 added the fork of a Codex conversation when its provider changes. That fork is now at `crates/runner-agents/src/codex/threads.rs:115`.
 - **Related:**
-  - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: options that conflict. E here reads and writes the session files of Claude. Options B and C of that item let machine turns run versions above the pin, whose file layout the runner does not control.
+  - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: options that conflict. E here reads and writes the session files of Claude. Options B to E of that item let machine turns run versions other than the pin, whose file layout the runner does not control.
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same test code. A driver test for A or B goes into `crates/runner-agents/tests/machine_login.rs`. It must start the checked-in `crates/runner-agents/tests/fixtures/claude_machine.py`, not a program that the `fixture` helper of that item writes. The test of D uses the fake driver of `runner-core` and starts no fixture.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Its option A moves `## Agents` of `docs/turns-and-agents.md`, with "Conversations", which this item links, to a new page. The later of the two branches updates the link of the other.
   - `plans/follow-ups/stop-admission-refusal-precedence.md`: the same code, `reserve`. That item covers the order of the refusals in `reserve` against Stop. D here adds a refusal to that order.
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: the same code, `Shared::reject`. Each refusal of D waits for the revocation in `Shared::reject`. That wait delays the commands of other threads.
-  - `plans/follow-ups/refused-machine-login-waits-for-retries.md`: the same file, `crates/runner-agents/src/claude/events.rs`, which has 291 lines. This item cites it, and options B and F of that item add code to it.
+  - `plans/follow-ups/refused-machine-login-waits-for-retries.md`: the same file, `crates/runner-agents/src/claude/events.rs`, which has 292 lines. This item cites it, and options B and F of that item add code to it.
 - **Recommendation:** D. It gives the documented `resume_failed` for every driver, in the step that already refuses `agent_mismatch`, and its test needs no agent fixture. `Driver::start` of `runner-agents` refuses a Claude machine credential at `crates/runner-agents/src/driver.rs:107` to `:112`, but only when the machine login is off. A and B would add a second check to that start path. D changes a different file.
 - **Action:** decide after merge, because the recommended option D adds a refusal of a turn that the runner now runs, and option E changes the conversation rule, with no user decision for either.

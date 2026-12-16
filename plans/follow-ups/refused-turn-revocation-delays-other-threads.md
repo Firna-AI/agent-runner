@@ -38,5 +38,6 @@
   - `plans/follow-ups/received-turns-lost-at-shutdown.md`: shared finalization. Ending additional pending turns would use the same bounded revocation call.
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: shared revocation path. That item decides where to validate the route, and this item covers the timing of the call.
   - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same code, `Shared::reject`. Each refusal of option D of that item waits for the revocation in `Shared::reject`. That wait delays the commands of other threads.
+  - `plans/follow-ups/request-error-hides-agent-turn-end.md`: the same code. Option B here joins the exits of `TurnWorker::run` in one finalizer. Option C of that item adds a wait before such an exit. The later of the two branches keeps the wait before the finalizer.
 - **Recommendation:** B. It keeps one revocation and end order for refused and running turns. One branch can build it with the finalizers of the first two items under **Related**. D is the small option. It ends the wait of other threads with a Small change, but it moves the revocation of a refused turn after its end.
 - **Action:** fix after merge, apply B, because the wait lasts at most two seconds for each refusal, and B changes shared turn finalization.

@@ -42,5 +42,7 @@
   - `plans/follow-ups/library-signal-function-changes-process-handling.md`: a similar cause. Its **Background** gives the same Tokio facts on `SIGCHLD`: on macOS, Tokio installs its own `SIGCHLD` handler at its first child. The fixes do not conflict.
   - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: the same code, `Program::probe`. Its options B to E change the version check of the probe at `crates/runner-agents/src/program.rs:42`. Option A here returns the cause of each drop from the same function. The fixes do not conflict, and one branch can hold both.
   - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `Program::probe`. Its option F registers the probe under the force stop handle. Option A here returns the cause of each drop from the same function.
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code, `Program::probe`. Option D of that item changes how the probe starts. Option A here returns the cause of each drop from the same function. The fixes do not conflict.
+  - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code, `Program::probe`. Option B of that item adds a new cause for a dropped program: an answer over the limit. A here must log that cause too.
 - **Recommendation:** A. It puts the cause of each drop in the log with no change of a requirement or a frame message.
 - **Action:** fix after merge, apply A, because the problem is outside the scope of its branch, and a warning changes no requirement and adds no rejection.

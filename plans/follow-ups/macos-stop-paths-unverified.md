@@ -33,3 +33,4 @@
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A waits until `has_live_members` finds no live member, and on macOS that wait rests on the first fact here.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, with the rule on the close that **Location** here cites by its lines, to a new page. The later of the two branches updates the references of the other.
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same tests. **Task** here names that item as the known flake of the test runs. A discovery failure of a fixture is that flake, not a stop path.
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: work that waits. Options B and D of that item give the status check the group stop paths, which this task has not checked on macOS.

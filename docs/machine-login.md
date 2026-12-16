@@ -60,6 +60,12 @@ Claude then acts as it does in the terminal of that user.
 - With the setting on, the Claude entry of `agents` in `hello` has the
   field `machineLogin`, with the current status. With the setting off, or
   when the `hello` offers no Claude, no entry has the field.
+- The one exception is a host program that embeds the runner with its own
+  agent driver. When that driver gives no machine login status for
+  Claude, the Claude entry has no `machineLogin`. A machine turn then
+  fails as [Admission](#admission) says. Rejected alternative: the runner
+  sends a signed-out status for that entry. Reason: `no_login` then asks
+  for a sign-in, and a sign-in cannot help.
 - Each new connection gets a `hello` with the current status.
 - `loginKinds` never holds `machine`. The `hello` offers the machine kind
   when `machineLogin.loggedIn` is `true`.

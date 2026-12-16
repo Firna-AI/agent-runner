@@ -1,4 +1,4 @@
-# Machine turn output can carry the reader's logins
+# Machine turn output can carry the runner user's logins
 
 - **Severity:** High. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
@@ -18,10 +18,10 @@
   - A machine turn keeps every variable except `AGENT_RUNNER_*` and `CLAUDECODE`. The entries of `agents.env_file` pass the same rule. The status check `claude auth status --json` uses the same rule.
   - On 2026-12-16 the user set the design of the desktop local mode. It requires that a machine turn keeps the environment of the runner user, `CLAUDE_CONFIG_DIR` and `ANTHROPIC_API_KEY` included. "Environment and login" of `docs/machine-login.md` states it.
   - Each driver records the final environment of its agent process with `RunnerMcp::set_agent_environment` before it starts the process. Approved runs inherit that record.
-  - In local mode the backend is the reader's own desktop app on the same computer. Nothing stops a host from connecting a runner with machine login to a remote backend.
+  - In local mode the backend is the runner user's own desktop app on the same computer. Nothing stops a host from connecting a runner with machine login to a remote backend.
   - The runtime refuses a machine turn before the driver start when `agents.machine_login` is off. `runner_agents::Driver::start` also refuses it, at `crates/runner-agents/src/driver.rs:107` to `:112`. Both refusals run before the environment choice at `crates/runner-agents/src/environment.rs:90`.
 - **Problem:** The output filter does not know the values of the login variables of a machine turn, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, or `GH_TOKEN`. The agent can print one, for example with `env` in a tool call. The event then carries the value unmasked to the backend and to the state file. A login that Claude reads from a file, the Keychain, or its user settings also stays unmasked. No requirement covers the masking of these values. This is a security problem.
-- **Impact if no action:** A login of the reader can reach the outbox, the state file, and the backend record in clear text. The harm is larger when the backend is not on the reader's computer.
+- **Impact if no action:** A login of the runner user can reach the outbox, the state file, and the backend record in clear text. The harm is larger when the backend is not on the computer of the runner user.
 - **Root question:** Which logins of the runner user must the runner mask in the saved and sent output of a machine turn? The question covers the login variables and the logins that Claude reads from a file, the Keychain, or its user settings.
 - **Options:**
   - **A.** Change nothing. Record in `docs/machine-login.md` that the output filter does not know the values of the environment of a machine turn, as an accepted risk. Narrow the rule "The state file never holds a token or a secret value" under "Trust boundaries" of `docs/architecture.md`. Cost: each login that the agent prints stays in clear text in the outbox, the state file, and the backend record. Effort: Small.
@@ -41,7 +41,7 @@
 - **Wider fix:** E. It masks a login of a known format from any source. B, C, D, F, and G still need the value in the environment.
 - **Previous examples:** `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`, MCP URLs and arguments that the filter does not mask. Commit `195eee3` added masking for MCP environment values. Commit `99332cb` added its regression test.
 - **Related:**
-  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc. Both items change "The output filter" of `docs/secrets.md`. One doc edit can hold both answers.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc. Both items change "The output filter" of `docs/secrets.md`. One doc edit can hold both answers. Under option B of that item, a login value that this item masks would go out unmasked if `claude` writes it into a status string.
   - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code. Its options B, D, and F put the status check and the turns on one launcher in `runner-agents`. F here changes that launch code too. G here leaves it alone.
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same class and the same code. Both items cover values that the filter does not register, and both change `Shared::register_turn_secrets` or the list of masked values. One doc edit can hold both answers.
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: the same code. Each option except A registers more values or adds a rule, and the work of that matcher grows with each one. E needs the hold-back of that matcher for a token of open length.

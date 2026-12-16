@@ -35,5 +35,6 @@
 - **Related:**
   - `plans/follow-ups/reuse-subagent-child-thread.md`: same code. Its fix changes the child identity in `crates/runner-agents/src/codex/children.rs`, which decides when a waiting notification can route.
   - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same code. Its option F registers login values in the driver, so it needs an output filter in the driver. Option B here passes that filter to the driver, so one branch can pass the filter once.
+  - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same cause. In both items, the memory of the runner grows with the output of an agent program. The fixes do not conflict.
 - **Recommendation:** C. It removes the cost of each notification with a change inside `Pending`, and the text that waits is output that the backend gets anyway. The first recommendation was B. B best protects the codebase, because it also bounds one long text. The round 4 final calls of 2026-11-28 chose C, because B adds a disk store of agent output and its masking for a rare burst.
 - **Action:** fix after merge, apply C, because no output is lost since commit `f24846e`, and C changes the burst test and the order in which `Pending` routes merged text.

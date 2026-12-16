@@ -31,5 +31,6 @@
 - **Previous examples:** The embedding change of 2026-12-04 moved eight doc citations in three items: `update-feed-repeats-the-tls-setup.md`, `mcp-urls-and-args-stay-unmasked.md`, and `approval-outcome-has-two-deciders.md`. Before it, commits `f9104d3` and `dab30a8` had moved nine citations of the same items by one line.
 - **Related:**
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its split moves doc sections and their anchors, so the later of the two branches updates the links of the other.
+  - `plans/follow-ups/one-way-related-links-in-follow-ups.md`: a shared fix. Its option B also changes the shared `plans` skill. Its option C adds a scan of one-way links to `cargo xtask check`, like option C here. One check can hold both.
 - **Recommendation:** A. It removes the existing cases in this repository, and B waits for the owner of `Firna-AI/skills`.
 - **Action:** fix after merge, apply A, because it edits the 24 items that **Problem** counts, outside the change that found the problem.

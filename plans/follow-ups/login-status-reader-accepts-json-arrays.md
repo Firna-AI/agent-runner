@@ -1,0 +1,69 @@
+# The login status reader accepts JSON arrays
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 18 of its review.
+- **Location:** `crates/runner-agents/src/machine_login.rs:96` to `:98`, `parse_status`, with the derived decode at `:97`. `crates/runner-protocol/src/machine_login.rs:11`, `MachineLogin`, the wire type of the status. `crates/runner-agents/src/codex/rpc.rs:60`, the decode of Codex request results, into types such as `ThreadResponse` at `crates/runner-agents/src/codex/wire/responses.rs:8`. `crates/runner-agents/src/codex/wire/mod.rs:109` to `:118`, the decode of Codex notifications. `crates/runner-agents/src/process.rs:110`, the decode of Claude frames, into `Frame` at `crates/runner-agents/src/claude/wire.rs:7` to `:9`. `crates/runner-agents/src/_tests_/machine_login_tests.rs:58`, `machine_status_rejects_bad_json_and_missing_logged_in`. `Cargo.lock:1839` to `:1840`, `serde_derive` 1.0.229, and `:1850` to `:1851`, `serde_json` 1.0.154. [The status check](../../docs/machine-login.md#the-status-check) and [The status in `hello`](../../docs/machine-login.md#the-status-in-hello).
+- **Reason:** It is a rare product bug, because it needs a status program that answers with a JSON array, and the fix changes no message and no public interface.
+
+- **Terms:**
+  - **Status check:** the run of `claude auth status --json` that reads the machine login of Claude, at start and at each `login.check`.
+  - **`loggedIn`:** the boolean in the status answer of Claude that says whether Claude reports a working login.
+  - **Machine turn:** a Claude turn of the login kind `machine`. It runs with the own login and environment of the runner user.
+- **Background:**
+  - "The status check" of `docs/machine-login.md` requires a JSON object with a boolean `loggedIn` field. A check fails when the program gives no JSON object or no boolean `loggedIn`. A failed check counts as signed out.
+  - `parse_status` decodes the answer straight into the wire type `MachineLogin` with `serde_json::from_slice`.
+  - The runner admits a machine turn by its own current status.
+  - The failure list of "The status check" does not name an optional field of another type. "The status in `hello`" of the same doc rejects a rule that lets a new value of `claude` fail the check.
+  - Other answers of agent programs also use derived decodes that accept an array:
+    - Codex request results, at `crates/runner-agents/src/codex/rpc.rs:60`, into types such as `ThreadResponse` at `crates/runner-agents/src/codex/wire/responses.rs:8`.
+    - Codex notifications, at `crates/runner-agents/src/codex/wire/mod.rs:109` to `:118`.
+    - Claude frames, at `crates/runner-agents/src/process.rs:110`, into the internally tagged enum `Frame` at `crates/runner-agents/src/claude/wire.rs:7` to `:9`.
+  - The wire codec already refuses an array where it needs a message object. The test `requires_one_object_and_valid_utf8` at `crates/runner-protocol/src/_tests_/codec_tests.rs:132` covers it.
+- **Problem:** The decode of the status answer has two symptoms:
+  - **An array passes as a status.** The decoder that `serde_derive` 1.0.229 makes for a plain struct also accepts the fields by position, from a JSON array.
+    - The source of that form is `src/de/struct_.rs:70` to `:95` of `serde_derive` 1.0.229.
+    - `serde_json` 1.0.154 sends each answer that starts with `[` to that array form, at `src/de.rs:1836` to `:1847`.
+    - These source files are in the Cargo registry copies of the two crate versions, not in the repository. `Cargo.lock` pins the versions.
+    - So `[true,null,null,null,null]` gives a signed-in status without any named field. The negative test covers only text that is not JSON and an object with no `loggedIn`.
+  - **A field of another type fails the check.** An optional field with another type, such as `"email":1`, fails the whole check at `crates/runner-agents/src/machine_login.rs:97`. A signed-in runner user then gets `no_login`.
+- **Impact if no action:** A wrapper of `claude` can answer in another format. The runner can then admit a machine turn on a malformed status answer. A new type of an optional field in a later `claude` signs out the runner user.
+- **Root question:** How does the runner recognize a valid answer to a login check?
+- **Options:**
+  - **A.** Check that the answer starts with a JSON object before the runner decodes its fields. Cost: it covers only the top level of this one answer, and a field of another type still fails the check. Effort: Small.
+  - **B.** Decode the machine login status with a decoder that accepts only a map. Use the same rule for the status from the local program and on the wire. Cost: the receiver then drops the connection when a `hello` has an array status, at `crates/runner-receiver/src/receiver.rs:43`. That is a new rejection, so B is blocked until the user approves it. Effort: Medium.
+  - **C.** Decode the answer into a `serde_json::Map`, so that only a JSON object passes. Effort: Small. C has these parts:
+    - A `serde_json::Map` refuses an array. `serde_json` 1.0.154 reads a map only from `{`, at `src/de.rs:1799` to `:1811` of its registry copy. So C alone fixes both symptoms of the Problem.
+    - Take each field by name. No object, or no boolean `loggedIn`, fails the check.
+    - An optional field that is not a string is absent. A warning names the field and holds no value. Build `MachineLogin` from these values.
+    - `JsonObject` at `crates/runner-protocol/src/sensitive.rs:52` and `read_mcp` at `crates/runner-agents/src/environment/mcp.rs:66` already check the object shape before they decode.
+    - Add `[true]` and `[true,null,null,null,null]` to the negative test. Add a case where `"email":1` gives a signed-in status with no email.
+    - Record in "The status in `hello`" of `docs/machine-login.md` that an optional field with another type is absent.
+    - It drops the assumption that the runner decodes the answer straight into the wire type, which the code holds at `crates/runner-agents/src/machine_login.rs:97`.
+    - Cost: about 20 lines replace the one-line derived decode.
+  - **D.** Read each JSON answer of an agent program through one decoder in `runner-agents`. The decoder wraps the `serde_json` deserializer and asks for a map wherever the target type asks for a struct, at each level. `parse_status` uses it now, and the Codex and Claude answers of the Background use it too. The wire codec does not change. Effort: Medium. D has these parts:
+    - Serde reads an internally tagged enum, such as `Frame`, through `deserialize_any`. Serde 1.0.229 takes the tag from the first element of an array, at `src/private/de.rs:845` of its registry copy.
+    - So a wrapper that changes only `deserialize_struct` does not reach the Claude frames. D must also check that each such answer is a JSON object before its decode.
+    - A field of another type still fails the check.
+    - Cost: a wrapper of about 200 to 300 lines with its tests. D refuses an array in the Codex and Claude answers, which the runner reads today. That is a new rejection, so D is blocked until the user approves it.
+  - **E.** Do C for the status answer, and D for the other answers of agent programs. D adds nothing for the status answer, because C reads it into a map. Cost: the cost of D, and E is blocked as D is. Effort: Medium.
+- **Left out:**
+  - Accepting positions in an array gives meaning to fields that the status format of Claude defines by name.
+  - No change. Array positions follow the field order of the wire type, not the format of `claude`. In commit `a00760d`, the first version of this code, the fifth position meant `orgName`. Commit `e3005b7` removed `orgName`, and the fifth position now means `subscriptionType`.
+- **Wider fix:** D, for every JSON answer of an agent program. It is blocked, because it adds a new rejection of the Codex and Claude answers. B must know the type `MachineLogin`, so it is a direct fix.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: options that conflict, for A, B, and D here only. Its options B to E let a `claude` version other than the pin answer the status check. A newer `claude` can send an optional field with a new type. Under A, B, and D here, that answer fails the whole check, and a signed-in runner user gets `no_login`. C and E work with every option of that item.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same doc rule. Its option D changes the failed-check rule of "The status check" in `docs/machine-login.md`. The two edits fit when the doc keeps "no JSON object" and "no boolean `loggedIn`" as failures that count as signed out.
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code. That item changes the start and the cleanup of the status check in `crates/runner-agents/src/machine_login.rs`, and this item changes the decoder of its output. One branch can hold both.
+  - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code. Both items change the read of the status answer.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc rule. C and E here add a rule to a bullet of "The status in `hello`" in `docs/machine-login.md`. That bullet says "Each string is the text that the program gives". Each masking option of that item changes that sentence. One doc edit can hold both.
+  - `plans/follow-ups/dropped-connection-cancels-login-check.md`: the same doc section. Its option G adds a rule to "The status in `hello`" of `docs/machine-login.md`, the section that C and E here change. One doc edit can hold both.
+- **Recommendation:** C. C answers the root question for the status answer, because an array then fails the check and a field of another type is absent. D best protects the codebase, and it is blocked. The work of C:
+  - Decode the status answer into a `serde_json::Map`. An array or other non-object then fails the check.
+  - Take each field by name. No boolean `loggedIn` fails the check.
+  - An optional field that is not a string is absent, with a warning that names the field and holds no value.
+  - Record that rule in "The status in `hello`" of `docs/machine-login.md`.
+  - Test `[true]`, `[true,null,null,null,null]`, and a `"email":1` answer that gives a signed-in status with no email.
+  - Do not do B. Its wire half protects nothing, because the serializer of the runner always writes the wire status as an object. A peer that wants to claim a login can also send an object. Its new rejection is blocked.
+- **Action:** fix after merge, apply C, because the bug is rare and C changes no message and no public interface.

@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 538 of round 4. Commit `f24846e` applied option A of that finding, which removed the cap of 256 notifications. The round 4 check added option C for the work after the merge, in place of option B.
-- **Location:** `crates/runner-agents/src/codex/pending.rs:10` to `:19`, `Pending` and `Pending::push`. `crates/runner-agents/src/codex/events.rs:26` to `:50`, `Events::notify`, with the links of a child at `:149` to `:170`. `crates/runner-agents/src/codex/root.rs:15`, `Root::choice`, which `Root::begin` sets at `:52`. `crates/runner-agents/src/codex/wire/notifications.rs:26`, `DeltaNotification`. `crates/runner-agents/src/codex/wire/mod.rs:79`, `Notification`, with the reasoning methods at `:115` to `:117`. `crates/runner-core/src/state/outbox.rs:94`, `State::append_or_warn`. `crates/runner-agents/tests/codex/children.rs:10`, `codex_keeps_both_children_when_a_burst_precedes_their_spawn_links`. `docs/protocol.md:287` to `:294`.
+- **Location:** `crates/runner-agents/src/codex/pending.rs:10` to `:19`, `Pending` and `Pending::push`. `crates/runner-agents/src/codex/events.rs:26` to `:50`, `Events::notify`, with the links of a child at `:149` to `:170`. `crates/runner-agents/src/codex/root.rs:15`, `Root::choice`, which `Root::begin` sets at `:52`. `crates/runner-agents/src/codex/wire/notifications.rs:26`, `DeltaNotification`. `crates/runner-agents/src/codex/wire/mod.rs:79`, `Notification`, with the reasoning methods at `:115` to `:117`. `crates/runner-core/src/state/outbox.rs:94`, `State::append_or_warn`. `crates/runner-agents/tests/codex/children.rs:10`, `codex_keeps_both_children_when_a_burst_precedes_their_spawn_links`. `docs/protocol.md:391` to `:398`.
 - **Reason:** No child output is lost since commit `f24846e`, and the merge of queued output changes the burst test and the order in which the buffer routes text.
 
 - **Terms:**
@@ -17,7 +17,7 @@
   - `Pending::push` adds two entries for each notification: a copy of the run key, with two strings, to the arrival queue, and the notification itself to the queue of the run.
   - Each `item/agentMessage/delta` notification is one `DeltaNotification`, with four strings: the thread ID, the turn ID, the item ID, and the text of the delta.
   - Three reasoning methods become `Notification::Thinking`, which carries a turn key and no text.
-  - The runner refuses to number an event over the envelope limit of 1 MiB. `State::append_or_warn` saves a `runner.warning` with `event_too_large` in its place, as `docs/protocol.md:291` to `:294` say, so the text of that event is lost.
+  - The runner refuses to number an event over the envelope limit of 1 MiB. `State::append_or_warn` saves a `runner.warning` with `event_too_large` in its place, as `docs/protocol.md:395` to `:398` say, so the text of that event is lost.
   - The test `codex_keeps_both_children_when_a_burst_precedes_their_spawn_links` sends 260 text deltas of one child before the links, and it asserts each of the 260 deltas in order.
   - At the close of the session, the notifications that still wait go away with it.
 - **Problem:** The memory of `Pending` grows with the number of child notifications, not with their text. A burst of small deltas or reasoning steps before the parent link keeps two entries and six strings for each notification.

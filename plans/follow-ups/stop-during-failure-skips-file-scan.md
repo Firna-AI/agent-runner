@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 133.
-- **Location:** `crates/runner-core/src/runtime/end.rs:148`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:168`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:125` to `:151`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. The [turn file rules](../../docs/files-and-stats.md#changed-files-of-a-turn).
+- **Location:** `crates/runner-core/src/runtime/end.rs:113`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:133`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:125` to `:151`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. The [turn file rules](../../docs/files-and-stats.md#changed-files-of-a-turn).
 - **Reason:** Only a Stop that arrives during failure cleanup meets the defect, and the fix changes no public API.
 
 - **Terms:**

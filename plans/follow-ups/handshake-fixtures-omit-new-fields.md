@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1039 option D.
-- **Location:** `crates/runner-protocol/src/handshake.rs:85`, `crates/runner-protocol/src/handshake.rs:118`, `crates/runner-protocol/src/_tests_/handshake_snapshots.rs:7`, `crates/runner-protocol/src/_tests_/mod.rs:47`.
+- **Location:** `crates/runner-protocol/src/handshake.rs:91`, `crates/runner-protocol/src/handshake.rs:124`, `crates/runner-protocol/src/_tests_/handshake_snapshots.rs:55`, `crates/runner-protocol/src/_tests_/mod.rs:48`.
 - **Reason:** Requiring every future handshake field in fixtures introduces a compile-time coverage rule for both handshake types.
 
 - **Terms:**

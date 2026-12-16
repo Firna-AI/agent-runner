@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1042 option C.
-- **Location:** `crates/runner-protocol/src/commands.rs:75`, `crates/runner-core/src/link/negotiation.rs:91`, `crates/runner-core/src/link/command.rs:178`, `crates/runner-receiver/src/command.rs:62`, `crates/runner-receiver/src/command.rs:71`, `crates/runner-receiver/src/connection.rs:126`, `crates/runner-receiver/src/connection.rs:148`, [Command budget](../../docs/protocol.md#command-budget).
+- **Location:** `crates/runner-protocol/src/commands.rs:78`, `crates/runner-core/src/link/negotiation.rs:91`, `crates/runner-core/src/link/command.rs:185`, `crates/runner-receiver/src/command.rs:62`, `crates/runner-receiver/src/command.rs:71`, `crates/runner-receiver/src/connection.rs:126`, `crates/runner-receiver/src/connection.rs:148`, [Command budget](../../docs/protocol.md#command-budget).
 - **Reason:** The peers agree today, and extracting their negotiation rules touches both send paths and the runner's hard queue limit.
 
 - **Terms:**

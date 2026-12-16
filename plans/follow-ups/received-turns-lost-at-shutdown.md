@@ -3,7 +3,7 @@
 - **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, during the check of review finding 937.
-- **Location:** `crates/runner-core/src/runtime/engine.rs:72`, `crates/runner-core/src/runtime/priority.rs:177`, `crates/runner-core/src/runtime/prepare.rs:215`, [Turns](../../docs/turns-and-agents.md#turns).
+- **Location:** `crates/runner-core/src/runtime/engine.rs:72`, `crates/runner-core/src/runtime/priority.rs:217`, `crates/runner-core/src/runtime/prepare.rs:141`, [Turns](../../docs/turns-and-agents.md#turns).
 - **Reason:** The drop predates the reviewed changes, and ending every received turn extends shutdown to commands that have yet to reach durable admission.
 
 - **Terms:**

@@ -7,7 +7,7 @@
 - **Reason:** A split moves sections that many docs and follow-up items cite, and the embedding change, fixed-token change, agent reap order and force stop change, and change of 2026-12-07 each kept their documentation changes narrow without a split.
 
 - **Terms:**
-  - **Protocol doc:** a doc under `docs/` that holds the requirements and the decisions in force of one area. `docs/architecture.md:6` to `:25` lists them.
+  - **Protocol doc:** a doc under `docs/` that holds the requirements and the decisions in force of one area. `docs/architecture.md:6` to `:26` lists them.
   - **Length target:** the rule of the shared `documentation` skill that keeps each protocol doc and the architecture doc at about 250 lines. A branch that touches a longer doc splits it into linked pages in the same change.
 - **Background:**
   - The `documentation` skill also says to keep few architecture docs: one for the system, and one for a large area when the system doc passes the target.

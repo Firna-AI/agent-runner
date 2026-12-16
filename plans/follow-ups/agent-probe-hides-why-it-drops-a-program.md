@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, a problem outside the scope from the checks of findings 381 and 383.
-- **Location:** `crates/runner-agents/src/program.rs:21`, `Program::probe`, which drops a program with no log at `:22`, `:35`, `:36`, `:37`, and `:42`. `crates/runner-agents/src/driver.rs:39` to `:50`, where `Driver::discover` probes the Claude and the Codex program. `docs/protocol.md:67`, the `agents` field of `hello`, which option B changes.
+- **Location:** `crates/runner-agents/src/program.rs:21`, `Program::probe`, which drops a program with no log at `:22`, `:35`, `:36`, `:37`, and `:42`. `crates/runner-agents/src/driver.rs:42` to `:53`, where `Driver::discover` probes the Claude and the Codex program. `docs/protocol.md:67`, the `agents` field of `hello`, which option B changes.
 - **Reason:** The probe is the same on `origin/main`, so the problem is outside the change of the branch that found it.
 
 - **Terms:**

@@ -5,6 +5,7 @@ mod claude;
 mod codex;
 mod driver;
 mod environment;
+mod machine_login;
 #[cfg(feature = "live")]
 mod measure;
 mod opening;

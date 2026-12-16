@@ -1,7 +1,9 @@
 //! Composition and graceful shutdown for one runner process.
 
+mod admission;
 mod child;
 mod commands;
+mod connection_reply;
 mod end;
 mod engine;
 mod file_commands;
@@ -10,6 +12,7 @@ mod file_queue;
 mod file_reports;
 mod file_updates;
 mod intake;
+mod login_check;
 mod output;
 mod prepare;
 mod priority;
@@ -34,9 +37,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use runner_protocol::events::{BuiltinEvent, Event, RunnerWarning};
-use runner_protocol::handshake::{
-    AgentOffer, Capability, Hello, KnownCapability, PROTOCOL_VERSION, Release,
-};
+use runner_protocol::handshake::{Capability, Hello, KnownCapability, PROTOCOL_VERSION, Release};
 use runner_protocol::ids::{CommandId, DiagnosticCode, ProcessStartId, StreamId};
 use runner_protocol::turn_events::{Diagnostic, TurnContext};
 use runner_protocol::wire::True;
@@ -124,7 +125,6 @@ pub(crate) struct Shared {
     pub(crate) commands: Commands,
     pub(crate) tools: Tools,
     turn_credentials: TurnCredentials,
-    offers: Vec<AgentOffer>,
     update: UpdateRun,
 }
 
@@ -141,7 +141,6 @@ impl Runner for Runtime {
         } = *self;
         let journal = Journal::open(disk, StreamId::new(Uuid::new_v4().to_string())?).await?;
         let socket = ToolSocket::bind()?;
-        let offers = services.driver.offers();
         let update = UpdateRun::start(&settings, &*services.updater).await?;
         let shared = Arc::new(Shared {
             settings,
@@ -150,7 +149,6 @@ impl Runner for Runtime {
             commands: Commands::default(),
             tools: Tools::new(helpers, socket.path().to_owned()),
             turn_credentials: TurnCredentials::default(),
-            offers,
             update,
         });
         let hello = shared.hello(release).await?;
@@ -213,7 +211,7 @@ impl Shared {
                     self.settings.files.context_folder
                         || self.settings.files.attachments_dir.is_some()
                 }
-                KnownCapability::Update => false,
+                KnownCapability::Update | KnownCapability::MachineLogin => false,
             };
             if enabled && !capabilities.contains(&Capability::Known(capability)) {
                 capabilities.push(Capability::Known(capability));
@@ -222,13 +220,16 @@ impl Shared {
         if self.update.enabled {
             capabilities.push(Capability::Known(KnownCapability::Update));
         }
+        if self.settings.agents.machine_login {
+            capabilities.push(Capability::Known(KnownCapability::MachineLogin));
+        }
         Ok(Hello {
             protocol_version: PROTOCOL_VERSION,
             runner_id: self.settings.runner.id.clone(),
             stream_id: self.journal.stream_id().await,
             process_start_id: ProcessStartId::new(Uuid::new_v4().to_string())?,
             release,
-            agents: self.offers.clone(),
+            agents: self.services.driver.offers(),
             roots: self
                 .settings
                 .roots

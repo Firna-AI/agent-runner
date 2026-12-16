@@ -1,0 +1,23 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "choice": {
+    "agent": "claude",
+    "effort": "high",
+    "fast": false,
+    "model": "sonnet"
+  },
+  "commandId": "cmd-machine",
+  "credential": {
+    "loginKind": "machine"
+  },
+  "message": {
+    "id": "msg-1",
+    "text": "Review the notes."
+  },
+  "threadId": "thr-1",
+  "turnId": "turn-4",
+  "type": "turn"
+}

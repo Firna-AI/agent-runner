@@ -94,7 +94,9 @@ impl Shared {
 
     fn register_turn_secrets(&self, command: &TurnCommand) -> Result<(), Error> {
         let filter = &self.services.filter;
-        filter.register_token(&command.credential.token)?;
+        if let Some(credential) = command.credential.gateway() {
+            filter.register_token(&credential.token)?;
+        }
         for server in command
             .mcp_servers
             .iter()

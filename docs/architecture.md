@@ -9,7 +9,8 @@ These docs hold the requirements:
   backend, and its messages. [Refusals and repairs](refusals.md) gives the
   events that the receiver refuses.
 - [Turns and agents](turns-and-agents.md): the threads, the turns,
-  steering, app notes, and the agents.
+  steering, app notes, and the agents. [Machine login](machine-login.md)
+  gives the turns of Claude with its own login on the runner machine.
 - [Credential sidecar](credential-sidecar.md): the turn token and the
   gateway. [Sidecar stores](sidecar-stores.md) gives the logins and stores.
   [Model usage](model-usage.md) gives the usage records of the gateway.
@@ -98,7 +99,8 @@ The dependency direction:
   process that they start. These processes can run as one user, and each
   of them can then read the files of that user. So the runner holds no
   real login. It gets a turn token for each turn, and a secret value only
-  for one approved run.
+  for one approved run. With `agents.machine_login` on, the machine login
+  lies inside this boundary.
 - **The sidecar boundary** holds the real logins and their refresh
   tokens. The sidecar runs in another container, as another user, or on
   another host. Reason: a process of the agent user can read each file of
@@ -113,7 +115,7 @@ The dependency direction:
 These rules hold at the boundaries:
 
 - No command carries a real login. A `turn` command carries a turn token
-  and the gateway URL of its agent.
+  and the gateway URL of its agent. A machine turn carries neither.
 - A `secret.grant` command carries the values of one run. The runner keeps
   them only in memory.
 - The runner passes each event through the output filter before it saves
@@ -141,7 +143,9 @@ These rules hold at the boundaries:
    [metered routes](model-usage.md#metered-routes) to that sink, for the
    logins that the sink meters. When the backend gives it
    [request hooks](request-hooks.md), the gateway asks them whether each
-   model and Git request can start, and tells them how it ended.
+   model and Git request can start, and tells them how it ended. A
+   machine turn sends its model requests to the provider with the machine
+   login, with no gateway.
 3. **Secret runs and backend tools.** The agent calls a tool of the
    runner server. The server asks the runner over a private socket. The
    runner sends `secret.request` or `tool.call` to the backend, and gets
@@ -181,6 +185,7 @@ settings with their TOML keys, such as `ports.enabled`.
 | `live` | Developer Cargo feature for local builds | Off | [First-start measurement](../crates/runner-cli/README.md#first-start-measurement) |
 | `agents.env_file` | Setting | Unset | [Agent setup](../crates/runner-agents/README.md#what-this-crate-does) |
 | `agents.mcp_file` and `agents.mcp_entries` | Settings | Unset and empty | [Agent setup](../crates/runner-agents/README.md#what-this-crate-does) |
+| `agents.machine_login` | Setting | Off | [Machine login](machine-login.md#the-setting) |
 | `files.context_folder` | Setting | Off | [Files and stats](files-and-stats.md#the-context-folder) |
 | `ports.enabled` | Setting | Off | [Optional reports](optional-reports.md#listening-ports) |
 | `skills.enabled` | Setting | Off | [Optional reports](optional-reports.md#skills) |
@@ -246,7 +251,10 @@ The runner supports Linux first, and macOS for the core (Decision 8).
   that embeds the runner names its own program and arguments for it.
 - **Login:** a real credential: a Claude subscription token, an API key, a
   ChatGPT sign-in, or a GitHub login.
-- **Login kind:** `token` for a subscription or a sign-in, or `api-key`.
+- **Login kind:** `token` for a subscription or a sign-in, or `api-key`,
+  the gateway login kinds. `machine` is the kind of a machine turn.
+- **Machine login:** the own login of the `claude` program on the runner
+  machine. A machine turn uses it with no gateway and no turn token.
 - **Turn token:** a signed token for one turn. The agent programs send it
   to the gateway in place of the login.
 - **Runner token:** the bearer token of a runner on a WebSocket

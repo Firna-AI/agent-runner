@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use runner_core::protocol::credentials::{LoginKind, TurnCredential};
+use runner_core::protocol::credentials::{GatewayCredential, LoginKind, TurnCredential};
 use runner_core::protocol::ids::{MessageId, RootId, RunnerId, ThreadId, TurnId};
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turn_events::TurnContext;
@@ -75,14 +75,14 @@ pub(crate) fn request(settings: &Settings, agent: Agent, login_kind: LoginKind) 
             settings.roots[0].path.join("runner executable"),
             settings.roots[0].path.join("runner.sock"),
         ),
-        credential: TurnCredential {
+        credential: TurnCredential::Gateway(GatewayCredential {
             gateway_url: "http://127.0.0.1:9/gateway".into(),
             token: SensitiveString::new("fixture-turn-token"),
             login_kind,
             account: None,
             prompt_cache_ttl: None,
             git_credential_url: None,
-        },
+        }),
         settings: Arc::new(settings.agents.clone()),
         skill_directory: None,
     }

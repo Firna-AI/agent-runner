@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use runner_core::protocol::handshake::AgentOffer;
+use runner_core::protocol::machine_login::MachineLogin;
 use runner_core::protocol::turns::Agent;
 use runner_core::{AgentDriver, AgentError, AgentSession, AgentStart, Settings, async_trait};
 
 use crate::agent_processes::AgentProcesses;
+use crate::machine_login::Status;
 use crate::program::Program;
 use crate::storage::Storage;
 use crate::{claude, codex};
@@ -25,6 +27,7 @@ pub struct Driver {
     directory: PathBuf,
     storage: Option<Arc<Storage>>,
     processes: AgentProcesses,
+    machine_login: Option<Status>,
 }
 
 impl Driver {
@@ -52,12 +55,20 @@ impl Driver {
         let storage = Storage::open(&settings.runner.state_file, enabled)
             .await?
             .map(Arc::new);
+        let machine_login = if settings.agents.machine_login
+            && let Some(program) = &claude
+        {
+            Some(Status::discover(program, &directory, settings.agents.env_file.clone()).await)
+        } else {
+            None
+        };
         Ok(Self {
             claude,
             codex,
             directory,
             storage,
             processes: AgentProcesses::default(),
+            machine_login,
         })
     }
 
@@ -73,9 +84,22 @@ impl AgentDriver for Driver {
     fn offers(&self) -> Vec<AgentOffer> {
         self.claude
             .iter()
-            .chain(&self.codex)
-            .map(Program::offer)
+            .map(|program| {
+                let mut offer = program.offer();
+                offer.machine_login = self.machine_login.as_ref().map(Status::current);
+                offer
+            })
+            .chain(self.codex.iter().map(Program::offer))
             .collect()
+    }
+
+    async fn check_machine_login(&self, agent: Agent) -> Option<MachineLogin> {
+        if agent != Agent::Claude {
+            return None;
+        }
+        let program = self.claude.as_ref()?;
+        let status = self.machine_login.as_ref()?;
+        Some(status.refresh(program, &self.directory).await)
     }
 
     async fn start(&self, request: AgentStart) -> Result<Box<dyn AgentSession>, AgentError> {

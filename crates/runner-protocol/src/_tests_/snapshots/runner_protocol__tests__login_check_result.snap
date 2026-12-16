@@ -1,0 +1,13 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "c-1",
+  "machineLogin": {
+    "apiProvider": "firstParty",
+    "authMethod": "api_key",
+    "loggedIn": true
+  },
+  "type": "login.check.result"
+}

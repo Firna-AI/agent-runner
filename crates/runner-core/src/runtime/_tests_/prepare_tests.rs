@@ -51,7 +51,6 @@ async fn admission_omits_a_note_confirmed_while_the_turn_is_queued() {
     };
     let shared = Shared {
         journal,
-        offers: services.driver.offers(),
         update: UpdateRun::start(&settings, &*services.updater)
             .await
             .unwrap(),

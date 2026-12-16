@@ -36,6 +36,9 @@ pub enum AgentError {
     /// The agent or login kind is unavailable.
     #[error("[runner-core] agent is unavailable")]
     Unavailable,
+    /// The agent program has no working machine login.
+    #[error("[runner-core] agent program has no working login")]
+    NoLogin,
 }
 
 /// An optional service could not produce its result.

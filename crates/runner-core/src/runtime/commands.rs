@@ -145,6 +145,15 @@ impl Engine {
                     .file_reply(FileReadJob::Skill(command), negotiated, jobs, files.permit)
                     .await;
             }
+            BuiltinCommand::LoginCheck(command)
+                if negotiated
+                    .capabilities
+                    .contains(&KnownCapability::MachineLogin) =>
+            {
+                return self
+                    .login_check(command, negotiated, jobs, files.permit)
+                    .await;
+            }
             BuiltinCommand::ReportRefresh(command)
                 if allows_report(&command.report, &negotiated) =>
             {

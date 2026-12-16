@@ -48,6 +48,7 @@ impl Program {
                 agent,
                 version: pin.to_owned(),
                 login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+                machine_login: None,
             },
         })
     }

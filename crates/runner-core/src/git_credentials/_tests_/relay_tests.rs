@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use runner_protocol::credentials::{LoginKind, TurnCredential};
+use runner_protocol::credentials::{GatewayCredential, LoginKind};
 use runner_protocol::sensitive::SensitiveString;
 use unimock::{MockFn as _, Unimock, matching};
 
@@ -40,8 +40,8 @@ async fn git_relay_without_a_route_returns_no_credential() {
     assert_eq!(services.git_credential(&turn(None)).await, None);
 }
 
-fn turn(url: Option<&str>) -> TurnCredential {
-    TurnCredential {
+fn turn(url: Option<&str>) -> GatewayCredential {
+    GatewayCredential {
         gateway_url: "https://gateway.example/v1/model/claude".to_owned(),
         token: SensitiveString::new("test-turn"),
         login_kind: LoginKind::ApiKey,

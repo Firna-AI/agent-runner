@@ -44,7 +44,7 @@ fn push_quoted(command: &mut Vec<u8>, value: &[u8]) {
 impl AgentStart {
     /// Get the scoped Git helper configuration for a turn with a Git credential route.
     pub fn git_credential_config(&self) -> Option<GitCredentialConfig<'_>> {
-        self.credential.git_credential_url.as_ref()?;
+        self.credential.gateway()?.git_credential_url.as_ref()?;
         Some(GitCredentialConfig {
             helpers: self.runner_mcp.helpers(),
         })

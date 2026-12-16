@@ -6,6 +6,7 @@ use crate::backend_tools::{BackendTool, BackendToolOffer};
 use crate::credentials::LoginKind;
 use crate::extensions::ExtensionName;
 use crate::ids::{ProcessStartId, RootId, RunnerId, StreamId};
+use crate::machine_login::MachineLogin;
 use crate::turns::Agent;
 use crate::wire::{Count, PositiveCount, True};
 
@@ -43,6 +44,8 @@ pub enum KnownCapability {
     Skills,
     /// The runner accepts on-demand update checks.
     Update,
+    /// The runner answers machine login checks.
+    MachineLogin,
 }
 
 /// An offered or accepted capability name.
@@ -75,8 +78,11 @@ pub struct AgentOffer {
     pub agent: Agent,
     /// The agent program version.
     pub version: String,
-    /// The login kinds the runner can use with this agent.
+    /// The gateway login kinds the runner can use with this agent.
     pub login_kinds: Vec<LoginKind>,
+    /// The status of the agent's own login when the runner checks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_login: Option<MachineLogin>,
 }
 
 /// The first message from the runner.

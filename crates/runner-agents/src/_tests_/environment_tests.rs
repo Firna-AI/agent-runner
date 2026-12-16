@@ -13,7 +13,7 @@ fn excludes_github_logins_from_inherited_and_file_environment() {
         assert!(!allowed(OsStr::new(name)), "{name}");
     }
     assert_eq!(
-        file_environment(source).collect::<Vec<_>>(),
+        file_environment(source, allowed).collect::<Vec<_>>(),
         [("FIXTURE_FLAG", "kept")]
     );
 }

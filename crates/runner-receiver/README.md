@@ -30,6 +30,14 @@ turn can go through while both allowances are empty. Replies to runner
 tool calls and secret requests can also go through.
 [Command budget](../../docs/protocol.md#command-budget)
 
+`CommandSender::send` returns `Error::CapabilityNotAccepted` for a
+command whose capability the `welcome` did not accept. `login.check`
+needs the `machineLogin` capability, and its `login.check.result` comes
+from `Receiver::next` as a connection-local reply. A machine `turn` needs
+no capability. Send it only when the Claude offer in `hello` has
+`machineLogin`.
+[Machine login](../../docs/machine-login.md)
+
 Advertise backend tools in `WelcomeOptions::tools`. Handle committed
 `SecretRequest` and `ToolCall` events with backend policy. Send the result
 using `CommandSender::grant_secrets`, `deny_secrets`, or `reply_to_tool`.
@@ -83,3 +91,4 @@ cargo test --locked -p runner-receiver
 - [Runner protocol](../../docs/protocol.md)
 - [Refusals and repairs](../../docs/refusals.md)
 - [Secrets](../../docs/secrets.md)
+- [Machine login](../../docs/machine-login.md)

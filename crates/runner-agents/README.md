@@ -42,6 +42,24 @@ config, hooks, and exec policies. The reserved MCP entry and credential
 environment come from the runner. Codex still reads project `AGENTS.md`
 instructions.
 
+With `agents.machine_login` on and Claude found, `Driver::discover` runs
+`claude auth status --json` before it returns, and puts the status in the
+Claude offer. `login.check` runs the check again, one check at a time.
+The check reads the JSON answer whatever the exit status. A check that
+does not end in 10 seconds, cannot start, cannot read the env file, or
+gives no valid answer counts as logged out, with a warning that holds
+no program output.
+
+A machine turn keeps the environment of the runner user, and its
+`agents.env_file` entries, except names that start with `AGENT_RUNNER_`
+and `CLAUDECODE`. The status check uses the same environment. Claude
+then starts with `--setting-sources user,project,local`, no
+`CLAUDE_CONFIG_DIR` of the runner, no gateway profile, and no prompt cache
+setting. The other launch flags, the MCP settings, and the commit author
+stay as for a gateway turn. A failed result after the login error
+`authentication_failed`, `oauth_org_not_allowed`, or
+`cloud_credential_error` ends a machine turn with `AgentError::NoLogin`.
+
 When a turn includes a Git credential route, the driver appends the
 runner's HTTPS GitHub helper entries to the agent's Git configuration.
 The helper uses the same private socket and process key.
@@ -158,6 +176,12 @@ cargo test --locked -p runner-agents --features live -- --ignored
 - [Agent processes](src/agent_processes.rs) defines `AgentProcesses`, the
   shared handle that `Driver::with_processes` takes, and its `force_stop`.
 - [Claude](src/claude/) handles stream-json and the Claude profile.
+- [Machine login](src/machine_login.rs) runs and caches the Claude
+  login status check, and names the variables that a machine turn keeps.
+- [Environment](src/environment.rs) filters the inherited and file
+  variables, and sets the commit author.
+- [MCP servers](src/environment/mcp.rs) merges the configured entries, the
+  turn servers, and the runner server.
 - [Codex](src/codex/) handles App Server traffic, logins, and thread forks.
 - [Session](src/session.rs) serializes provider I/O and closes the process.
 - [Process lifecycle](src/process_lifecycle.rs) orders the group signals,
@@ -174,4 +198,5 @@ cargo test --locked -p runner-agents --features live -- --ignored
 - [Turns and agents](../../docs/turns-and-agents.md)
 - [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes)
 - [Credential sidecar](../../docs/credential-sidecar.md#the-runner-side)
+- [Machine login](../../docs/machine-login.md)
 - [Optional reports](../../docs/optional-reports.md#org-skills)

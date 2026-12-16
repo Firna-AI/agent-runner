@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::Command;
 
 use runner_agents::Driver;
-use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::credentials::{LoginKind, TurnCredential};
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{Agent, McpServer};
 use runner_core::{AgentDriver, AgentError, AgentEvent, HelperCommands, RunnerMcp, Settings};
@@ -58,8 +58,10 @@ async fn codex_project_cannot_override_the_reserved_server_or_git_environment() 
     let driver = bounded(Driver::discover(&settings)).await.unwrap();
     let mut request = request(&settings, Agent::Codex, LoginKind::ApiKey);
     request.choice.model = "git-credentials".into();
-    request.credential.git_credential_url =
-        Some("https://gateway.example/v1/git/credential".into());
+    let TurnCredential::Gateway(credential) = &mut request.credential else {
+        panic!("expected a gateway turn");
+    };
+    credential.git_credential_url = Some("https://gateway.example/v1/git/credential".into());
     let mcp = request.runner_mcp.clone();
     let session = bounded(driver.start(request)).await.unwrap();
     while !matches!(event(&*session).await, AgentEvent::Idle) {}
@@ -203,7 +205,10 @@ async fn assert_git_registration(agent: Agent) {
         .unwrap();
         let mut request = request(&settings, agent, LoginKind::ApiKey);
         request.choice.model = "git-credentials".into();
-        request.credential.git_credential_url = route.map(str::to_owned);
+        let TurnCredential::Gateway(credential) = &mut request.credential else {
+            panic!("expected a gateway turn");
+        };
+        credential.git_credential_url = route.map(str::to_owned);
         request.runner_mcp = RunnerMcp::with_helpers(
             HelperCommands::new(root.join("runner's ! executable")).with_git_credential_args([
                 "agent",

@@ -1,5 +1,6 @@
 //! Convert Claude frames to runner events and handle provider-initiated controls.
 
+use runner_core::protocol::credentials::TurnLoginKind;
 use runner_core::protocol::turn_events::TurnEndReason;
 use runner_core::{AgentError, AgentEvent, Conversation, ReplyOutput};
 use serde_json::json;
@@ -227,7 +228,17 @@ impl Claude {
         let stream_open = std::mem::take(&mut self.stream_open);
         let assistant_error = self.assistant_error.take();
         if !interrupted && failed {
-            if !dropped(&result, stream_open, assistant_error.as_deref()) {
+            if matches!(
+                assistant_error.as_deref(),
+                Some("authentication_failed" | "oauth_org_not_allowed" | "cloud_credential_error")
+            ) {
+                return Err(if self.login_kind == TurnLoginKind::Machine {
+                    AgentError::NoLogin
+                } else {
+                    self.failure()
+                });
+            }
+            if !dropped(&result, stream_open) {
                 return Err(self.failure());
             }
             if std::mem::replace(&mut self.continued, true) {
@@ -252,34 +263,29 @@ impl Claude {
     }
 }
 
-fn dropped(result: &ResultFrame, stream_open: bool, assistant_error: Option<&str>) -> bool {
-    let login_failure = matches!(
-        assistant_error,
-        Some("authentication_failed" | "oauth_org_not_allowed" | "cloud_credential_error")
-    );
-    !login_failure
-        && (stream_open
-            || result
-                .errors
-                .iter()
-                .chain(result.result.iter())
-                .any(|cause| {
-                    let cause = cause.to_ascii_lowercase();
-                    (cause.contains("the response above may be incomplete")
+fn dropped(result: &ResultFrame, stream_open: bool) -> bool {
+    stream_open
+        || result
+            .errors
+            .iter()
+            .chain(result.result.iter())
+            .any(|cause| {
+                let cause = cause.to_ascii_lowercase();
+                (cause.contains("the response above may be incomplete")
+                    && [
+                        "mid-response",
+                        "response stopped arriving",
+                        "part of the response never arrived",
+                        "response stream was malformed",
+                    ]
+                    .iter()
+                    .any(|pattern| cause.contains(pattern)))
+                    || (cause.contains("try again")
                         && [
-                            "mid-response",
-                            "response stopped arriving",
-                            "part of the response never arrived",
-                            "response stream was malformed",
+                            "before a response was produced",
+                            "and no response was produced",
                         ]
                         .iter()
                         .any(|pattern| cause.contains(pattern)))
-                        || (cause.contains("try again")
-                            && [
-                                "before a response was produced",
-                                "and no response was produced",
-                            ]
-                            .iter()
-                            .any(|pattern| cause.contains(pattern)))
-                }))
+            })
 }

@@ -60,6 +60,7 @@ impl Link {
             match connected {
                 Ok(connection) => {
                     self.hello.stream_id = self.shared.journal.stream_id().await;
+                    self.hello.agents = self.shared.services.driver.offers();
                     let (commands, notices) = self.command_budget.offer()?;
                     self.hello.command_budget = Some(commands);
                     self.hello.notice_budget = Some(notices);

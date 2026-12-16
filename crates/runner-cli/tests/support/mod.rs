@@ -151,6 +151,7 @@ pub(crate) async fn start_turn(transport: &dyn Transport, git_credential_url: &s
             agent: Agent::Claude,
             version: CLAUDE_VERSION.into(),
             login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+            machine_login: None,
         }]
     );
     welcome_and_wait_ready(transport, &hello, vec![hello.protocol_version]).await;

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use runner_protocol::credentials::{LoginKind, TurnCredential};
+use runner_protocol::credentials::{GatewayCredential, LoginKind};
 use runner_protocol::ids::{ThreadId, TurnId};
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turn_events::TurnContext;
@@ -25,7 +25,7 @@ async fn turn_close_discards_a_blocked_git_credential_reply() {
         git_credentials: Some(Arc::new(gateway)),
         ..Services::default()
     };
-    let credential = TurnCredential {
+    let credential = GatewayCredential {
         gateway_url: "https://gateway.example/v1/model/claude".to_owned(),
         token: SensitiveString::new("fixture-turn-token"),
         login_kind: LoginKind::Token,

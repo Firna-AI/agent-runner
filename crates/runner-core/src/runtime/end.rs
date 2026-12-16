@@ -1,5 +1,7 @@
 //! The atomic terminal transition and crash recovery of unfinished turns.
 
+mod failure;
+
 use std::time::Duration;
 
 use runner_protocol::envelope::EventHeader;
@@ -21,54 +23,12 @@ use crate::state::{Change, OpenTurn, State, ThreadRecord, TurnRecord};
 use super::revocation::Bearer;
 use super::{Shared, diagnostic};
 
+pub(super) use self::failure::Failure;
+
 pub(super) enum End {
     Finished(Option<TurnEndReason>),
     Stopped,
     Failed(Failure),
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Failure {
-    Agent(AgentError),
-    ThreadBusy,
-    AgentMismatch,
-    InvalidCommand,
-    AttachmentMissing,
-    Save,
-}
-
-impl Failure {
-    fn description(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Agent(AgentError::Failed) => ("agent_failed", "The agent process failed."),
-            Self::Agent(AgentError::AnswerDropped) => (
-                "answer_dropped",
-                "The model answer dropped again after continuing.",
-            ),
-            Self::Agent(AgentError::ResumeFailed) => (
-                "resume_failed",
-                "The saved conversation could not be resumed.",
-            ),
-            Self::Agent(AgentError::Unavailable) => (
-                "agent_unavailable",
-                "The runner did not offer this agent and login kind.",
-            ),
-            Self::ThreadBusy => ("thread_busy", "The thread has an unfinished turn."),
-            Self::AgentMismatch => ("agent_mismatch", "The thread belongs to a different agent."),
-            Self::InvalidCommand => (
-                "invalid_command",
-                "The runner could not read the turn command.",
-            ),
-            Self::AttachmentMissing => (
-                "attachment_missing",
-                "A message attachment is missing or incomplete.",
-            ),
-            Self::Save => (
-                "state_save_failed",
-                "The runner could not save the start of the turn.",
-            ),
-        }
-    }
 }
 
 impl Shared {

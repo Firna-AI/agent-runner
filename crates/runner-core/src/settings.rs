@@ -200,6 +200,9 @@ pub struct AgentSettings {
     /// Codex program settings.
     #[serde(default)]
     pub codex: AgentProgram,
+    /// Allow Claude to use the machine's own login.
+    #[serde(default)]
+    pub machine_login: bool,
     /// Optional file of environment additions.
     pub env_file: Option<PathBuf>,
     /// File with MCP server entries.

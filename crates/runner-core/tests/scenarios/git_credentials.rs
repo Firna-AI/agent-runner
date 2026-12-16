@@ -11,7 +11,7 @@ use runner_core::{AgentEvent, MemoryDisk, Services, StdioMcp};
 use runner_receiver::MemoryStore;
 use tokio::sync::Notify;
 
-use crate::support::{Host, ScriptedDriver, TOKEN, bounded, event, ready, send, turn};
+use crate::support::{Host, ScriptedDriver, TOKEN, bounded, event, gateway_mut, ready, send, turn};
 
 const ENDPOINT: &str = "https://gateway.example/v1/git/credential";
 
@@ -52,7 +52,7 @@ async fn only_a_live_process_key_can_request_the_signed_turns_github_credential(
     let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
     ready(&mut backend).await;
     let mut request = turn("thread", "git");
-    request.credential.git_credential_url = Some(ENDPOINT.to_owned());
+    gateway_mut(&mut request).git_credential_url = Some(ENDPOINT.to_owned());
     send(&backend, BuiltinCommand::Turn(Box::new(request))).await;
     let start = bounded(starts.recv()).await.unwrap();
     assert_eq!(

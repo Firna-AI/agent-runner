@@ -4,7 +4,7 @@ mod launch;
 pub mod socket;
 
 use async_trait::async_trait;
-use runner_protocol::credentials::TurnCredential;
+use runner_protocol::credentials::GatewayCredential;
 use runner_protocol::sensitive::SensitiveString;
 
 use crate::services::Services;
@@ -27,7 +27,7 @@ impl Services {
     /// Fetch a credential for an authenticated live turn and register it with the output filter.
     ///
     /// The private runner server owns authentication and cancellation for the agent process.
-    pub async fn git_credential(&self, credential: &TurnCredential) -> Option<SensitiveString> {
+    pub async fn git_credential(&self, credential: &GatewayCredential) -> Option<SensitiveString> {
         let endpoint = credential.git_credential_url.as_deref()?;
         let gateway = self.git_credentials.as_ref()?;
         let token = gateway.request(endpoint, &credential.token).await?;

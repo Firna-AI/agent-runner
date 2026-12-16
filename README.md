@@ -23,6 +23,9 @@ The runner:
   effort, and fast mode changes.
 - Holds no real login. A sidecar swaps the turn token of each turn for the
   login, outside the reach of the agents.
+- With the `agents.machine_login` setting, runs Claude with the own login
+  of `claude` on its machine instead, with no sidecar. See
+  [Machine login](docs/machine-login.md).
 - Runs approved commands with secret values, and masks the values in all
   output.
 - Reports the files of the repository and of other folders, and the CPU,
@@ -90,6 +93,8 @@ Windows is not supported.
   refuses, and the repair of a refused report.
 - [Turns and agents](docs/turns-and-agents.md): the threads, the turns,
   steering, app notes, and the agents.
+- [Machine login](docs/machine-login.md): the setting, the status check,
+  the login check, and the machine turn of Claude.
 - [Credential sidecar](docs/credential-sidecar.md): the turn token, the
   gateway routes, and the accepted risks.
 - [Sidecar stores](docs/sidecar-stores.md): the logins, turn revocation,

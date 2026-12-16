@@ -1,0 +1,7 @@
+{
+  "loggedIn": true,
+  "authMethod": "api_key",
+  "apiProvider": "firstParty",
+  "loginExpiresAt": null,
+  "apiKeySource": "ANTHROPIC_API_KEY"
+}

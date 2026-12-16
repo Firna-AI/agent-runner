@@ -51,6 +51,7 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
             agent: Agent::Claude,
             version: CLAUDE_VERSION.into(),
             login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+            machine_login: None,
         }]
     );
     let mut request = request(&settings, Agent::Claude, LoginKind::Token);

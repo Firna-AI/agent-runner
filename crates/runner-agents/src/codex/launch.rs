@@ -36,6 +36,10 @@ pub(crate) async fn start(
     processes: &AgentProcesses,
     mut request: AgentStart,
 ) -> Result<Box<dyn AgentSession>, AgentError> {
+    let credential = request
+        .credential
+        .gateway()
+        .ok_or(AgentError::Unavailable)?;
     let directory = tokio::fs::canonicalize(directory)
         .await
         .or(Err(AgentError::Failed))?;
@@ -49,7 +53,6 @@ pub(crate) async fn start(
     .await?;
     let files = storage.temporary()?;
     let shared = configure_command(&mut command, &directory, &storage, files.path())?;
-    let credential = &request.credential;
     let chatgpt = match credential.login_kind {
         LoginKind::Token => Some((
             &credential.token,
@@ -69,9 +72,8 @@ pub(crate) async fn start(
         .arg(format!("mcp_servers.{}.enabled=true", RunnerMcp::NAME))
         .arg("app-server");
     environment::record_agent_environment(&mut command, &request.runner_mcp)?;
-    let (opening, credential) = Opening::for_turn(request);
-    let api_key = (credential.login_kind == LoginKind::ApiKey).then_some(credential.token);
-    let provider = Codex::new(opening, login, api_key, directory);
+    let api_key = (credential.login_kind == LoginKind::ApiKey).then(|| credential.token.clone());
+    let provider = Codex::new(Opening::for_turn(request), login, api_key, directory);
     let process = Process::spawn(command, files, storage, processes)?;
     Ok(Session::launch(process, Box::new(provider)))
 }

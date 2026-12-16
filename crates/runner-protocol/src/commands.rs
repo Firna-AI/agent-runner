@@ -9,6 +9,7 @@ use crate::files::AttachmentPut;
 use crate::files::reads::{FileDiff, FileRead};
 use crate::files::reports::ReportRefresh;
 use crate::ids::CommandId;
+use crate::machine_login::LoginCheck;
 use crate::optional_reports::SkillRead;
 use crate::secrets::{SecretDeny, SecretGrant};
 use crate::tagged::tagged_enum;
@@ -57,6 +58,8 @@ tagged_enum! {
         UpdateCheck(CommandIdentity) = "update.check",
         /// Request the text of one skill.
         SkillRead(SkillRead) = "skill.read",
+        /// Check the agent's own login.
+        LoginCheck(LoginCheck) = "login.check",
     }
 }
 

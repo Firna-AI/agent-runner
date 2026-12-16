@@ -27,6 +27,14 @@ needed, apply the output filter, and pass the full detail to
 stream ID, event numbers, and timestamp. Save all parts together in the
 outbox.
 
+A turn credential is either a gateway credential, with a URL and a turn
+token, or the machine credential, `{"loginKind":"machine"}`. A machine
+credential ignores the gateway fields. A gateway credential without a URL
+or a token fails to decode. Agent offers and the sidecar use only the
+gateway login kinds, `token` and `api-key`. The machine kind exists only
+in the turn credential, and the optional `machineLogin` field of the
+Claude offer announces it.
+
 `SensitiveString` and opaque JSON objects redact their contents in
 `Debug` output. Wire encoding includes their values for the intended
 receiver.
@@ -61,6 +69,17 @@ cargo test --locked -p runner-protocol
 - Turn credentials share their gateway URL parser with the runner and
   the gateway clients. Agent choices and turn events share thread and turn IDs.
   [Turns](src/turns.rs) · [Credentials](src/credentials.rs) · [Turn events](src/turn_events.rs)
+- `TurnCredential` is `Gateway(GatewayCredential)` or `Machine`, and keeps
+  one wire form for both. [Credentials](src/credentials.rs) · [Wire form](src/credentials/wire.rs)
+- `GatewayCredential` holds the gateway URL, the turn token, and a
+  `LoginKind` of `token` or `api-key`. [Credentials](src/credentials.rs)
+- `TurnLoginKind` names the kind of a turn: `token`, `api-key`, or
+  `machine`. [Credentials](src/credentials.rs)
+- `MachineLogin` is the login status of an agent program, `LoginCheck` is
+  the `login.check` command, and `LoginCheckReply` is the
+  `login.check.result` reply. [Machine login](src/machine_login.rs)
+- `AgentOffer.machine_login` carries that status in `hello`, and
+  `KnownCapability::MachineLogin` gates `login.check`. [Handshake](src/handshake.rs)
 - Reports and queries carry files, resources, ports, and skills.
   [Files](src/files/mod.rs) · [Stats](src/stats.rs) · [Optional reports](src/optional_reports.rs)
 - Secret approvals and backend tool calls have separate request identities.
@@ -76,3 +95,4 @@ cargo test --locked -p runner-protocol
 
 - [Architecture](../../docs/architecture.md#crates)
 - [Runner protocol](../../docs/protocol.md)
+- [Machine login](../../docs/machine-login.md)

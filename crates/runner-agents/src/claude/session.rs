@@ -3,7 +3,7 @@
 use std::future::pending;
 use std::time::Duration;
 
-use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::credentials::TurnLoginKind;
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::turns::{AgentChoice, Effort};
 use runner_core::{AgentError, AgentInput, InputDisposition, async_trait};
@@ -25,7 +25,7 @@ use super::wire::{ControlPayload, Frame};
 pub(super) const STOP_HOOK: &str = "turn-stop";
 
 pub(super) struct Claude {
-    pub(super) login_kind: LoginKind,
+    pub(super) login_kind: TurnLoginKind,
     pub(super) choice: AgentChoice,
     pub(super) reference: Option<String>,
     pub(super) started: bool,
@@ -46,7 +46,7 @@ pub(super) struct Claude {
 }
 
 impl Claude {
-    pub(super) fn new(opening: Opening, login_kind: LoginKind) -> Self {
+    pub(super) fn new(opening: Opening, login_kind: TurnLoginKind) -> Self {
         let reference = opening.conversation.map(|saved| saved.reference);
         Self {
             login_kind,
@@ -177,11 +177,13 @@ impl Provider for Claude {
     ) -> Result<(), AgentError> {
         let initialize = self.initialize();
         if let Err(error) = self.control(pipe, initialize, output).await {
-            return Err(if self.resuming && !self.started {
-                AgentError::ResumeFailed
-            } else {
-                error
-            });
+            return Err(
+                if self.resuming && !self.started && error != AgentError::NoLogin {
+                    AgentError::ResumeFailed
+                } else {
+                    error
+                },
+            );
         }
         if self.choice.effort == Effort::None {
             self.thinking(pipe, self.choice.effort, output).await?;

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use runner_core::protocol::commands::{BuiltinCommand, Command};
-use runner_core::protocol::credentials::{LoginKind, TurnCredential};
+use runner_core::protocol::credentials::{GatewayCredential, LoginKind, TurnCredential};
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::handshake::{Hello, Release};
 use runner_core::protocol::ids::{CommandId, MessageId, RootId, RunnerId, ThreadId, TurnId};
@@ -251,20 +251,27 @@ pub(crate) fn turn(thread: &str, turn: &str) -> TurnCommand {
             id: MessageId::new(format!("message-{turn}")).unwrap(),
             text: "first input".to_owned(),
         },
-        credential: TurnCredential {
+        credential: TurnCredential::Gateway(GatewayCredential {
             gateway_url: "https://example.invalid".to_owned(),
             token: SensitiveString::new(TOKEN),
             login_kind: LoginKind::ApiKey,
             account: None,
             prompt_cache_ttl: None,
             git_credential_url: None,
-        },
+        }),
         attachments: None,
         instructions: Some("Saved instructions".to_owned()),
         commit_author: None,
         mcp_servers: None,
         notices: None,
     }
+}
+
+pub(crate) fn gateway_mut(turn: &mut TurnCommand) -> &mut GatewayCredential {
+    let TurnCredential::Gateway(gateway) = &mut turn.credential else {
+        panic!("expected a gateway turn");
+    };
+    gateway
 }
 
 pub(crate) fn choice() -> AgentChoice {

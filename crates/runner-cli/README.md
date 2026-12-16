@@ -51,9 +51,11 @@ The library runs the same runner in a host program.
 it through the `runner_core::Runner` trait with a shutdown future. When
 it runs, it checks the settings, opens the state file, and discovers the
 agent programs. It adds the file and stats reports, the sidecar Git
-credential client, and the turn revoker. It warns through `tracing` when
-GitHub or provider login variables are set in the runner environment or
-`agents.env_file`. A host collects the warning with its own subscriber.
+credential client, and the turn revoker. With `agents.machine_login`
+off, it warns through `tracing` when GitHub or provider login variables
+are set in the runner environment or `agents.env_file`. With the setting
+on, it skips the warning, because a machine turn uses those variables.
+A host collects the warning with its own subscriber.
 The binary writes its warnings to standard error.
 
 The connector of the host opens each connection, so the library ignores
@@ -111,6 +113,10 @@ path = "/absolute/path/to/repository"
 Set `connection.transport` to `websocket` with `url` and `token_file`, or
 to `unix` with `socket`, to use a listening backend. `websocket` is the
 default transport.
+
+Add `machine_login = true` under `[agents]` to let Claude turns use the
+own `claude` login of the machine. The setting is off by default. See
+[Machine login](../../docs/machine-login.md).
 
 ### Embed the runner
 
@@ -327,3 +333,4 @@ cargo test --locked -p runner-cli
 - [Workspace command reference](../../README.md#commands)
 - [Secrets](../../docs/secrets.md)
 - [Credential sidecar](../../docs/credential-sidecar.md#github-credentials)
+- [Machine login](../../docs/machine-login.md)

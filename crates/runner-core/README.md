@@ -28,6 +28,17 @@ input to the core for delivery in order. At close, the core signals the
 agent, waits for the session and MCP tools to finish, and applies queued
 events in order before saving the turn end.
 
+With `AgentSettings::machine_login` on, the runner offers the
+`machineLogin` capability. A driver puts the machine login status of
+Claude in its offer, and `AgentDriver::check_machine_login` checks it
+again for each `login.check`. The default method returns no status. The
+runner admits a machine turn by the status in the current offer: a
+missing status gives `agent_unavailable`, and a signed-out status gives
+`no_login`. A driver returns `AgentError::NoLogin` when a machine turn
+fails for its login, and the turn ends with the code `no_login`. A
+machine turn has no turn token, no revocation, and no Git credential
+relay.
+
 `FileReporter`, `StatsReader`, and `Updater` supply optional services.
 `FileReporter` returns complete captured reports. The runner filters
 their display fields, divides file snapshots into parts, and assigns
@@ -127,6 +138,12 @@ cargo test --locked -p runner-core
 - [Runtime](src/runtime/mod.rs) composes a runner, takes the helper
   commands, and handles shutdown.
 - [Agent driver and session](src/agent.rs) define provider input and output.
+- [Turn admission](src/runtime/admission.rs) checks the identity and the
+  credential of a `turn` before the runner reserves it.
+- [Login check](src/runtime/login_check.rs) admits machine turns and
+  answers `login.check` with a fresh status.
+- [Connection replies](src/runtime/connection_reply.rs) runs direct
+  replies off the engine loop and sends each on its own connection.
 - [Helper commands and runner MCP settings](src/secrets/config.rs) define
   `HelperCommands` and `RunnerMcp`. They supply the helper commands, the
   socket, and the process key to drivers.
@@ -145,3 +162,4 @@ cargo test --locked -p runner-core
 - [Architecture](../../docs/architecture.md#crates)
 - [Turns and agents](../../docs/turns-and-agents.md)
 - [Secrets](../../docs/secrets.md)
+- [Machine login](../../docs/machine-login.md)

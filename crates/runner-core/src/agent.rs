@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use runner_protocol::backend_tools::BackendTool;
-use runner_protocol::credentials::{LoginKind, TurnCredential};
+use runner_protocol::credentials::{TurnCredential, TurnLoginKind};
 use runner_protocol::handshake::AgentOffer;
 use runner_protocol::ids::{CommandId, MessageId, NoticeId};
+use runner_protocol::machine_login::MachineLogin;
 use runner_protocol::tool_details::AgentTool;
 use runner_protocol::turn_events::{TurnContext, TurnEndReason};
-use runner_protocol::turns::{AgentChoice, CommitAuthor, McpServer, Notice, UserMessage};
+use runner_protocol::turns::{Agent, AgentChoice, CommitAuthor, McpServer, Notice, UserMessage};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AgentError;
@@ -24,6 +25,10 @@ use crate::settings::AgentSettings;
 pub trait AgentDriver: Send + Sync {
     /// List the agents and login kinds this driver can start.
     fn offers(&self) -> Vec<AgentOffer>;
+    /// Refresh the machine login when this driver supports it for the agent.
+    async fn check_machine_login(&self, _agent: Agent) -> Option<MachineLogin> {
+        None
+    }
     /// Start a turn, resuming the saved conversation when present.
     async fn start(&self, request: AgentStart) -> Result<Box<dyn AgentSession>, AgentError>;
 }
@@ -84,7 +89,7 @@ pub struct AgentStart {
     pub tools: Arc<[BackendTool]>,
     /// Launch settings and process-local authentication for the runner server.
     pub runner_mcp: RunnerMcp,
-    /// The gateway and turn credential held in memory for the session.
+    /// The credential held in memory for the session.
     pub credential: TurnCredential,
     /// Program and input settings.
     pub settings: Arc<AgentSettings>,
@@ -120,7 +125,7 @@ pub struct Conversation {
     /// Opaque reference understood by the driver.
     pub reference: String,
     /// The login kind used for this conversation, for resume or fork.
-    pub login_kind: LoginKind,
+    pub login_kind: TurnLoginKind,
 }
 
 /// Provider output whose thread and turn identity the core supplies.

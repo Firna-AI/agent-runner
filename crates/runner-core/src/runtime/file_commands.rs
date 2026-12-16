@@ -20,7 +20,7 @@ use runner_protocol::wire::Count;
 use crate::error::Error;
 use crate::file_service::{CapturedDiff, CapturedFile, PatchLine, mask_ranges, unavailable_file};
 use crate::filter::OutputFilter;
-use crate::link::{CommandPermit, Negotiated, ReplyActivity};
+use crate::link::{CommandPermit, Negotiated};
 use crate::settings::RootSettings;
 
 use super::Shared;
@@ -41,34 +41,12 @@ impl Engine {
         jobs: &ServiceJobs,
         permit: CommandPermit,
     ) -> Result<(), Error> {
-        if self
-            .shared
-            .services
-            .filter
-            .identity(job.id().as_str())
-            .is_err()
-        {
-            return self.shared.invalid(None).await;
-        }
+        let id = job.id().clone();
         let shared = self.shared.clone();
-        let activity = ReplyActivity::begin(&jobs.pending);
-        self.jobs.spawn(async move {
-            let reply = async {
-                let Ok(_slot) = negotiated.reply_slots.acquire().await else {
-                    return Ok(());
-                };
-                drop(permit);
-                let reply = shared.read_reply(job).await?;
-                let _ = negotiated.replies.send(activity.with_reply(reply)).await;
-                Ok(())
-            };
-            tokio::select! {
-                biased;
-                _ = negotiated.replies.closed() => Ok(()),
-                result = reply => result,
-            }
-        });
-        Ok(())
+        self.connection_reply(&id, negotiated, jobs, permit, async move {
+            shared.read_reply(job).await
+        })
+        .await
     }
 }
 
@@ -218,6 +196,7 @@ fn bounded_reply(mut reply: Reply) -> Result<Reply, Error> {
                     message: "The reply exceeds the transport limit.".into(),
                 })
             }
+            Reply::LoginCheck(_) => {}
         }
     }
     Ok(reply)

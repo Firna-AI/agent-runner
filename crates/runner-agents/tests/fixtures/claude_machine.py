@@ -69,12 +69,28 @@ user = json.loads(sys.stdin.readline())
 assert user["type"] == "user"
 uid = user["uuid"]
 send("system", subtype="init")
+wait_for_release = pathlib.Path("closed-input").exists()
+if wait_for_release:
+    os.close(0)
+elif pathlib.Path("closed-control-input").exists():
+    request = json.loads(sys.stdin.readline())
+    assert request["type"] == "control_request"
+    assert request["request"]["subtype"] == "set_model"
+    os.close(0)
+    send("control_response", response={
+        "subtype": "success", "request_id": request["request_id"], "response": {},
+    })
+
 login_error = pathlib.Path("login-error")
 if login_error.exists():
     text = "Not logged in · Please run /login"
     send("assistant", error=login_error.read_text(), isApiErrorMessage=True, message={
         "id": "api-error", "model": "<synthetic>", "content": [{"type": "text", "text": text}],
     })
+    if wait_for_release:
+        release = pathlib.Path("release-result")
+        while not release.exists():
+            os.sched_yield()
     send("result", subtype="success", is_error=True, result=text, terminal_reason="api_error")
     sys.exit(1)
 

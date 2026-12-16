@@ -29,9 +29,10 @@ agent, waits for the session and MCP tools to finish, and applies queued
 events in order before saving the turn end.
 
 With `AgentSettings::machine_login` on, the runner offers the
-`machineLogin` capability. A driver puts the machine login status of
-Claude in its offer, and `AgentDriver::check_machine_login` checks it
-again for each `login.check`. The default method returns no status.
+`machineLogin` capability. The runtime keeps machine login status only
+for Claude. A driver puts the status in its Claude offer and checks it
+again for `login.check` through `AgentDriver::check_machine_login`. The
+default method returns no status.
 The runner admits each turn against the offers in its connection's
 `hello`. A machine turn without a machine offer gives
 `agent_unavailable`. A current status that does not confirm a login gives

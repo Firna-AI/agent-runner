@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_protocol::backend_tools::BackendTool;
-use runner_protocol::codec::Message;
+use runner_protocol::codec::{self, Message};
 use runner_protocol::command_budget::CommandClass;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::ExtensionName;
@@ -17,6 +17,22 @@ use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::error::Error;
 use crate::secrets::SECRET_TOOL;
+
+use super::command::repair_frame;
+
+/// Send this connection's hello and decode the backend's welcome.
+pub(super) async fn handshake(
+    transport: &dyn Transport,
+    hello: &Hello,
+) -> Result<(Welcome, bool), Error> {
+    transport.send(&Message::Hello(hello.clone())).await?;
+    let frame = repair_frame(transport.receive().await?.ok_or(Error::Disconnected)?)?;
+    match codec::decode_welcome(frame.as_bytes()) {
+        Ok(Some(welcome)) => Ok(welcome.into_accepted()),
+        Ok(None) => Err(Error::Welcome),
+        Err(source) => Err(runner_transport::error::Error::Protocol { source }.into()),
+    }
+}
 
 pub(crate) struct Negotiated {
     pub(crate) stream: StreamId,

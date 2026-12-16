@@ -12,7 +12,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::opening::Opening;
-use crate::process::Pipe;
+use crate::process::{Pipe, SendError};
 use crate::session::{Output, Provider, Request, Requests};
 
 use super::background::Background;
@@ -91,8 +91,14 @@ impl Claude {
     ) -> Result<ControlPayload, AgentError> {
         let id = Uuid::new_v4().to_string();
         timeout(Duration::from_secs(30), async {
-            pipe.send(&json!({"type": "control_request", "request_id": id, "request": request}))
-                .await?;
+            let sent = pipe
+                .send(&json!({"type": "control_request", "request_id": id, "request": request}))
+                .await;
+            match sent {
+                Ok(()) => {}
+                Err(SendError::BrokenPipe) if self.login_kind == TurnLoginKind::Machine => {}
+                Err(_) => return Err(AgentError::Failed),
+            }
             loop {
                 match pipe.read().await? {
                     Frame::ControlResponse { response } if response.request_id == id => {

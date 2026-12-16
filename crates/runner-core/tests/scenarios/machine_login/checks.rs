@@ -154,6 +154,43 @@ async fn login_check_replies_and_refreshes_admission_and_reconnect_hello() {
 }
 
 #[tokio::test]
+async fn codex_login_check_replies_without_calling_the_driver() {
+    let (checks, mut checking) = mpsc::unbounded_channel();
+    let host = machine_host(login_driver(false, Arc::new(FakeDriver), Some(checks)));
+    let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
+    ready(&mut backend).await;
+    let id = CommandId::new("codex-login").unwrap();
+    let request = LoginCheck {
+        command_id: id.clone(),
+        agent: Agent::Codex,
+    };
+    send(&backend, BuiltinCommand::LoginCheck(request)).await;
+    let reply = bounded(async {
+        tokio::select! {
+            biased;
+            _ = checking.recv() => None,
+            reply = backend.next() => reply,
+        }
+    })
+    .await;
+    assert!(
+        matches!(
+            reply,
+            Some(Ok(Received::Reply(Reply::LoginCheck(LoginCheckReply {
+                command_id,
+                machine_login: None,
+        })))) if command_id == id
+        ),
+        "expected an empty Codex status reply without a driver call"
+    );
+    assert!(matches!(
+        checking.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    host.shutdown().await;
+}
+
+#[tokio::test]
 async fn login_check_without_negotiated_capability_warns() {
     let host = machine_host(Arc::new(FakeDriver));
     let (reader, mut writer) = begin_stdio_with(&host, |hello| {

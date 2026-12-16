@@ -11,6 +11,7 @@ use crate::error::{AgentError, Error};
 use crate::link::{CommandPermit, Negotiated};
 
 use super::Shared;
+use super::driver::supports_machine_login;
 use super::engine::Engine;
 use super::update_jobs::ServiceJobs;
 
@@ -21,7 +22,7 @@ impl Shared {
         agent: Agent,
         offers: &[AgentOffer],
     ) -> Result<(), AgentError> {
-        if agent != Agent::Claude
+        if !supports_machine_login(agent)
             || !offers
                 .iter()
                 .any(|offer| offer.agent == agent && offer.machine_login.is_some())

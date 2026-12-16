@@ -33,11 +33,11 @@ async fn machine_turn_requires_claude_and_a_machine_offer() {
     claude_only[0].machine_login = Some(login(true));
     let mut codex_only = vec![without_status[1].clone()];
     codex_only[0].machine_login = Some(login(true));
-    for (enabled, agent, offers, expected_status) in [
-        (false, Agent::Claude, claude_only, None),
-        (true, Agent::Claude, without_status, None),
-        (true, Agent::Claude, codex_only.clone(), Some(login(true))),
-        (true, Agent::Codex, codex_only, Some(login(true))),
+    for (enabled, agent, offers) in [
+        (false, Agent::Claude, claude_only),
+        (true, Agent::Claude, without_status),
+        (true, Agent::Claude, codex_only.clone()),
+        (true, Agent::Codex, codex_only),
     ] {
         let driver = Arc::new(LoginDriver {
             offers: Mutex::new(offers),
@@ -53,7 +53,7 @@ async fn machine_turn_requires_claude_and_a_machine_offer() {
             |settings| settings.agents.machine_login = enabled,
         );
         let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
-        assert_eq!(backend.hello().agents[0].machine_login, expected_status);
+        assert_eq!(backend.hello().agents[0].machine_login, None);
         ready(&mut backend).await;
         let mut request = machine_turn("unavailable");
         request.choice.agent = agent;

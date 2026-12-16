@@ -61,6 +61,9 @@ setting. The other launch flags, the MCP settings, and the commit author
 stay as for a gateway turn. A failed result after the login error
 `authentication_failed`, `oauth_org_not_allowed`, or
 `cloud_credential_error` ends a machine turn with `AgentError::NoLogin`.
+If Claude closes its input during a machine turn, the driver defers new
+messages and continues to read the result. A pending control request
+also reads the result so it can report the login failure.
 
 When a turn includes a Git credential route, the driver appends the
 runner's HTTPS GitHub helper entries to the agent's Git configuration.

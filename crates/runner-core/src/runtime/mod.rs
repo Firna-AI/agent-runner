@@ -12,6 +12,7 @@ mod file_input;
 mod file_queue;
 mod file_reports;
 mod file_updates;
+pub(crate) mod hello;
 mod intake;
 mod login_check;
 mod output;
@@ -38,10 +39,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use runner_protocol::events::{BuiltinEvent, Event, RunnerWarning};
-use runner_protocol::handshake::{Capability, Hello, KnownCapability, PROTOCOL_VERSION, Release};
-use runner_protocol::ids::{CommandId, DiagnosticCode, ProcessStartId, StreamId};
+use runner_protocol::handshake::Release;
+use runner_protocol::ids::{CommandId, DiagnosticCode, StreamId};
 use runner_protocol::turn_events::{Diagnostic, TurnContext};
-use runner_protocol::wire::True;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
@@ -54,6 +54,7 @@ use crate::settings::Settings;
 use crate::state::{Change, Journal};
 
 use self::engine::Engine;
+use self::hello::HelloStartup;
 use self::priority::Commands;
 use self::revocation::TurnCredentials;
 use self::update::{UpdateRun, shutdown_for_updates};
@@ -152,7 +153,7 @@ impl Runner for Runtime {
             turn_credentials: TurnCredentials::default(),
             update,
         });
-        let hello = shared.hello(release).await?;
+        let hello_startup = HelloStartup::new(&shared, release)?;
         let (stop_updates, mut shutdown) = shutdown_for_updates(shutdown);
         let run = async {
             loop {
@@ -163,7 +164,7 @@ impl Runner for Runtime {
                     let link = Link {
                         shared: shared.clone(),
                         connector: connector.clone(),
-                        hello: hello.clone(),
+                        hello_startup: hello_startup.clone(),
                         command_budget: Default::default(),
                         engine: inbox,
                         stop_engine: stop_engine.clone(),
@@ -199,57 +200,6 @@ impl Runner for Runtime {
 }
 
 impl Shared {
-    async fn hello(&self, mut release: Release) -> Result<Hello, Error> {
-        release.features.sort();
-        release.features.dedup();
-        let mut capabilities = Vec::new();
-        for capability in self.services.files.capabilities() {
-            let enabled = match capability {
-                KnownCapability::Ports => cfg!(target_os = "linux") && self.settings.ports.enabled,
-                KnownCapability::Skills => self.settings.skills.enabled,
-                KnownCapability::ContextFolder => self.settings.files.context_folder,
-                KnownCapability::Attachments => {
-                    self.settings.files.context_folder
-                        || self.settings.files.attachments_dir.is_some()
-                }
-                KnownCapability::Update | KnownCapability::MachineLogin => false,
-            };
-            if enabled && !capabilities.contains(&Capability::Known(capability)) {
-                capabilities.push(Capability::Known(capability));
-            }
-        }
-        if self.update.enabled {
-            capabilities.push(Capability::Known(KnownCapability::Update));
-        }
-        if self.settings.agents.machine_login {
-            capabilities.push(Capability::Known(KnownCapability::MachineLogin));
-        }
-        Ok(Hello {
-            protocol_version: PROTOCOL_VERSION,
-            runner_id: self.settings.runner.id.clone(),
-            stream_id: self.journal.stream_id().await,
-            process_start_id: ProcessStartId::new(Uuid::new_v4().to_string())?,
-            release,
-            agents: self.services.driver.offers(),
-            roots: self
-                .settings
-                .roots
-                .iter()
-                .map(|root| root.id.clone())
-                .collect(),
-            capabilities,
-            command_budget: None,
-            notice_budget: None,
-            stop_cancel: Some(True::default()),
-            extensions: self
-                .services
-                .extensions
-                .iter()
-                .map(|extension| extension.name())
-                .collect(),
-        })
-    }
-
     pub(super) async fn emit(&self, event: BuiltinEvent) -> Result<(), Error> {
         let events = self.services.filter.event(Event::Builtin(event))?;
         if events.is_empty() {

@@ -13,13 +13,13 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 
 use runner_agents::{CLAUDE_VERSION, Driver};
-use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::credentials::{LoginKind, TurnLoginKind};
 use runner_core::protocol::handshake::AgentOffer;
 use runner_core::protocol::ids::NoticeId;
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::tool_details::ToolState;
 use runner_core::protocol::turns::{Agent, CommitAuthor, McpServer, Notice};
-use runner_core::{AgentDriver, AgentEvent, ReplyOutput};
+use runner_core::{AgentDriver, AgentEvent, Conversation, ReplyOutput};
 
 use support::{bounded, event, request, settings};
 
@@ -55,6 +55,11 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
         }]
     );
     let mut request = request(&settings, Agent::Claude, LoginKind::Token);
+    let saved_reference = "saved-claude-session";
+    request.conversation = Some(Conversation {
+        reference: saved_reference.into(),
+        login_kind: TurnLoginKind::ApiKey,
+    });
     request.commit_author = Some(CommitAuthor {
         name: "Fixture Author".into(),
         email: "fixture@example.test".into(),
@@ -72,9 +77,25 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
         text: "The plan changed.".into(),
     });
     let session = bounded(driver.start(request)).await.unwrap();
+    let first = bounded(session.next()).await;
+    let (resume, sources): (Option<String>, Option<String>) =
+        serde_json::from_str(&fs::read_to_string(dir.path().join("launch-options")).unwrap())
+            .unwrap();
+    let config = PathBuf::from(fs::read_to_string(dir.path().join("claude-config-dir")).unwrap());
+    assert_eq!(
+        (
+            resume.as_deref(),
+            sources.as_deref(),
+            config.starts_with(dir.path())
+        ),
+        (Some(saved_reference), Some("project"), true),
+        "Claude gateway resume, setting sources, and private config directory"
+    );
+
+    let mut next = first.unwrap().expect("fixture process closed");
     let mut seen = Vec::new();
     loop {
-        match event(&*session).await {
+        match next {
             AgentEvent::Output(ReplyOutput::Delta { id, text }) => {
                 seen.push(format!("{}={text}", id.as_str()))
             }
@@ -97,6 +118,7 @@ async fn claude_uses_a_private_profile_and_joins_streamed_text() {
             AgentEvent::Idle => break,
             _ => {}
         }
+        next = event(&*session).await;
     }
     assert_eq!(
         seen,

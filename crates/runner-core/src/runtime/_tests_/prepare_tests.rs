@@ -20,6 +20,7 @@ use crate::state::{GuardKey, Journal};
 
 use super::Shared;
 use super::end::End;
+use super::hello::HelloStartup;
 use super::intake::Intake;
 use super::steering::Inputs;
 use super::update::UpdateRun;
@@ -60,14 +61,21 @@ async fn admission_omits_a_note_confirmed_while_the_turn_is_queued() {
         turn_credentials: Default::default(),
         commands: Default::default(),
     };
-    let hello = shared
-        .hello(Release {
+    let hello = HelloStartup::new(
+        &shared,
+        Release {
             version: "1.0.0".into(),
             target: "test".into(),
             features: Vec::new(),
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .connection_hello(
+        stream.clone(),
+        shared.services.driver.offers(),
+        Count::ZERO,
+        Count::ZERO,
+    );
     let negotiated = Negotiated::new(
         &hello,
         Welcome {

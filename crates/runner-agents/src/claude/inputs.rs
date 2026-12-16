@@ -2,12 +2,13 @@
 
 use std::collections::VecDeque;
 
+use runner_core::protocol::credentials::TurnLoginKind;
 use runner_core::protocol::ids::{CommandId, MessageId};
 use runner_core::{AgentError, AgentInput, InputDisposition};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::process::Pipe;
+use crate::process::{Pipe, SendError};
 use crate::prompt::{HeldNotices, Prompt, Receipts};
 use crate::session::{InterruptReceipt, Output};
 
@@ -164,7 +165,13 @@ impl Claude {
             return Ok(InputDisposition::Deferred);
         }
         let prompt = Prompt::build(input, command_id, &self.inputs.held)?;
-        let uuid = self.submit(pipe, &prompt.text()).await?;
+        let uuid = match self.submit(pipe, &prompt.text()).await {
+            Ok(uuid) => uuid,
+            Err(SendError::BrokenPipe) if self.login_kind == TurnLoginKind::Machine => {
+                return Ok(InputDisposition::Deferred);
+            }
+            Err(_) => return Err(AgentError::Failed),
+        };
         self.background.input(prompt.message.is_some());
         self.inputs.held.clear();
         self.inputs
@@ -179,13 +186,20 @@ impl Claude {
         pipe: &mut Pipe,
         answers: Vec<MessageId>,
     ) -> Result<(), AgentError> {
-        let uuid = self.submit(pipe, "The connection to the model dropped before your last response finished. Continue from where you stopped. Do not repeat work that is already done. Start your reply with one short sentence that says the connection dropped and that you are continuing.").await?;
+        let prompt = "The connection to the model dropped before your last response finished. \
+                       Continue from where you stopped. Do not repeat work that is already done. \
+                       Start your reply with one short sentence that says the connection dropped \
+                       and that you are continuing.";
+        let uuid = self
+            .submit(pipe, prompt)
+            .await
+            .or(Err(AgentError::Failed))?;
         self.inputs.sent(uuid, answers, Receipts::default());
         self.background.input(false);
         Ok(())
     }
 
-    async fn submit(&self, pipe: &mut Pipe, text: &str) -> Result<Uuid, AgentError> {
+    async fn submit(&self, pipe: &mut Pipe, text: &str) -> Result<Uuid, SendError> {
         let uuid = Uuid::new_v4();
         pipe.send(&json!({
             "type": "user",

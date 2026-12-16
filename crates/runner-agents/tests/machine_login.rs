@@ -1,5 +1,8 @@
 //! The real process driver with a local, offline Claude fixture.
 
+#[path = "machine_login/closed_input.rs"]
+mod closed_input;
+
 #[expect(
     dead_code,
     reason = "Only other integration test targets write fixtures"

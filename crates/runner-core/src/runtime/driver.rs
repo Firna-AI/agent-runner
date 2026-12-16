@@ -1,4 +1,4 @@
-//! Apply the runtime's machine-login setting to the host's agent driver.
+//! Apply the runtime's machine-login rules to the host's agent driver.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,11 @@ use runner_protocol::turns::Agent;
 use crate::agent::{AgentDriver, AgentSession, AgentStart};
 use crate::error::AgentError;
 use crate::services::Services;
+
+/// Only Claude supports machine login.
+pub(super) fn supports_machine_login(agent: Agent) -> bool {
+    agent == Agent::Claude
+}
 
 /// Wrap the driver once for all uses in this runtime.
 pub(super) fn with_machine_login(services: Services, enabled: bool) -> Services {
@@ -35,22 +40,27 @@ struct MachineLoginDriver {
 impl AgentDriver for MachineLoginDriver {
     fn offers(&self) -> Vec<AgentOffer> {
         let mut offers = self.driver.offers();
-        if !self.enabled {
-            let mut removed = false;
-            for offer in &mut offers {
+        let mut removed = false;
+        for offer in &mut offers {
+            if !self.enabled || !supports_machine_login(offer.agent) {
                 removed |= offer.machine_login.take().is_some();
             }
-            if removed && !self.warned.swap(true, Ordering::Relaxed) {
-                tracing::warn!(
-                    "[runner-core/driver] ignored a driver machine login offer because machine login is disabled"
-                );
-            }
+        }
+        if removed && !self.warned.swap(true, Ordering::Relaxed) {
+            let reason = if self.enabled {
+                "the agent does not support machine login"
+            } else {
+                "machine login is disabled"
+            };
+            tracing::warn!(
+                "[runner-core/driver] ignored a driver machine login offer because {reason}"
+            );
         }
         offers
     }
 
     async fn check_machine_login(&self, agent: Agent) -> Option<MachineLogin> {
-        if self.enabled {
+        if self.enabled && supports_machine_login(agent) {
             self.driver.check_machine_login(agent).await
         } else {
             None

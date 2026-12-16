@@ -3,8 +3,8 @@
 use std::future::pending;
 use std::sync::Arc;
 
-use runner_protocol::codec::{self, Message};
-use runner_protocol::handshake::{Hello, Welcome};
+use runner_protocol::codec::Message;
+use runner_protocol::handshake::Hello;
 use runner_protocol::stop::MAX_STOP_REQUESTS;
 use runner_protocol::wire::Count;
 use runner_transport::Transport;
@@ -13,11 +13,12 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::Error;
 use crate::runtime::Shared;
+use crate::runtime::hello::HelloStartup;
 use crate::services::{Connected, Connector};
 
 use super::command::{QueuedCommand, repair_frame};
 use super::command_budget::CommandBudget;
-use super::negotiation::{Negotiated, Replies, Scope};
+use super::negotiation::{Negotiated, Replies, Scope, handshake};
 use super::recoverable;
 
 pub(crate) enum Inbound {
@@ -29,7 +30,7 @@ pub(crate) enum Inbound {
 pub(crate) struct Link {
     pub(crate) shared: Arc<Shared>,
     pub(crate) connector: Arc<dyn Connector>,
-    pub(crate) hello: Hello,
+    pub(crate) hello_startup: HelloStartup,
     pub(crate) command_budget: CommandBudget,
     pub(crate) engine: mpsc::UnboundedSender<Inbound>,
     pub(crate) stop_engine: watch::Sender<bool>,
@@ -48,7 +49,7 @@ struct ConfirmProgress {
 }
 
 impl Link {
-    pub(crate) async fn run(mut self, mut drain: watch::Receiver<bool>) -> Result<(), Error> {
+    pub(crate) async fn run(self, mut drain: watch::Receiver<bool>) -> Result<(), Error> {
         let mut backoff = ReconnectBackoff::new();
         let mut recovered = false;
         loop {
@@ -59,14 +60,21 @@ impl Link {
             };
             match connected {
                 Ok(connection) => {
-                    self.hello.stream_id = self.shared.journal.stream_id().await;
-                    self.hello.agents = self.shared.services.driver.offers();
+                    let stream_id = self.shared.journal.stream_id().await;
+                    let offers = self.shared.services.driver.offers();
                     let (commands, notices) = self.command_budget.offer()?;
-                    self.hello.command_budget = Some(commands);
-                    self.hello.notice_budget = Some(notices);
+                    let hello = self
+                        .hello_startup
+                        .connection_hello(stream_id, offers, commands, notices);
                     let local = connection.shutdown_on_eof;
                     match self
-                        .session(connection, drain.clone(), &mut backoff, &mut recovered)
+                        .session(
+                            connection,
+                            &hello,
+                            drain.clone(),
+                            &mut backoff,
+                            &mut recovered,
+                        )
                         .await
                     {
                         Ok(Exit::Drained) => return Ok(()),
@@ -97,6 +105,7 @@ impl Link {
     async fn session(
         &self,
         connection: Connected,
+        hello: &Hello,
         mut drain: watch::Receiver<bool>,
         backoff: &mut ReconnectBackoff,
         recovered: &mut bool,
@@ -112,14 +121,14 @@ impl Link {
         let (welcome, dropped_tools) = tokio::select! {
             biased;
             _ = drained(&mut drain) => return Ok(Exit::Drained),
-            result = self.handshake(&*transport) => result?,
+            result = handshake(&*transport, hello) => result?,
         };
         let through = welcome.confirmed_through;
         let accepted = welcome.accepted_protocol_versions.clone();
         let (replies, reply_rx) = mpsc::channel(4);
         let (stop_results, stop_rx) = mpsc::channel(MAX_STOP_REQUESTS);
         let negotiated = Arc::new(Negotiated::new(
-            &self.hello,
+            hello,
             welcome,
             dropped_tools,
             replies,
@@ -166,16 +175,6 @@ impl Link {
         };
         applied.await?;
         result
-    }
-
-    async fn handshake(&self, transport: &dyn Transport) -> Result<(Welcome, bool), Error> {
-        transport.send(&Message::Hello(self.hello.clone())).await?;
-        let frame = repair_frame(transport.receive().await?.ok_or(Error::Disconnected)?)?;
-        match codec::decode_welcome(frame.as_bytes()) {
-            Ok(Some(welcome)) => Ok(welcome.into_accepted()),
-            Ok(None) => Err(Error::Welcome),
-            Err(source) => Err(runner_transport::error::Error::Protocol { source }.into()),
-        }
     }
 
     async fn read(

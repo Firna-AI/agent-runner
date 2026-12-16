@@ -201,6 +201,7 @@ impl Claude {
         };
         pipe.send(&json!({"type":"control_response", "response":response}))
             .await
+            .or(Err(AgentError::Failed))
     }
 
     async fn result(

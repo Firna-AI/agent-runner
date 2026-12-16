@@ -1,0 +1,57 @@
+# The login status check escapes force stop
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 7 of its review.
+- **Location:** `crates/runner-agents/src/machine_login.rs:70` to `:94`, `read_status`, which spawns `claude auth status --json` from `program.command()` at `:75`, and `:43`, `Status::refresh`, which publishes each result at `:46`. `crates/runner-agents/src/driver.rs:59` to `:65`, the first check in `Driver::discover`, and `:97`, `check_machine_login`. `crates/runner-agents/src/program.rs:60`, `Program::command`, the raw spawn path. `crates/runner-agents/src/agent_processes.rs:50`, `AgentProcesses::register`. `crates/runner-cli/src/composition.rs:107` to `:111`, where the composition gives the handle after discovery. `crates/runner-core/src/runtime/login_check.rs:19` to `:43`, `Shared::admit_machine_login`. [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes), the force stop rules. [The status check](../../docs/machine-login.md#the-status-check). The term "Agent process" in [Terms](../../docs/architecture.md#terms).
+- **Reason:** It is a rare product bug at Medium severity, and the recommended option extends the force stop requirement to a process that is not an agent process.
+
+- **Terms:**
+  - **Force stop:** `AgentProcesses::force_stop`. An embedding host calls it to end the agent processes of its handle at once and to refuse each later start.
+  - **Handle:** the `AgentProcesses` value that a host gives to the driver with `Driver::with_processes`. Each turn launch registers its process with it.
+  - **Status check:** the run of `claude auth status --json` that reads the machine login of Claude, at start and at each `login.check`.
+  - **Machine turn:** a Claude turn of the login kind `machine`. It runs with the own login and environment of the runner user.
+- **Background:**
+  - Each turn launch registers its process with the handle under one lock, through `AgentProcesses::register`. Each turn process runs in its own process group.
+  - Turns start through `Process::spawn` at `crates/runner-agents/src/process.rs:36`. It needs a private folder and the storage of the runner, and it reads the output as lines of JSON.
+  - The status check reads one JSON document. So B, D, and F need a registered spawn that fits the status check, under the same lock of the handle.
+  - "Agent programs and processes" of `docs/turns-and-agents.md` says that a force stop kills each agent process and returns after each has exited. After a force stop, the handle refuses each agent start, and the turn fails with `agent_failed`.
+  - `docs/architecture.md` defines an agent process as one run of an agent program for one turn. The force stop rule covers agent processes only.
+  - The status check also starts `claude`, with the login environment of the runner user. It does no agent work, and it ends within 10 seconds.
+  - On `origin/main`, two other runs of an agent program already run outside the handle. They are the `--version` probes, and the `codex app-server` skill discovery at `crates/runner-files/src/skills/codex.rs:59`.
+  - "The status check" of `docs/machine-login.md` says that a failed check counts as signed out. The code publishes `loggedIn: false` for it at `crates/runner-agents/src/machine_login.rs:64` to `:67`.
+  - Admission of a machine turn reads `loggedIn` from the current status, at `crates/runner-core/src/runtime/login_check.rs:31` to `:38`. A false value ends the turn with `no_login` before the driver start.
+  - A runtime shutdown aborts each reply job at `crates/runner-core/src/runtime/engine.rs:75`. The status check uses `kill_on_drop`, so the abort kills a running check.
+- **Problem:**
+  - The status check starts its child outside the handle.
+  - The driver also runs its first check before the composition gives it the host's handle, at `crates/runner-cli/src/composition.rs:107` to `:111`.
+  - So force stop can return while a check still runs, and a later check can start after force stop returns.
+  - The check also runs in the runner's own process group. Its timeout or a drop kills only `claude`, so a child of `claude auth status`, such as a key helper, can keep running.
+- **Impact if no action:** The host cannot rely on force stop to end the `claude` processes that have the login environment of the user. The check does no agent work and ends within 10 seconds.
+- **Root question:** Which processes of an agent program must a force stop end and refuse, and which login status does the runner report after a force stop?
+- **Options:**
+  - **A.** Register the status checks directly with the host's handle, including the first check. This gives the status path its own process setup. Effort: Medium.
+  - **B.** Supply the host's handle before the first check. Use the same registered process launcher and cleanup rules for status checks and turns. Test a check in progress and a request after force stop. Cost: a refused or killed check publishes `loggedIn: false`. So a machine turn after a force stop ends with `no_login`, not `agent_failed`. Effort: Medium.
+  - **C.** Put all Claude runs in a process scope that the host manages. This increases the work for hosts on Linux and macOS. Effort: Large.
+  - **D.** Do B, and keep the last status when the stopped handle refuses a check or a force stop kills one. `Status::refresh` then publishes no new status and replies with the current one, so a later machine turn still ends with `agent_failed`. Record in `docs/machine-login.md` that after a force stop, `login.check` starts no process and replies with the current status. Record in `docs/turns-and-agents.md` that force stop also ends the status check. Test a check that a force stop kills, and a `login.check` after a force stop. Use a checked-in fixture that waits in `auth status`. It drops the assumption of "The status check" in `docs/machine-login.md` that a check that the runner cannot run or finish counts as signed out. Cost: one more rule in the protocol doc. Effort: Medium.
+  - **E.** Change no code. Record in `docs/turns-and-agents.md`, `docs/machine-login.md`, and the `runner-agents` and `runner-cli` READMEs that force stop ends the agent processes of turns only. Record that the status check ends within 10 seconds, and that a runtime shutdown kills a running `login.check`. It drops the assumption that force stop must cover the status check, which came from the review, not from a protocol doc. Cost: a host that needs no `claude` process must end the runner first, or wait 10 seconds. A check can still start after a force stop. Effort: Small.
+  - **F.** Do D, and make a registered spawn the only way to run an agent program. `Driver::discover` takes the handle. `Program` keeps the handle and gives out no raw `Command`. The version probe, the status check, and each turn launch then register under the lock of the handle. Cost: a change to the public `Driver::discover` and to its callers, most of them tests. A runner that gets a stopped handle then offers no agent, so its turns end with `agent_unavailable`, not `agent_failed`. The skill discovery of `runner-files` stays outside the handle, and it runs with no login. Effort: Medium.
+- **Left out:**
+  - A check of a stopped flag before the spawn leaves a gap, because force stop can finish before the process starts. D uses such a flag only to choose the reply, in addition to the registration.
+  - A status read without `claude` breaks a rule. "The status check" in `docs/machine-login.md` says that the runner asks the program and never reads the login itself.
+  - A refusal of `login.check` in the runtime after a force stop fails the goal. It cannot end a check that already runs.
+- **Wider fix:** F. B must know about the status check, and `Program::command` still lets the next run of an agent program skip the handle. F removes that raw spawn path.
+- **Previous examples:** Commits `26f714f` and `75770ae` closed this race for turn processes.
+- **Related:**
+  - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: the same code. Option F here and the options of that item both change `Program::probe` at `crates/runner-agents/src/program.rs:21`. Option E of that item also starts a `--version` run at each `login.check`, outside the handle. So option D here must also cover that run.
+  - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same code. Its option F changes the launch code of the driver, which B here shares with the status check. Its option G leaves that launch code alone.
+  - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: the same code. B, D, and F give the status check its own process group and the stop paths of the turns. The member wait of that item then also covers a child of the check, such as a key helper.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same test code. The tests of B, D, and F need a `claude` fixture that waits in `auth status`. Make it a checked-in executable, as `crates/runner-agents/tests/fixtures/claude_machine.py` is. Do not write it with the `fixture` helper of that item.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same files. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md` and the terms of `docs/architecture.md`, which this item links. The later of the two branches updates the links of the other.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same code, `crates/runner-core/src/runtime/login_check.rs`. Option D here changes what `login.check.result` carries after a force stop. Options A and D of that item filter the same reply, so one branch can hold both changes.
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: the same code, `Program::probe`. Option F here registers the probe under the handle. Option A of that item returns the cause of each drop from the same function.
+  - `plans/follow-ups/startup-cleanup-failure-reports-settings-error.md`: the same code. That item changes how `crates/runner-cli/src/composition.rs:110` maps the errors of `Driver::discover`. Options B, D, and F here change the same call, and F also changes the signature of `Driver::discover`.
+  - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: the same doc text. Its options B, C, and E give `AgentProcesses::force_stop` a result, which changes the force stop text of `docs/turns-and-agents.md`. Options D and E here add rules to the same text.
+  - `plans/follow-ups/long-readmes-pass-300-lines.md`: the same file. Option E here edits the force stop text inside "Embed the runner" of `crates/runner-cli/README.md`, at `:199` to `:217`. Option A of that item moves that section.
+- **Recommendation:** D. B as written lets a refused or killed check publish `loggedIn: false`. Then a machine turn after a force stop ends with `no_login`, in place of the documented `agent_failed`. D closes that gap for the same Medium effort. F best protects the codebase, because then no later run of an agent program can skip the handle.
+- **Action:** decide after merge, because the recommended option D extends the force stop requirement of `docs/turns-and-agents.md` to the status check, which is not an agent process, and adds a new rule for `login.check` after a force stop.

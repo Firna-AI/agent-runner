@@ -32,5 +32,6 @@
 - **Related:**
   - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: same code, `Driver::discover`. Both items hide a cause at startup, and both fixes change what discovery reports. One branch can apply both.
   - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: same removal. Option B here uses the removal of option D there, so B waits until that item lands.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code. This item changes how `crates/runner-cli/src/composition.rs:110` maps the errors of `Driver::discover`. Options B, D, and F of that item change the same call, and its F also changes the signature of `Driver::discover`.
 - **Recommendation:** B, once `plans/follow-ups/private-folder-removal-stops-at-first-error.md` lands, because one removal helper then serves every path.
 - **Action:** fix after merge, apply B, because the startup removal is the same on `origin/main`.

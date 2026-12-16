@@ -27,5 +27,6 @@
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md` covers where the model gateway check should live.
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md` covers the refusal and stopped paths that D would reorder.
   - `plans/follow-ups/malformed-turn-drops-its-message-id.md` also changes the message ID check in `Shared::screen_turn`.
+  - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same code, `reserve`. This item covers the order of the refusals in `reserve` against Stop. Option D of that item adds a refusal to that order.
 - **Recommendation:** A. The backend keeps the specific admission cause, and the docs state which result it can expect.
 - **Action:** ask the user, because the two documented outcomes overlap and the protocol needs a precedence rule that backends can rely on.

@@ -40,5 +40,7 @@
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same code. Its failures show only as a missing offer, and option A here puts their cause in the log.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, which **Background** here cites, to a new page. The later of the two branches updates the references of the other.
   - `plans/follow-ups/library-signal-function-changes-process-handling.md`: a similar cause. Its **Background** gives the same Tokio facts on `SIGCHLD`: on macOS, Tokio installs its own `SIGCHLD` handler at its first child. The fixes do not conflict.
+  - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: the same code, `Program::probe`. Its options B to E change the version check of the probe at `crates/runner-agents/src/program.rs:42`. Option A here returns the cause of each drop from the same function. The fixes do not conflict, and one branch can hold both.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `Program::probe`. Its option F registers the probe under the force stop handle. Option A here returns the cause of each drop from the same function.
 - **Recommendation:** A. It puts the cause of each drop in the log with no change of a requirement or a frame message.
 - **Action:** fix after merge, apply A, because the problem is outside the scope of its branch, and a warning changes no requirement and adds no rejection.

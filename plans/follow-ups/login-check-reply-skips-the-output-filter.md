@@ -1,0 +1,37 @@
+# The login check reply skips the output filter
+
+- **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 4 of its review.
+- **Location:** `crates/runner-core/src/runtime/login_check.rs:48` to `:65`, `Engine::login_check`. `crates/runner-core/src/runtime/connection_reply.rs:17`, `Engine::connection_reply`, the send path of each reply. `crates/runner-core/src/runtime/file_commands.rs:210`, `mask_diff`, an example of a reply job that masks its own fields. `crates/runner-core/src/link/session.rs:63`, where the `hello` takes the agent offers. `crates/runner-protocol/src/machine_login.rs:11`, `MachineLogin`. [The output filter](../../docs/secrets.md#the-output-filter). [The status in `hello`](../../docs/machine-login.md#the-status-in-hello) and [The login check](../../docs/machine-login.md#the-login-check).
+- **Reason:** It is a rare product bug at Low severity, and the recommended option narrows a requirement of `docs/secrets.md` on `origin/main`.
+
+- **Terms:**
+  - **Output filter:** the runner component in `crates/runner-core/src/filter/`. It replaces each exact copy of a masked value with `[redacted]` before the runner saves or sends an event or a reply.
+  - **Login status:** the `machineLogin` object that the runner reads from `claude auth status --json`. It holds `loggedIn`, `authMethod`, `apiProvider`, `email`, and `subscriptionType`.
+  - **`login.check`:** the backend command that makes the runner check the machine login of Claude again. The runner answers with the reply `login.check.result`.
+- **Background:**
+  - "The output filter" of `docs/secrets.md` requires that each event and each reply passes the output filter before the runner saves or sends it.
+  - Each reply job masks its own fields, for example the file reads and the diffs. `Engine::connection_reply` sends the reply that the job gives, with no filter of its own.
+  - The `login.check.result` reply carries the login status, with four optional strings: `authMethod`, `apiProvider`, `email`, and `subscriptionType`.
+  - The `hello` carries the same status in the Claude entry of `agents`. The `hello` takes the offers of the driver at `crates/runner-core/src/link/session.rs:63`, with no filter. The filter requirement does not name the `hello`.
+  - "Accepted risks" of `docs/machine-login.md` says that the status gives the email address of the login to the backend.
+- **Problem:** `Engine::login_check` sends the reply through `Engine::connection_reply`, and neither passes the status strings through the output filter. The other reply jobs mask their own fields before they send. So a status string that equals a masked value goes out in clear text. An example is an MCP `env` value that holds the reader's email address.
+- **Impact if no action:** The reply breaks the filter requirement for one reply type. The chance that a status string equals a masked value is small.
+- **Root question:** Must the login status pass the output filter in each message that carries it, the `hello` and `login.check.result`?
+- **Options:**
+  - **A.** Pass each status string of the reply through the output filter before the runner sends it. Risk: an email that equals a masked value shows as `[redacted]` in the reply but in clear text in the `hello`. Effort: Small.
+  - **B.** Narrow the requirement in "The output filter" of `docs/secrets.md`. The login status that the runner reads from the agent program then passes no filter, as in the `hello`. Cost: the filter requirement gets an exception for the login status. Effort: Small.
+  - **C.** Change nothing. Risk: the reply keeps breaking the filter requirement of `docs/secrets.md`. Effort: Small.
+  - **D.** Pass each status string through the filter in the `hello` and in the reply. Record the rule in `docs/machine-login.md`. It drops the assumption that the `hello` passes no filter. Cost: the first `hello` comes before most masked values exist, so a later message can still differ from it. An email that equals an MCP value then shows as `[redacted]` in the login line. Effort: Small.
+  - **E.** Give the reply channel a masked reply type that only one mask function makes. The function has an arm for each reply type, and `Engine::connection_reply` calls it before each send. A new reply type then cannot skip the choice. It drops the assumption, which the code holds, that each reply job masks its own fields. Cost: the file replies keep their own masks for paths and diffs, so their arms only pass them on. Effort: Medium.
+- **Left out:** Leaving the account strings out of the reply fails the goal. The login line of the desktop host shows the email and the subscription.
+- **Wider fix:** E. It puts the mask choice of each reply type in one function on the one send path.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same doc. Both items change "The output filter" of `docs/secrets.md`. One doc edit can hold both answers.
+  - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: the same file, `crates/runner-core/src/runtime/file_commands.rs`. Option E here moves the masks of the file replies into one mask function. That item rewrites the masks of the file diff reply. The later of the two branches moves the mask of the other.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `crates/runner-core/src/runtime/login_check.rs`. Its option D changes what `login.check.result` carries after a force stop. Options A and D here filter the same reply, so one branch can hold both changes.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same doc. Its options add values to "The output filter" of `docs/secrets.md`, which option B here narrows. One doc edit can hold both answers.
+- **Recommendation:** B. The runner sends the status on purpose, also in the unfiltered `hello`, so a filter on the reply can only hide account data. No status field holds a secret by design. Under A, an email that is also an MCP value shows as `[redacted]` in the reply but in clear in the `hello`. E best protects the codebase.
+- **Action:** decide after merge, because the recommended option B narrows the output filter requirement in `docs/secrets.md`, which is on `origin/main`.

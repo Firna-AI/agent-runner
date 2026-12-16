@@ -37,5 +37,6 @@
   - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same code. Both items change the path from the malformed arm of `Engine::command` through `Shared::screen_turn` to `Shared::reject`. B and D here change how `Shared::reject` revokes and saves the end, and both options there call `Shared::reject` with a message ID.
   - `plans/follow-ups/received-turns-lost-at-shutdown.md`: shared finalization. Ending additional pending turns would use the same bounded revocation call.
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: shared revocation path. That item decides where to validate the route, and this item covers the timing of the call.
+  - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same code, `Shared::reject`. Each refusal of option D of that item waits for the revocation in `Shared::reject`. That wait delays the commands of other threads.
 - **Recommendation:** B. It keeps one revocation and end order for refused and running turns. One branch can build it with the finalizers of the first two items under **Related**. D is the small option. It ends the wait of other threads with a Small change, but it moves the revocation of a refused turn after its end.
 - **Action:** fix after merge, apply B, because the wait lasts at most two seconds for each refusal, and B changes shared turn finalization.

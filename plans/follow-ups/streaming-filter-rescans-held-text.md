@@ -34,5 +34,6 @@
   - The [MCP masking rule](../../docs/secrets.md#the-output-filter) limits registration to values of at least eight Unicode scalar values. The work of this matcher grows with each registered value.
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: same code. Its options B and C register more MCP values, and the work of this matcher grows with each one.
   - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: shared wider fix. Option B there gives one scanner both completed spans and incomplete suffixes. The incremental matcher of B here can be that scanner, so one branch can do both.
+  - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same code. Each of its options except A registers more values or adds a rule, and the work of this matcher grows with each one. Its option E masks a token of open length by its prefix, so it needs the hold-back of this matcher.
 - **Recommendation:** B. One incremental matcher bounds the filter state by construction and removes the repeated scanning.
 - **Action:** fix after merge, apply B, because it needs a wider check of credential matching than the direct fix, which the branch applied.

@@ -28,5 +28,7 @@
 - **Related:**
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: shared wider fix. Option B there builds one incremental matcher for complete fields and streamed text. The scanner of B here is that matcher with spans as its output, so one branch can do both.
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. The held text and the released suffixes that the scanner of B returns are the `Held` entries of that item.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same file, `crates/runner-core/src/runtime/file_commands.rs`. Option E of that item moves the masks of the file replies into one mask function on the send path of each reply. The later of the two branches moves the mask of the other.
+  - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same code. Its option E needs a format rule in each filter path. Option B here merges those paths into one scanner, so E then adds the rule in one place.
 - **Recommendation:** B. It shares the rules and keeps the different rendering needs.
 - **Action:** fix after merge, apply B, because it also changes streaming redaction outside the file diff path.

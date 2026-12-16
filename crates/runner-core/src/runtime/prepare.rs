@@ -49,6 +49,7 @@ impl Shared {
                 &command.message.id,
                 command.choice.agent,
                 &command.credential,
+                &negotiated.offers,
             )
             .await?
         {

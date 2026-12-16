@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review findings 940 option D and 1041 option C.
-- **Location:** `crates/runner-sidecar/src/revocation/client.rs:30`, `Client::revocation_url`, the sidecar builder. `crates/runner-cli/src/revoke_turn.rs:12`, `Gateway::revocation_url`, the CLI adapter. `crates/runner-core/src/runtime/admission.rs:60` to `:65`, the gateway URL check of `Shared::valid_gateway`, which calls `Revoker::revocation_url`. `crates/runner-protocol/src/credentials.rs:124`, `parse_gateway_url`. [Gateway routes](../../docs/credential-sidecar.md#gateway-routes).
+- **Location:** `crates/runner-sidecar/src/revocation/client.rs:30`, `Client::revocation_url`, the sidecar builder. `crates/runner-cli/src/revoke_turn.rs:12`, `Gateway::revocation_url`, the CLI adapter. `crates/runner-core/src/runtime/admission.rs:62` to `:67`, the gateway URL check of `Shared::valid_gateway`, which calls `Revoker::revocation_url`. `crates/runner-protocol/src/credentials.rs:124`, `parse_gateway_url`. [Gateway routes](../../docs/credential-sidecar.md#gateway-routes).
 - **Reason:** Moving the route rule into the protocol requires deciding whether all core embedders must use the binary's model gateway paths.
 
 - **Terms:**

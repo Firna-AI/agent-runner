@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1138 option D.
-- **Location:** `docs/turns-and-agents.md:71` to `:89`, `crates/runner-core/src/runtime/admission.rs:15`, `crates/runner-core/src/runtime/prepare.rs:141`, `crates/runner-core/src/runtime/priority.rs:239`.
+- **Location:** `docs/turns-and-agents.md:71` to `:89`, `crates/runner-core/src/runtime/admission.rs:16`, `crates/runner-core/src/runtime/prepare.rs:142`, `crates/runner-core/src/runtime/priority.rs:243`.
 - **Reason:** Giving the acknowledged Stop precedence changes which single end the backend receives when initial admission refuses the turn.
 
 - **Terms:**

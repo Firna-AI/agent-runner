@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use runner_core::protocol::credentials::TurnCredential;
 use runner_core::protocol::handshake::AgentOffer;
 use runner_core::protocol::machine_login::MachineLogin;
 use runner_core::protocol::turns::Agent;
@@ -103,6 +104,12 @@ impl AgentDriver for Driver {
     }
 
     async fn start(&self, request: AgentStart) -> Result<Box<dyn AgentSession>, AgentError> {
+        if request.choice.agent == Agent::Claude
+            && matches!(request.credential, TurnCredential::Machine)
+            && self.machine_login.is_none()
+        {
+            return Err(AgentError::Unavailable);
+        }
         if self.processes.is_stopped() {
             return Err(AgentError::Failed);
         }

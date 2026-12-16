@@ -1,5 +1,9 @@
 //! Launch configuration for the runner's MCP server and Git credential helper.
 
+#[expect(
+    dead_code,
+    reason = "Only other integration test targets write fixtures"
+)]
 mod support;
 
 #[path = "support/codex_config.rs"]
@@ -7,7 +11,7 @@ mod codex_config;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use runner_agents::Driver;
@@ -18,7 +22,7 @@ use runner_core::{AgentDriver, AgentError, AgentEvent, HelperCommands, RunnerMcp
 use serde::Deserialize;
 use tempfile::TempDir;
 
-use support::{bounded, event, fixture, request, settings};
+use support::{bounded, event, request, settings};
 
 #[derive(Deserialize)]
 struct Configuration {
@@ -83,20 +87,14 @@ async fn codex_project_cannot_override_the_reserved_server_or_git_environment() 
 }
 
 fn fixture_settings(agent: Agent, dir: &TempDir) -> Settings {
-    let root = dir.path();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut settings = settings(dir);
     match agent {
         Agent::Claude => {
-            settings.agents.claude.path = Some(fixture(
-                &root.join("claude"),
-                include_str!("fixtures/claude_long.py"),
-            ));
+            settings.agents.claude.path = Some(fixtures.join("claude_long.py"));
         }
         Agent::Codex => {
-            settings.agents.codex.path = Some(fixture(
-                &root.join("codex"),
-                include_str!("fixtures/codex.py"),
-            ));
+            settings.agents.codex.path = Some(fixtures.join("codex.py"));
         }
     }
     settings

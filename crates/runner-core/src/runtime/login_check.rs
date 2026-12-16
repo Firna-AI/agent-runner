@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use runner_protocol::handshake::AgentOffer;
 use runner_protocol::machine_login::{LoginCheck, LoginCheckReply};
 use runner_protocol::replies::Reply;
 use runner_protocol::turns::Agent;
@@ -14,20 +15,28 @@ use super::engine::Engine;
 use super::update_jobs::ServiceJobs;
 
 impl Shared {
-    /// Check the driver's current offer before reserving a machine turn.
-    pub(super) fn admit_machine_login(&self, agent: Agent) -> Result<(), AgentError> {
-        if agent != Agent::Claude {
+    /// Check the connection's machine offer and the driver's current login status.
+    pub(super) fn admit_machine_login(
+        &self,
+        agent: Agent,
+        offers: &[AgentOffer],
+    ) -> Result<(), AgentError> {
+        if agent != Agent::Claude
+            || !offers
+                .iter()
+                .any(|offer| offer.agent == agent && offer.machine_login.is_some())
+        {
             return Err(AgentError::Unavailable);
         }
-        let login = self
+        let logged_in = self
             .services
             .driver
             .offers()
             .into_iter()
             .find(|offer| offer.agent == agent)
             .and_then(|offer| offer.machine_login)
-            .ok_or(AgentError::Unavailable)?;
-        if !login.logged_in {
+            .is_some_and(|login| login.logged_in);
+        if !logged_in {
             return Err(AgentError::NoLogin);
         }
         Ok(())

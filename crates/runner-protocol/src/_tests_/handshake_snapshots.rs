@@ -10,7 +10,7 @@ use crate::refusals::RefusalMarker;
 fn hello_machine_login() {
     let fixture = machine_hello(json!({
         "loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty",
-        "email": "reader@example.com", "orgName": "Example Org", "subscriptionType": "max"
+        "email": "reader@example.com", "subscriptionType": "max"
     }));
     let Message::Hello(hello) = decode(fixture.to_string().as_bytes()).unwrap() else {
         panic!("expected a hello");

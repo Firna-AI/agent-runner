@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Medium. **Confidence:** Medium. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-04, from pull request #21 (the embedding change), review finding 212. It is the wider fix of that finding. It is blocked, because it adds public API, which only the user approves.
-- **Location:** `crates/runner-core/src/secrets/config.rs:20` to `:71` (`HelperCommands`, with `new` at `:28`). `crates/runner-cli/src/lib.rs:10` to `:11` (the exports `git_credential` and `serve_mcp`). `crates/runner-cli/src/main.rs:47` to `:52` (the `Mcp` and `GitCredential` subcommands) and `:76` to `:77` (their dispatch). `crates/runner-cli/README.md:121` to `:277` ("Embed the runner", with the host's hidden `runner-helper` subcommand). `crates/runner-core/README.md:71` to `:78` (`HelperCommands`) and `:97` to `:128` (a host that uses `runner-core` directly).
+- **Location:** `crates/runner-core/src/secrets/config.rs:20` to `:71` (`HelperCommands`, with `new` at `:28`). `crates/runner-cli/src/lib.rs:10` to `:11` (the exports `git_credential` and `serve_mcp`). `crates/runner-cli/src/main.rs:47` to `:52` (the `Mcp` and `GitCredential` subcommands) and `:76` to `:77` (their dispatch). `crates/runner-cli/README.md:121` to `:277` ("Embed the runner", with the host's hidden `runner-helper` subcommand). `crates/runner-core/README.md:72` to `:79` (`HelperCommands`) and `:98` to `:129` (a host that uses `runner-core` directly).
 - **Reason:** Cal answered "follow up" on 2026-12-04: the item waits for a later branch, and he did not choose an option yet. Every option that removes the drift adds public API to `runner-core` or `runner-cli`.
 
 - **Terms:**

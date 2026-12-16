@@ -1,24 +1,87 @@
 //! Offer negotiation and connection-local login checks.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use runner_core::protocol::codec::Message;
 use runner_core::protocol::commands::BuiltinCommand;
+use runner_core::protocol::credentials::LoginKind;
 use runner_core::protocol::events::{BuiltinEvent, Event};
 use runner_core::protocol::handshake::{Capability, KnownCapability};
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::machine_login::{LoginCheck, LoginCheckReply};
 use runner_core::protocol::replies::Reply;
 use runner_core::protocol::turns::Agent;
-use runner_core::{AgentEvent, FakeDriver, MemoryDisk, Services};
+use runner_core::{AgentDriver, AgentEvent, FakeDriver, MemoryDisk, Services};
 use runner_receiver::{MemoryStore, Received};
 use tokio::sync::mpsc;
 
 use crate::support::{
-    Host, ScriptedDriver, begin_stdio_with, bounded, event, read, ready, send, send_raw, welcome,
+    Host, ScriptedDriver, begin_stdio_with, bounded, event, gateway_mut, read, ready, send,
+    send_raw, turn, welcome,
 };
 
-use super::{assert_failed, login, login_driver, machine_host, machine_turn};
+use super::{LoginDriver, assert_failed, login, login_driver, machine_host, machine_turn};
+
+#[tokio::test]
+async fn turn_admission_uses_the_connection_hello_offers() {
+    let mut offers = FakeDriver.offers();
+    offers[0].login_kinds = vec![LoginKind::Token];
+    let driver = Arc::new(LoginDriver {
+        offers: Mutex::new(offers),
+        start: Arc::new(FakeDriver),
+        checks: None,
+    });
+    let host = machine_host(driver.clone());
+    let store = Arc::new(MemoryStore::default());
+    let mut backend = host.backend(store.clone()).await;
+    assert_eq!(backend.hello().agents[0].login_kinds, [LoginKind::Token]);
+    assert_eq!(backend.hello().agents[0].machine_login, None);
+    ready(&mut backend).await;
+
+    {
+        let mut live = driver.offers.lock().unwrap();
+        live[0].login_kinds = vec![LoginKind::ApiKey];
+        live[0].machine_login = Some(login(true));
+    }
+
+    let mut offered = turn("gateway", "offered");
+    offered.choice.agent = Agent::Claude;
+    gateway_mut(&mut offered).login_kind = LoginKind::Token;
+    send(&backend, BuiltinCommand::Turn(Box::new(offered.clone()))).await;
+    assert!(matches!(
+        event(&mut backend).await,
+        BuiltinEvent::TurnStarted(start) if start.turn.turn_id == offered.turn_id
+    ));
+    loop {
+        if matches!(event(&mut backend).await, BuiltinEvent::TurnCompleted(end)
+            if end.turn.turn_id == offered.turn_id)
+        {
+            break;
+        }
+    }
+
+    let mut omitted = turn("gateway", "omitted");
+    omitted.choice.agent = Agent::Claude;
+    send(&backend, BuiltinCommand::Turn(Box::new(omitted.clone()))).await;
+    assert_failed(event(&mut backend).await, &omitted, "agent_unavailable");
+
+    let machine = machine_turn("offered-after-hello");
+    send(&backend, BuiltinCommand::Turn(Box::new(machine.clone()))).await;
+    assert_failed(event(&mut backend).await, &machine, "agent_unavailable");
+
+    drop(backend);
+    host.allow_reconnect();
+    let reconnected = host.backend(store).await;
+    assert_eq!(
+        reconnected.hello().agents[0].login_kinds,
+        [LoginKind::ApiKey]
+    );
+    assert_eq!(
+        reconnected.hello().agents[0].machine_login,
+        Some(login(true))
+    );
+    host.shutdown().await;
+}
 
 #[tokio::test]
 async fn hello_offers_machine_login_capability_only_when_enabled() {

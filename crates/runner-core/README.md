@@ -31,9 +31,10 @@ events in order before saving the turn end.
 With `AgentSettings::machine_login` on, the runner offers the
 `machineLogin` capability. A driver puts the machine login status of
 Claude in its offer, and `AgentDriver::check_machine_login` checks it
-again for each `login.check`. The default method returns no status. The
-runner admits a machine turn by the status in the current offer: a
-missing status gives `agent_unavailable`, and a signed-out status gives
+again for each `login.check`. The default method returns no status.
+The runner admits each turn against the offers in its connection's
+`hello`. A machine turn without a machine offer gives
+`agent_unavailable`. A current status that does not confirm a login gives
 `no_login`. A driver returns `AgentError::NoLogin` when a machine turn
 fails for its login, and the turn ends with the code `no_login`. A
 machine turn has no turn token, no revocation, and no Git credential
@@ -138,6 +139,8 @@ cargo test --locked -p runner-core
 - [Runtime](src/runtime/mod.rs) composes a runner, takes the helper
   commands, and handles shutdown.
 - [Agent driver and session](src/agent.rs) define provider input and output.
+- [Driver adapter](src/runtime/driver.rs) applies the machine-login setting
+  to driver offers, checks, and starts.
 - [Turn admission](src/runtime/admission.rs) checks the identity and the
   credential of a `turn` before the runner reserves it.
 - [Login check](src/runtime/login_check.rs) admits machine turns and

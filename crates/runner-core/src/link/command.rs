@@ -143,7 +143,11 @@ impl IncomingCommand {
         let guards = shared.journal.pin_guards(keys)?;
         let pending_stop = if let Some(turn) = pending_turn {
             let turn_pin = guards.first().cloned().ok_or(Error::Task)?;
-            Some(shared.commands.track_pending(turn, turn_pin)?)
+            Some(
+                shared
+                    .commands
+                    .track_pending(turn, negotiated.offers.clone(), turn_pin)?,
+            )
         } else {
             None
         };

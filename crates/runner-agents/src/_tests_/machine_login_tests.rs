@@ -3,22 +3,23 @@
 use std::ffi::OsStr;
 
 use runner_core::protocol::machine_login::MachineLogin;
+use serde_json::json;
 
 use super::{allowed, parse_status};
 
 #[test]
 fn machine_status_parses_claude_ai_account() {
+    let status = parse_status(include_bytes!(
+        "../../tests/fixtures/machine_login/claude_ai.json"
+    ));
     assert_eq!(
-        parse_status(include_bytes!(
-            "../../tests/fixtures/machine_login/claude_ai.json"
-        )),
-        Some(MachineLogin {
-            logged_in: true,
-            auth_method: Some("claude.ai".into()),
-            api_provider: Some("firstParty".into()),
-            email: Some("reader@example.com".into()),
-            org_name: Some("Example Org".into()),
-            subscription_type: Some("max".into()),
+        serde_json::to_value(status).unwrap(),
+        json!({
+            "loggedIn": true,
+            "authMethod": "claude.ai",
+            "apiProvider": "firstParty",
+            "email": "reader@example.com",
+            "subscriptionType": "max"
         })
     );
 }

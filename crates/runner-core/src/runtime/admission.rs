@@ -1,6 +1,7 @@
 //! Check identities and credentials before reserving a turn.
 
 use runner_protocol::credentials::{TurnCredential, parse_gateway_url};
+use runner_protocol::handshake::AgentOffer;
 use runner_protocol::ids::{CommandId, MessageId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::Agent;
@@ -19,6 +20,7 @@ impl Shared {
         message: &MessageId,
         agent: Agent,
         credential: &TurnCredential,
+        offers: &[AgentOffer],
     ) -> Result<bool, Error> {
         let bearer = bearer(credential);
         if !self
@@ -37,7 +39,7 @@ impl Shared {
                         .is_some_and(|url| parse_gateway_url(url).is_none())
                 {
                     Failure::InvalidCommand
-                } else if !self.services.driver.offers().iter().any(|offer| {
+                } else if !offers.iter().any(|offer| {
                     offer.agent == agent && offer.login_kinds.contains(&gateway.login_kind)
                 }) {
                     Failure::Agent(AgentError::Unavailable)
@@ -46,7 +48,7 @@ impl Shared {
                 };
                 (failure, bearer.filter(|_| valid_gateway))
             }
-            TurnCredential::Machine => match self.admit_machine_login(agent) {
+            TurnCredential::Machine => match self.admit_machine_login(agent, offers) {
                 Ok(()) => return Ok(true),
                 Err(error) => (Failure::Agent(error), None),
             },

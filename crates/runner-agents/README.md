@@ -49,6 +49,8 @@ The check reads the JSON answer whatever the exit status. A check that
 does not end in 10 seconds, cannot start, cannot read the env file, or
 gives no valid answer counts as logged out, with a warning that holds
 no program output.
+A driver that discovers Claude with the setting off refuses Claude
+machine turns.
 
 A machine turn keeps the environment of the runner user, and its
 `agents.env_file` entries, except names that start with `AGENT_RUNNER_`

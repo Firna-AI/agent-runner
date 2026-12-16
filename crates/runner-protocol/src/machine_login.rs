@@ -20,9 +20,6 @@ pub struct MachineLogin {
     /// The account email when the program reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// The organization name when the program reports it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub org_name: Option<String>,
     /// The account subscription type when the program reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subscription_type: Option<String>,

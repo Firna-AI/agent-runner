@@ -70,14 +70,12 @@ Claude then acts as it does in the terminal of that user.
 | `authMethod` | string | Optional. The method of the login, such as `claude.ai` or `api_key`. |
 | `apiProvider` | string | Optional. The provider of the model API, such as `firstParty`. |
 | `email` | string | Optional. The email address of the account. |
-| `orgName` | string | Optional. The organization of the account. |
 | `subscriptionType` | string | Optional. The subscription of the account, such as `max`. |
 
 ```json
 {"agent":"claude","version":"2.1.318","loginKinds":["token","api-key"],
  "machineLogin":{"loggedIn":true,"authMethod":"claude.ai",
- "apiProvider":"firstParty","email":"user@example.com",
- "orgName":"Example Org","subscriptionType":"max"}}
+ "apiProvider":"firstParty","email":"user@example.com","subscriptionType":"max"}}
 ```
 
 - An optional field is absent when the answer does not give it. Each
@@ -85,7 +83,7 @@ Claude then acts as it does in the terminal of that user.
   fixed set of values. Reason: a new value of `claude` would then fail the
   check.
 - The status holds no other field of the answer. Reason: no reader needs
-  the organization ID, the expiry, or the source of the key.
+  the organization name or ID, the expiry, or the source of the key.
 
 ## The login check
 
@@ -133,8 +131,8 @@ A machine turn is a Claude `turn` whose credential has the login kind
 - A machine turn fails with `agent_unavailable` when its agent is not
   Claude, when the `hello` offers no Claude, or when the Claude entry has
   no `machineLogin`.
-- A machine turn fails with `no_login` when the current status has
-  `loggedIn` set to `false`.
+- A machine turn fails with `no_login` when the current status is absent
+  or reports `loggedIn` as `false`.
 - The runner admits a machine turn by the current status, with no new
   check. A `no_login` end does not change the status. The backend sends
   `login.check` to check again, for example after the runner user signs
@@ -209,5 +207,4 @@ A machine turn is a Claude `turn` whose credential has the login kind
   spend the own login of the runner user and each value of the
   environment of the runner. Reason: Claude then acts as it does in the
   terminal of that user.
-- The status gives the email address and the organization of the login
-  to the backend.
+- The status gives the email address of the login to the backend.

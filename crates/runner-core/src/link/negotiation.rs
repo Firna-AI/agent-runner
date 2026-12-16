@@ -8,7 +8,7 @@ use runner_protocol::codec::Message;
 use runner_protocol::command_budget::CommandClass;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::ExtensionName;
-use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
+use runner_protocol::handshake::{AgentOffer, Capability, Hello, KnownCapability, Welcome};
 use runner_protocol::ids::StreamId;
 use runner_protocol::replies::Reply;
 use runner_protocol::stop::StopCancelResult;
@@ -20,6 +20,7 @@ use crate::secrets::SECRET_TOOL;
 
 pub(crate) struct Negotiated {
     pub(crate) stream: StreamId,
+    pub(crate) offers: Arc<[AgentOffer]>,
     pub(crate) capabilities: Vec<KnownCapability>,
     pub(crate) extensions: Vec<ExtensionName>,
     pub(crate) tools: Arc<[BackendTool]>,
@@ -67,6 +68,7 @@ impl Negotiated {
         let dropped_tools = dropped_tools || welcome.tools.len() != tool_count;
         Ok(Self {
             stream: welcome.stream_id,
+            offers: hello.agents.clone().into(),
             capabilities: welcome
                 .capabilities
                 .into_iter()

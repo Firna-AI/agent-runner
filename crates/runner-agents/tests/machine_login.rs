@@ -1,5 +1,9 @@
 //! The real process driver with a local, offline Claude fixture.
 
+#[expect(
+    dead_code,
+    reason = "Only other integration test targets write fixtures"
+)]
 mod support;
 
 use std::fs;
@@ -7,13 +11,16 @@ use std::path::PathBuf;
 
 use runner_agents::{CLAUDE_VERSION, Driver};
 use runner_core::protocol::credentials::{LoginKind, TurnCredential, TurnLoginKind};
-use runner_core::protocol::handshake::AgentOffer;
+use runner_core::protocol::ids::{CommandId, MessageId};
 use runner_core::protocol::machine_login::MachineLogin;
-use runner_core::protocol::turns::{Agent, CommitAuthor};
-use runner_core::{AgentDriver, AgentError, AgentEvent, AgentSession, AgentStart, Settings};
+use runner_core::protocol::turns::{Agent, CommitAuthor, UserMessage};
+use runner_core::{
+    AgentDriver, AgentError, AgentEvent, AgentInput, AgentSession, AgentStart, Settings,
+};
+use serde_json::json;
 use tempfile::TempDir;
 
-use self::support::{bounded, event, fixture, request, settings};
+use self::support::{bounded, event, request, settings};
 
 const ACCOUNT: &str = include_str!("fixtures/machine_login/claude_ai.json");
 const API_KEY: &str = include_str!("fixtures/machine_login/api_key.json");
@@ -24,20 +31,19 @@ async fn machine_login_discovery_offers_the_claude_account() {
     let (directory, settings) = configured(true, ACCOUNT);
     let driver = bounded(Driver::discover(&settings)).await.unwrap();
     assert_eq!(
-        driver.offers(),
-        [AgentOffer {
-            agent: Agent::Claude,
-            version: CLAUDE_VERSION.into(),
-            login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
-            machine_login: Some(MachineLogin {
-                logged_in: true,
-                auth_method: Some("claude.ai".into()),
-                api_provider: Some("firstParty".into()),
-                email: Some("reader@example.com".into()),
-                org_name: Some("Example Org".into()),
-                subscription_type: Some("max".into()),
-            }),
-        }]
+        serde_json::to_value(driver.offers()).unwrap(),
+        json!([{
+            "agent": "claude",
+            "version": CLAUDE_VERSION,
+            "loginKinds": ["token", "api-key"],
+            "machineLogin": {
+                "loggedIn": true,
+                "authMethod": "claude.ai",
+                "apiProvider": "firstParty",
+                "email": "reader@example.com",
+                "subscriptionType": "max"
+            }
+        }])
     );
     assert_eq!(auth_calls(&directory), "auth status --json\n");
 }
@@ -53,6 +59,12 @@ async fn machine_login_off_skips_the_status_process() {
     );
     let error = fs::read_to_string(directory.path().join("auth-calls")).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(
+        bounded(driver.start(machine_request(&settings)))
+            .await
+            .err(),
+        Some(AgentError::Unavailable)
+    );
 }
 
 #[tokio::test]
@@ -144,13 +156,45 @@ async fn claude_login_errors_are_no_login_only_for_machine_turns() {
 }
 
 #[tokio::test]
+async fn input_after_a_machine_login_failure_returns_no_login() {
+    let (directory, settings) = configured(true, ACCOUNT);
+    fs::write(directory.path().join("machine-turn"), "").unwrap();
+    fs::write(
+        directory.path().join("login-error"),
+        "authentication_failed",
+    )
+    .unwrap();
+    let driver = bounded(Driver::discover(&settings)).await.unwrap();
+    let session = bounded(driver.start(machine_request(&settings)))
+        .await
+        .unwrap();
+    assert_eq!(
+        bounded(terminal_error(&*session)).await,
+        Some(AgentError::NoLogin)
+    );
+
+    let id = CommandId::new("follow-up").unwrap();
+    let input = AgentInput {
+        message: Some(UserMessage {
+            id: MessageId::new("follow-up-message").unwrap(),
+            text: "Continue.".into(),
+        }),
+        ..AgentInput::default()
+    };
+    assert_eq!(
+        bounded(session.input(&id, &input)).await,
+        Err(AgentError::NoLogin)
+    );
+    session.close().await;
+}
+
+#[tokio::test]
 async fn codex_machine_turn_is_unavailable() {
     let directory = tempfile::tempdir().unwrap();
     let mut settings = settings(&directory);
-    settings.agents.codex.path = Some(fixture(
-        &directory.path().join("codex"),
-        include_str!("fixtures/codex.py"),
-    ));
+    settings.agents.machine_login = true;
+    settings.agents.codex.path =
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.py"));
     let mut request = machine_request(&settings);
     request.choice.agent = Agent::Codex;
     let driver = bounded(Driver::discover(&settings)).await.unwrap();

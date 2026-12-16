@@ -4,6 +4,7 @@ mod admission;
 mod child;
 mod commands;
 mod connection_reply;
+mod driver;
 mod end;
 mod engine;
 mod file_commands;
@@ -96,11 +97,11 @@ impl Runtime {
             return Err(Error::Settings("extensions"));
         }
         Ok(Self {
+            services: driver::with_machine_login(services, settings.agents.machine_login),
             settings: Arc::new(settings),
             release,
             disk,
             connector,
-            services,
             helpers: HelperCommands::new(PathBuf::from(RunnerMcp::NAME)),
         })
     }

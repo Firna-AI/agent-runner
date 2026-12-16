@@ -24,6 +24,8 @@ use crate::settings::AgentSettings;
 #[async_trait]
 pub trait AgentDriver: Send + Sync {
     /// List the agents and login kinds this driver can start.
+    /// The runtime reads these offers for each hello and admits turns
+    /// against the offers in the hello of their own connection.
     fn offers(&self) -> Vec<AgentOffer>;
     /// Refresh the machine login when this driver supports it for the agent.
     async fn check_machine_login(&self, _agent: Agent) -> Option<MachineLogin> {

@@ -15,7 +15,6 @@ expression: wire
         "authMethod": "claude.ai",
         "email": "reader@example.com",
         "loggedIn": true,
-        "orgName": "Example Org",
         "subscriptionType": "max"
       },
       "version": "2.1.318"

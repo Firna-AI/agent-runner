@@ -1,0 +1,47 @@
+# State docs promise login-free storage
+
+- **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 23 of its review, round 3.
+- **Location:** `docs/architecture.md:123` to `:125`, the state file rule under "Trust boundaries". `docs/architecture.md:170` to `:172`, the State section. `docs/machine-login.md:246` to `:250`, the accepted-risk note. `docs/secrets.md:134` to `:157`, "The output filter".
+- **Reason:** The recommended fix applies an answer that the user already gave, in doc text only, and the review that found it ran after both fix rounds of its branch.
+
+- **Terms:**
+  - **State file:** the saved record of the runner, with its turns and the events that the backend has not confirmed yet. State in `docs/architecture.md` describes it.
+  - **Output filter:** the part of the runner that replaces each copy of a registered value with `[redacted]` before the runner saves or sends an event. "The output filter" of `docs/secrets.md` gives its rules.
+  - **Machine turn:** a Claude turn that runs with the own login of the runner user and no gateway, when the setting `agents.machine_login` is on.
+- **Background:**
+  - The state file keeps the unconfirmed events, at `crates/runner-core/src/state/records.rs:27`. Agent output reaches it through `Shared::emit`, which passes each event through the output filter before the save, at `crates/runner-core/src/runtime/mod.rs:203` to `:204`. `crates/runner-core/src/runtime/output.rs:55` calls it.
+  - The filter masks only the values that the runner registers. It registers no login of the runner user that the Claude process of a machine turn inherits. So when the agent prints such a login, the runner saves it in the state file.
+  - On 2026-12-17 Cal chose to change nothing in the code. Cal asked to record the gap as an accepted risk in `docs/machine-login.md` with Cal's decision and its date, and to narrow the state file rule in `docs/architecture.md`.
+  - The rule under "Trust boundaries" now says: "The state file never holds a token or a secret value that the runner got. In a machine turn, it can hold a login of the runner user that the agent prints".
+  - The note at `docs/machine-login.md:246` starts "Accepted risk, decided on 2026-12-17". It follows the date-only form of `docs/model-usage.md:224`. It gives no rejected alternative.
+  - The filter also does not register a credential in the MCP `url` or `args` of a `turn`. `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md` records that gap and asks the user whether to mask those values.
+- **Problem:** State at `docs/architecture.md:171` to `:172` still says "The state file holds no complete incoming command, token, login, or secret value", which conflicts with the narrowed rule. Both sections name the credential kinds by hand, so each gap of the filter can make them false. The note names neither Cal nor the rejected alternative.
+- **Impact if no action:** A host can trust State and share a state file that holds a login of the runner user. A reader of the note can propose the mask that Cal did not choose.
+- **Root question:** Which one statement tells a reader what the state file can hold, and stays true when the set of values that the output filter masks changes?
+- **Options:**
+  - **A.** In State, replace the list of credential kinds with a link to the rule under "Trust boundaries". Name Cal in the note, and give its rejected alternative. Cost: the rule under "Trust boundaries" still names the credential kinds by hand. Effort: Small.
+  - **B.** Move the credential rule to State, and link to it from "Trust boundaries". Name Cal in the note, and give its rejected alternative. Cost: the rule leaves the other boundary rules, and it still names the credential kinds by hand. Effort: Small.
+  - **C.** State the rule once, through the output filter, with no credential kinds. Cost: a reader follows one link to learn the masked values. The rule also changes for a credential in an MCP `url` or `args`, from "never" to "can", which only the user can decide. Effort: Small. C has these parts:
+    - Under "Trust boundaries", replace `docs/architecture.md:123` to `:125` with: "So the state file holds no value that the output filter masks. It can hold a value that the filter does not mask, such as a login of the runner user that the agent prints in a machine turn." In `docs/architecture.md`, the link to the filter rules is `secrets.md#the-output-filter`.
+    - In State, replace "token, login, or secret value" at `:171` to `:172` with a link to that rule.
+    - Edit the note as for A.
+  - **D.** A or C, and a rule for hosts under State: the runner writes the state file for the runner user only, and a host keeps the file private, because it can hold command data and logins of the runner user. The code already creates the file with mode `0o600`, through the `tempfile` builder at `crates/runner-core/src/disk.rs:83`, which uses that mode by default in the locked version 3.27.0. Cost: a duty for hosts is a new requirement, which the user decides. It also adds lines to `docs/architecture.md`, which has 281 lines. Effort: Small.
+- **Left out:**
+  - A change of the filter, such as a mask for the logins of a machine turn. It breaks Cal's answer of 2026-12-17: change nothing in the code.
+  - A copy of the narrowed rule in State. It breaks the rule of the `documentation` skill that each fact lives in one place, and A gives the same result with one home.
+  - A home in `docs/protocol.md`. That doc covers the messages between the runner and its backend, and it already has 421 lines, over the length target of 250.
+  - A test or a gate that compares the sections. The `testing` skill gives doc prose no test, and a new gate needs the user.
+- **Wider fix:** C, which is blocked. It names no credential kind, so it stays true when a gap in the filter opens or closes. But it changes the stated rule for MCP `url` and `args` credentials, and the user has not answered `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`. The branch that applies A keeps C as an item with the kind Needs decision, unless the answer of that item settles it.
+- **Previous examples:** Commit `0d4c28a` corrected an earlier State description that left out the command data that the runner can save.
+- **Related:**
+  - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same note. Both items edit the note at `docs/machine-login.md:246` to `:250`. Make one edit that holds both fixes, and keep `docs/machine-login.md` at 250 lines.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: work that waits for the answer. C here accepts the MCP `url` and `args` gap in the state file rule, so C needs the answer of that item. A here fits each answer.
+  - `plans/follow-ups/masked-value-list-omits-two-sources.md`: the same section. C here defines the state file rule by the masked values of "The output filter", and that item adds two values to its list.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same docs. It gives the line counts of `docs/architecture.md`, 281, and `docs/machine-login.md`, 250, in its **Location** and **Problem**. Update a count that this fix changes.
+- **Recommendation:** A. It applies Cal's answer of 2026-12-17 to State and to the note, within that answer. C best protects the codebase, because it names no credential kind, but it waits for the user's answer on the MCP values. Edit the note in this way:
+  - Write "decided by Cal on 2026-12-17", as Cal's answer asked.
+  - Give the rejected alternative: a mask for the logins of a machine turn in the output filter. Cal gave no reason on 2026-12-17, so the note gives the choice and the rejected alternative.
+  - Keep `docs/machine-login.md` at or under 250 lines. The note has five lines now.
+- **Action:** fix after merge, apply A, because A applies an answer of the user in doc text only, and the branch that found it had used both fix rounds.

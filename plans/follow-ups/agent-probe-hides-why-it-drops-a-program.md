@@ -15,7 +15,7 @@
 - **Background:**
   - At startup, `Driver::discover` probes the program of each agent that the settings `agents.claude.path` and `agents.codex.path` name.
   - The probe makes the path canonical, and it runs the program with `--version` under a limit of 5 seconds. Then it applies the version rule, at `crates/runner-agents/src/program.rs:88` to `:100`.
-  - The version rule: the exact pin of the driver gives an offer with the login kinds `token` and `api-key`. For Claude with the setting `agents.machine_login` on, a semantic version above the pin gives an offer with an empty list of gateway login kinds, `loginKinds`, for machine turns only. Each other version gives no offer. The user chose this rule on 2026-12-17. "Claude versions" of `docs/machine-login.md` states it.
+  - The version rule: the exact pin of the driver gives an offer with the login kinds `token` and `api-key`. For Claude with the setting `agents.machine_login` on, a semantic version above the pin gives an offer with an empty list of gateway login kinds, `loginKinds`, for machine turns only. Each other version gives no offer. On 2026-12-17 the user chose to offer a Claude at or above the pin. The code offers the exact pin text and each version above the pin. It gives no offer to another text with the precedence of the pin, such as `2.1.318+local`, as `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md` says. "Claude versions" of `docs/machine-login.md` states the rule.
   - `.output()` at `crates/runner-agents/src/program.rs:52` starts the program and waits for its exit.
   - The probe returns `None` with no log at each of these lines of `program.rs`:
     - `:42`, an omitted path, which disables the agent on purpose, as the `runner-agents` README says, or a path that cannot be made canonical.
@@ -48,5 +48,7 @@
   - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `Program::probe`. Its option F registers the probe under the force stop handle. Option A here returns the cause of each drop from the same function.
   - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code, `Program::probe`. Option D of that item changes how the probe starts. Option A here returns the cause of each drop from the same function. The fixes do not conflict.
   - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code, `Program::probe`. Option B of that item adds a new cause for a dropped program: an answer over the limit. A here must log that cause too.
+  - `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md`: the same code, the version rule. That item makes the rule offer a Claude at or above the pin, and it changes the statements of the rule at `:18` and `:32` here.
+  - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same code, `Program::probe`. Its options A and B probe again before a start. Option A here must log the cause of a refusal there too.
 - **Recommendation:** A. It puts the cause of each drop in the log with no change of a requirement or a frame message.
 - **Action:** fix after merge, apply A, because the problem is outside the scope of its branch, and a warning changes no requirement and adds no rejection.

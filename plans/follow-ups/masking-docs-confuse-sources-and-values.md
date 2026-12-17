@@ -1,0 +1,42 @@
+# Masking docs confuse sources and values
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 25 of its review, round 3.
+- **Location:** `docs/machine-login.md:246` to `:250`, the accepted-risk note. `docs/secrets.md:141` to `:142`, the machine-turn line of "The output filter". `docs/secrets.md:159` to `:177`, "Accepted risks". `crates/runner-core/src/runtime/priority.rs:97`, `Shared::register_turn_secrets`.
+- **Reason:** The fix changes only doc text, and the review that found it ran after both fix rounds of its branch.
+
+- **Terms:**
+  - **Output filter:** the part of the runner that replaces each copy of a registered value with `[redacted]` before the runner saves or sends an event or a reply. "The output filter" of `docs/secrets.md` gives its rules.
+  - **Machine turn:** a Claude turn that runs with the own login of the runner user and no gateway, when the setting `agents.machine_login` is on.
+  - **MCP server:** a tool server that a `turn` can name in `mcpServers`. Its `env` or `headers` values can hold credentials.
+- **Background:**
+  - The filter masks only the values that the runner registers. `Shared::register_turn_secrets` registers the turn token of a gateway turn, and each MCP `env` or `headers` value of a `turn` with at least eight Unicode scalar values, at `crates/runner-core/src/runtime/priority.rs:97` to `:117`. Each turn also registers the key of its agent process, at `crates/runner-core/src/secrets/registry.rs:92`.
+  - The runner registers no login of the runner user that the Claude process of a machine turn inherits. But when an MCP `env` value of a `turn` equals such a login, the filter registers that value and masks it.
+  - On 2026-12-17 Cal chose to change nothing in the code, and to record the gap as an accepted risk in `docs/machine-login.md`.
+- **Problem:** The note at `docs/machine-login.md:246` and the line at `docs/secrets.md:141` to `:142` say that the filter does not mask the logins of the runner user in a machine turn. The filter does mask such a value when a registered source gives the same value. The line in `docs/secrets.md` also sits in the filter rules, directly below a list that masks such an MCP value.
+- **Impact if no action:** A reader gets a filter rule that the code contradicts for one case. Later work on the filter can start from the wrong set of masked values.
+- **Root question:** How do the docs describe a printed login of the runner user, so that each statement matches the masks of the code?
+- **Options:**
+  - **A.** In both texts, say that such a login can appear unmasked unless the filter registered the same value from another source. Cost: an exception clause in a doc at the length target, and the clause must change when a new source of masked values comes. Effort: Small.
+  - **B.** Put the registration rules for both turn kinds in "The output filter" of `docs/secrets.md`, and link the note to them. Cost: a new set of rules that must change with each new source of masked values. Effort: Small.
+  - **C.** State the gap only as a risk, with "can", in both docs. Cost: the filter rules then hold no sentence about machine turns, and a reader finds the risk under "Accepted risks" of the same doc. Effort: Small. C has these parts:
+    - Reword the note at `docs/machine-login.md:246` to `:250` with no added line. It says that the runner gives the output filter no login of the runner user in a machine turn. It says that the runner can save and send such a login unmasked when the agent prints it.
+    - Move the line at `docs/secrets.md:141` to `:142` from the filter rules to "Accepted risks" of the same doc. Write it as a line that says such a login can appear in output, with its link, like the line about short MCP values at `:175` to `:177`.
+    - Update the items that restate the moved line: `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md:20` and `plans/follow-ups/login-check-reply-skips-the-output-filter.md:22`.
+- **Left out:**
+  - A mask for the logins of the runner user. It breaks Cal's answer of 2026-12-17: change nothing in the code.
+  - A code change that skips a masked value when it equals a login. It breaks the rule that the filter masks each listed value, and Cal's answer.
+  - Change nothing. The line at `docs/secrets.md:141` to `:142` then still contradicts the list above it, and the `documentation` skill forbids a doc that contradicts itself.
+  - A rule in "Environment and login" of `docs/machine-login.md`. B is better on every point: it keeps the filter rules in their own section, and it adds no line to a doc at the length target.
+  - A test. The `testing` skill gives doc prose no test.
+- **Wider fix:** None, because the `documentation` skill already forbids a doc that contradicts the code or itself. The "can" wording of C also needs no edit when the filter gets a new source.
+- **Previous examples:** Commit `195eee3` added the MCP entry that the list of masked values lacked, although the code had masked MCP `env` and `headers` values since commit `7f67c8d`.
+- **Related:**
+  - `plans/follow-ups/state-docs-promise-login-free-storage.md`: the same note. Both items edit the note at `docs/machine-login.md:246` to `:250`. Make one edit that holds both fixes.
+  - `plans/follow-ups/masked-value-list-omits-two-sources.md`: the same section. That item adds two values to the list at `docs/secrets.md:136` to `:140`, and C here moves the line below that list. One edit of "The output filter" can hold both fixes.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same section. Its `:20` restates the line that C moves. Its option A adds an accepted risk to "Accepted risks" of `docs/secrets.md`, which C also edits, and its options B and C add sources of masked values, which change the case of A here.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc section. Its `:22` restates the line that C moves. Its option B narrows "The output filter", which C here edits. One doc edit can hold both answers.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same doc. It gives `docs/machine-login.md` 250 lines, the length target, so the edit of the note adds no line.
+- **Recommendation:** C. It makes each statement true with the fewest words, and it states the gap as a risk, as Cal chose.
+- **Action:** fix after merge, apply C, because the fix changes only doc text, and the branch that found it had used both fix rounds.

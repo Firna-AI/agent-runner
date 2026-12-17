@@ -93,5 +93,10 @@
   - `plans/follow-ups/request-error-hides-agent-turn-end.md`: same file. It links "Conversations" of `docs/turns-and-agents.md`, a section under `## Agents`, which option A moves. So A updates that link.
   - `plans/follow-ups/dropped-connection-cancels-login-check.md`: same file. It links `## Commands` of `docs/protocol.md` and cites "Command budget", which option A moves. So A updates that link.
   - Cal's answer D of 2026-12-08 to the deleted item `item-rules-let-copied-facts-go-stale.md`: the shared `plans` skill keeps its rules, so each change keeps the unmarked line counts of this item current by hand, and its dated link counts stay facts of their date.
+  - `plans/follow-ups/state-docs-promise-login-free-storage.md`: the same files. Its fix edits `docs/architecture.md` and the note of `docs/machine-login.md`. The later of the two branches updates the line counts and the links of the other.
+  - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same file. Its fix rewords the note of `docs/machine-login.md` with no added line, so that the doc stays at 250 lines.
+  - `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md`: the same files. Its option A edits the version rule in `## Agents` of `docs/turns-and-agents.md`, which option A here moves, and `docs/machine-login.md`, which is at the length target.
+  - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same file. It cites `docs/turns-and-agents.md:145` to `:149`, inside `## Agents`, which option A here moves.
+  - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same file. Its option D adds a line inside `## Agents` of `docs/turns-and-agents.md`, which option A here moves.
 - **Recommendation:** A. One docs-only branch moves the sections and fixes every link and citation at once, so no link points into a half-split doc.
 - **Action:** fix after merge, apply A, because the embedding change, fixed-token change, agent reap order and force stop change, and change of 2026-12-07 each stayed narrow, and the split reaches many docs and follow-up items outside them.

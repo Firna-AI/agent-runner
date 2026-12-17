@@ -56,5 +56,6 @@
   - `plans/follow-ups/upstream-check-permits-other-special-ranges.md`: same file. Each of its options except A changes "Upstream addresses" of `crates/runner-sidecar/README.md`, which option A here moves. The later of the two branches updates the references of the other.
   - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same file. Its option E edits the force stop text inside "Embed the runner" of `crates/runner-cli/README.md`, at `:199` to `:217`. Option A here moves that section.
   - Cal's answer D of 2026-12-08 to the deleted item `item-rules-let-copied-facts-go-stale.md`: the shared `plans` skill keeps its rules, so each change keeps the unmarked line counts of this item current by hand, and its dated link counts stay facts of their date.
+  - `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md`: the same file. Its option A edits the pin text of `crates/runner-cli/README.md` at `:23` to `:24` and `:234` to `:235`, within the same lines.
 - **Recommendation:** A. One docs-only branch moves the sections and fixes every link and citation at once, and it can take the split of `plans/follow-ups/long-docs-pass-the-length-target.md` too.
 - **Action:** fix after merge, apply A, because the change that found the problem stayed narrow, and the split reaches links and follow-up items outside it.

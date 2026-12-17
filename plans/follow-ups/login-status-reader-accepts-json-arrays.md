@@ -61,6 +61,7 @@
   - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc rule. C and E here add a rule to a bullet of "The status in `hello`" in `docs/machine-login.md`. That bullet says "Each string is the text that the program gives". Each masking option of that item changes that sentence. One doc edit can hold both.
   - `plans/follow-ups/dropped-connection-cancels-login-check.md`: the same doc section. Its option G adds a rule to "The status in `hello`" of `docs/machine-login.md`, the section that C and E here change. One doc edit can hold both.
   - `plans/follow-ups/refused-machine-login-waits-for-retries.md`: the same code, the Claude frames. D here reads each Claude frame, the type `Frame` at `crates/runner-agents/src/claude/wire.rs:7` to `:9`, through a new decoder. Options B and F of that item add a variant to `System`, at `:93` to `:95` of the same file. The new variant must decode through that decoder too. The fixes do not conflict.
+  - `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md`: the same rule. That item makes the version rule offer a Claude at or above the pin, and it changes the fact at `:17` here.
 - **Recommendation:** C. C answers the root question for the status answer, because an array then fails the check and a field of another type is absent. D best protects the codebase, and it is blocked. The work of C:
   - Decode the status answer into a `serde_json::Map`. An array or other non-object then fails the check.
   - Take each field by name. No boolean `loggedIn` fails the check.

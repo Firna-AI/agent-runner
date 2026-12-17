@@ -1,0 +1,36 @@
+# Masked value list omits two sources
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Outside the scope.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, review round 3, a problem outside the scope that the check of item 25 found.
+- **Location:** `docs/secrets.md:136` to `:140`, the list of masked values in "The output filter". `crates/runner-core/src/git_credentials/mod.rs:34`, where the runner registers the GitHub token of a gateway turn. `crates/runner-core/src/secrets/registry.rs:92`, where each turn registers the key of its agent process.
+- **Reason:** The list and the code are the same on `origin/main`, and the fix adds requirements to a protocol doc, which the user decides.
+
+- **Terms:**
+  - **Output filter:** the part of the runner that replaces each copy of a registered value with `[redacted]` before the runner saves or sends an event or a reply. "The output filter" of `docs/secrets.md` gives its rules.
+  - **Agent process key:** the random key that each turn gives its agent process for the tools of the runner. `RunnerMcp::with_helpers` makes a new one at `crates/runner-core/src/secrets/config.rs:96`.
+  - **GitHub token:** the token that the runner gets from the gateway for the Git operations of a gateway turn, in `Services::git_credential` at `crates/runner-core/src/git_credentials/mod.rs:30`.
+- **Background:**
+  - The list at `docs/secrets.md:136` to `:140` names the masked values: the runner token, each turn token, each secret value of a run, and each MCP `env` or `headers` value of at least eight Unicode scalar values.
+  - The code registers two more values as tokens: the GitHub token, at `crates/runner-core/src/git_credentials/mod.rs:34`, and the agent process key, at `crates/runner-core/src/secrets/registry.rs:92`. For a token, the filter also masks each run of at least 21 characters of it.
+  - "Accepted risks" of the same doc names the key of a running agent process, at `docs/secrets.md:170` to `:172`, but not its mask.
+  - `docs/secrets.md` is a protocol doc. The `documentation` skill makes a requirement that a protocol doc does not state a decision for the user.
+- **Problem:** The list does not name the GitHub token or the agent process key. A reader of the list cannot tell that the filter masks them.
+- **Impact if no action:** A change of the filter can drop the mask of these values, and no doc shows the loss. A reader who checks the code against the doc finds two registrations that the doc does not give.
+- **Root question:** Which values does "The output filter" name as masked, so that the list matches what the code masks?
+- **Options:**
+  - **A.** Add the two values to the list: each GitHub token that the runner gets for a gateway turn, and the key of each agent process. Cost: two new requirements, and each later source of masked values must also join the list. Effort: Small.
+  - **B.** Replace the list with a rule by kind: each credential that the runner gets or makes for a turn, and each qualifying MCP value. Cost: a reader loses the explicit list, and a later reader must find each source in the code. Effort: Small.
+- **Left out:**
+  - Change nothing. The list says "The filter masks these values", so a reader takes it as complete, and two values are missing.
+  - A test that compares the list with the registrations. The `testing` skill gives doc prose no test.
+  - A third approach, for example a generated list. The filter has no registry of named sources that a generator could read, so A and B are the only real choices.
+- **Wider fix:** None, because the `documentation` skill already requires a doc that matches the code.
+- **Previous examples:** Commit `195eee3` added the MCP entry that the list lacked, although the code had masked MCP `env` and `headers` values since commit `7f67c8d`.
+- **Related:**
+  - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same section. That item moves the machine-turn line below the list. One edit of the section can hold both fixes.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same list. Its options add MCP `url` and `args` values to the list, so the later of the two branches keeps the entries of the other.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc section. Its option B narrows "The output filter", whose list A here extends. One doc edit can hold both.
+  - `plans/follow-ups/state-docs-promise-login-free-storage.md`: the same section. Its option C defines the state file rule by the masked values of this list.
+- **Recommendation:** A. It makes the list complete with two lines, and it keeps the explicit list that a reader checks against the code.
+- **Action:** decide after merge, because A adds two requirements to the protocol doc `docs/secrets.md`, and the user decides each new requirement.

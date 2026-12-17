@@ -1,0 +1,53 @@
+# Claude pin with build metadata gets no offer
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 22 of its review, round 3.
+- **Location:** `crates/runner-agents/src/program.rs:88` to `:100`, `login_kinds`, the version rule, with `is_gt()` at `:97`. `crates/runner-agents/src/_tests_/program_tests.rs:8`, `version_rule_limits_gateway_kinds_to_the_pin`. `docs/machine-login.md:204` to `:211`, the rule of "Claude versions", and `:242`, the risk of a later `claude`. `docs/turns-and-agents.md:147` to `:149`. `crates/runner-agents/README.md:20` to `:21`. `crates/runner-cli/README.md:23` to `:24` and `:234` to `:235`. The doc comments at `crates/runner-agents/src/driver.rs:18` to `:19` and `crates/runner-agents/src/program.rs:24`.
+- **Reason:** Only a `claude` that reports the pin with build metadata meets the problem, and the review that found it ran after both fix rounds of its branch.
+
+- **Terms:**
+  - **Pin:** the one Claude version that a runner release supports for each login kind, `CLAUDE_VERSION`, `2.1.318`, at `crates/runner-agents/src/driver.rs:20`. `docs/machine-login.md` calls it "the named version", and `docs/turns-and-agents.md` says "version range".
+  - **Machine turn:** a Claude turn that runs with the own login of the runner user and no gateway, when the setting `agents.machine_login` is on.
+  - **Gateway turn:** a turn of the login kind `token` or `api-key`, which sends its model requests through a gateway with a turn token.
+  - **Build metadata:** the part of a semantic version after `+`, such as `local` in `2.1.318+local`. It does not change the precedence of the version, as item 10 of the [Semantic Versioning](https://semver.org/#spec-item-10) specification says.
+  - **Offer:** an entry of the `agents` field of `hello`, with the agent, the version, and the gateway login kinds `loginKinds`.
+- **Background:**
+  - At startup, `Driver::discover` runs each configured agent program with `--version`. `Program::probe` takes the first word of the Claude output as the version, and it applies the version rule `login_kinds`.
+  - On 2026-12-17 the user chose this rule for Claude with `agents.machine_login` on: offer Claude when `claude --version` is at or above the pin, and give the real version in the offer. Gateway turns keep the exact pin. So an offer of a version other than the pin has an empty `loginKinds`, and `Driver::start` refuses a gateway start on it, at `crates/runner-agents/src/driver.rs:130` to `:134`.
+  - The rule at the branch head: the exact pin text gives `token` and `api-key`, at `crates/runner-agents/src/program.rs:89` to `:91`. With `Versions::PinOrLater`, a version whose precedence is strictly higher than the pin gives an empty list, through `cmp_precedence(...).is_gt()` of the `semver` crate at `:97`. Each other version gives no offer.
+  - `cmp_precedence` of `semver` 1.0.28, the locked version, ignores build metadata. So `2.1.318+local` has the same precedence as the pin, and `is_gt()` is false for it.
+  - The branch that built the rule chose, as its own design call, that "later" means a strictly higher precedence. That call does not follow the user's words "at or above the pin" for this one input.
+- **Problem:** A `claude` that reports `2.1.318+local` gets no offer. Its text differs from the pin, so it gets no gateway kinds, and `is_gt()` refuses its equal precedence. The docs that state the rule say "later", so they also leave it out.
+- **Impact if no action:** The runner leaves an eligible Claude out of `hello`, and each machine turn fails with `agent_unavailable`. The runner user can work around it with a `claude` that reports a version with no build metadata.
+- **Root question:** Which turns may use a `claude` that reports the pin with build metadata, such as `2.1.318+local`?
+- **Options:**
+  - **A.** Machine turns only, in the existing rule. Risk: a local build at the pin can differ from the release, as a later version can. The risk of a later `claude` at `docs/machine-login.md:242` then covers it. Effort: Small. A has these parts:
+    - Change `is_gt()` to `is_ge()` at `crates/runner-agents/src/program.rs:97`. The exact-text check at `:89` stays first, so only the exact pin text keeps `token` and `api-key`.
+    - Add the case `2.1.318+local` under `Versions::PinOrLater`, with an empty list, to the table of `version_rule_limits_gateway_kinds_to_the_pin`. The case fails before the change.
+    - Change each text that states the rule: `docs/machine-login.md:204` to `:211`, `docs/turns-and-agents.md:147` to `:149`, `crates/runner-agents/README.md:20` to `:21`, `crates/runner-cli/README.md:234` to `:235`, and the two doc comments of **Location**. Each must say that a version other than the pin text, at or above the pin in precedence, gets an empty `loginKinds`. A text that says only "at or above the pin" would also take the gateway kinds from the exact pin, which keeps them. Keep the words that each doc uses for the pin.
+    - `docs/machine-login.md` has 250 lines, the length target, so the edit adds no line there.
+    - Change the risk at `docs/machine-login.md:242` from "A later `claude`" to a `claude` other than the named version.
+    - `crates/runner-cli/README.md:23` to `:24` says only that the runner offers a program whose version matches a supported pin. Add the Claude of a machine turn there, or a link to the rule. That README has 337 lines, and `plans/follow-ups/long-readmes-pass-300-lines.md` holds its split, so keep the edit within its two lines.
+    - `crates/runner-agents/README.md:154` already says that the pin is the lowest version that a machine turn accepts. A makes it true.
+    - Change the follow-up item facts that say "above the pin" or "at the pin": `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md:18` and `:32`, `plans/follow-ups/claude-resume-can-cross-login-kinds.md:27` and `:28`, and `plans/follow-ups/login-status-reader-accepts-json-arrays.md:17`.
+  - **B.** As A, but give Claude machine discovery its own entry point with the inclusive minimum, and keep a shared exact-pin entry point for Codex and the measurement. This is the split of option C of `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`. Cost: the same offers as A with more code, and the split then lives in two items. Effort: Medium.
+- **Left out:**
+  - No offer, with the strict rule and a doc line that names the refused build. It fails the user's rule "at or above the pin". A is better on every point at the same effort. The strict rule refuses `2.1.318+local` but offers `2.1.319+local`.
+  - Every turn: give the pin with build metadata the gateway kinds, or remove its build metadata before the checks. It breaks the user's rule that gateway turns keep the exact pin. Removing the metadata also breaks "give the real version in the offer".
+  - A `semver::VersionReq` such as `>=2.1.318` in place of the two checks. A requirement matches a pre-release only at its own major, minor, and patch numbers. So it refuses a later pre-release, such as `2.1.400-beta.1`, which the rule offers today.
+  - The total order of `semver::Version`, which also sorts build metadata. For a pin with no build metadata, it gives the same offers as A. A is better on every point, because A states the rule as precedence, as the docs and the Semantic Versioning specification do.
+  - A second `claude` at the pin. It fails the goal. "Claude versions" of `docs/machine-login.md` gives it as a rejected alternative.
+  - A change on the host. A host cannot change the version that the `claude` of the runner user reports.
+- **Wider fix:** None. Under `semver` parsing, only build metadata gives a text that differs from the pin with the same precedence. So A closes the whole class.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code. Both items change `login_kinds` and its unit table. Option C of that item holds the split of B here. With A here, C there gives the same code as B here. One branch can hold both fixes.
+  - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same code. Its **Background** says at `:27` and `:28` that the runner offers a Claude above the pin, and that both directions reach the resume at the pin. A changes both facts.
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: the same code. It states the version rule at `:18` and `:32`, and A changes those lines.
+  - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same rule. Its `:17` says that the status check runs on a `claude` above the pin, and A changes that fact.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same files. A edits `docs/turns-and-agents.md:147` to `:149` inside `## Agents`, which option A of that item moves, and `docs/machine-login.md`, which is at the length target. The later of the two branches updates the other.
+  - `plans/follow-ups/long-readmes-pass-300-lines.md`: the same file. That item cites the pin text of `crates/runner-cli/README.md` at `:234` to `:237` and its 337 lines, and A edits that text.
+  - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same code. Its options A and B run the version rule again before each start, so they use the rule that A changes.
+- **Recommendation:** A. It applies the user's rule "at or above the pin" with a one-word code change, and it keeps the exact pin for gateway turns.
+- **Action:** fix after merge, apply A, because only a `claude` that reports the pin with build metadata meets the problem, and the branch that found it had used both fix rounds.

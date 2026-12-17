@@ -19,7 +19,7 @@
   - The `hello` and the reply both read the status through the runtime adapter `MachineLoginDriver`, at `crates/runner-core/src/runtime/driver.rs:33`. The runtime wraps the driver of the host in it once.
   - On a WebSocket or a Unix socket, each reconnect `hello` sends the same status again, with no filter.
   - "Accepted risks" of `docs/machine-login.md` says that the status gives the email address of the login to the backend.
-  - Since the user's choice of 2026-12-17, "The output filter" of `docs/secrets.md` says that the filter does not mask the logins of the runner user in a machine turn. "Accepted risks" of `docs/machine-login.md` records that risk. So the filter holds no such login that a status string could repeat.
+  - Since the user's choice of 2026-12-17, "The output filter" of `docs/secrets.md` says that the filter does not mask the logins of the runner user in a machine turn. "Accepted risks" of `docs/machine-login.md` records that risk. The filter still masks a value equal to such a login when a registered source gives it, such as an MCP `env` value of a `turn`.
 - **Problem:** `Engine::login_check` sends the reply through `Engine::connection_reply`, and neither passes the status strings through the output filter. The other reply jobs mask their own fields before they send. So a status string that equals a masked value goes out in clear text. An example is an MCP `env` value that holds the runner user's email address.
 - **Impact if no action:** The reply breaks the filter requirement for one reply type. The chance that a status string equals a masked value is small.
 - **Root question:** Must the login status pass the output filter in each message that carries it, the `hello` and `login.check.result`?
@@ -42,6 +42,8 @@
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same doc. Its options add values to "The output filter" of `docs/secrets.md`, which option B here narrows. One doc edit can hold both answers.
   - `plans/follow-ups/dropped-connection-cancels-login-check.md`: the same code, `Engine::login_check` and `Engine::connection_reply`. Option A here filters the status strings where the reply is built, so it fits each option of that item. Under option B of that item, a worker sends the reply, so E here must also cover the worker. Under option E of that item, one change of `connection_reply` can hold both fixes.
   - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same doc rule. Its options C and E add a rule to a bullet of "The status in `hello`". That bullet says "Each string is the text that the program gives". Each option here that masks the status changes that sentence. One doc edit can hold both.
+  - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same doc section. Its option C moves the machine-turn line of "The output filter" to "Accepted risks" of `docs/secrets.md`. Option B here narrows the same section, so one doc edit can hold both.
+  - `plans/follow-ups/masked-value-list-omits-two-sources.md`: the same doc section. Its option A adds two values to the list of "The output filter", which option B here narrows. One doc edit can hold both.
 - **Recommendation:** B. The runner sends the status on purpose, also in the unfiltered `hello`, so a filter on the reply can only hide account data. F best protects the codebase. Reasons and parts:
   - No status field holds a secret by design.
   - Under A, an email that is also an MCP value shows as `[redacted]` in the reply but in clear in the `hello`.

@@ -1,0 +1,48 @@
+# Exact-pin tests miss two entry points
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 24 of its review, round 3.
+- **Location:** `crates/runner-agents/src/program.rs:20` to `:26`, `Versions`, and `:88` to `:100`, `login_kinds`. `crates/runner-agents/src/driver.rs:44` to `:62`, where `Driver::discover` chooses the rule for each agent. `crates/runner-agents/src/measure.rs:37`, the probe of the first-start measurement. `crates/runner-agents/src/_tests_/program_tests.rs:8`, `version_rule_limits_gateway_kinds_to_the_pin`.
+- **Reason:** The current callers pass the right rule, so only a later change can break them, and the review that found it ran after both fix rounds of its branch.
+
+- **Terms:**
+  - **Pin:** the one version of an agent program that a runner release supports for each login kind: `CLAUDE_VERSION`, `2.1.318`, and `CODEX_VERSION`, `0.170.0`, at `crates/runner-agents/src/driver.rs:20` and `:23`.
+  - **Machine turn:** a Claude turn that runs with the own login of the runner user and no gateway, when the setting `agents.machine_login` is on.
+  - **First-start measurement:** a developer command, built only with the `live` Cargo feature, that starts an agent with a supplied login and measures the time to its first reply. `runner_agents::start_measurement` in `crates/runner-agents/src/measure.rs` starts it.
+- **Background:**
+  - On 2026-12-17 the user chose: with `agents.machine_login` on, offer Claude when `claude --version` is at or above the pin. Codex discovery keeps the exact pin, as `docs/turns-and-agents.md:145` to `:149` says. The measurement starts the pinned program, as its doc comment at `crates/runner-agents/src/measure.rs:23` and `crates/runner-cli/README.md:283` say.
+  - `Program::probe` takes a `Versions` argument, `Pin` or `PinOrLater`, and each caller chooses it. `Driver::discover` passes `PinOrLater` for Claude when the setting is on, at `crates/runner-agents/src/driver.rs:44` to `:48`, and `Pin` for Codex at `:60`. The measurement passes `Pin` at `crates/runner-agents/src/measure.rs:37`.
+  - The unit test `version_rule_limits_gateway_kinds_to_the_pin` gives `login_kinds` its `Versions` value directly.
+  - Each Codex fixture and each measurement fixture prints the pin. Only `crates/runner-agents/tests/fixtures/claude_machine_later.py` prints a later version, `2.5.0`, and only Claude tests use it.
+  - `Driver::start` refuses a gateway start when the offer lacks its login kind, at `crates/runner-agents/src/driver.rs:130` to `:134`. The measurement checks no login kind.
+- **Problem:** A change of the Codex call or the measurement call from `Versions::Pin` to `Versions::PinOrLater` passes every test. No test gives Codex discovery or the measurement a program above the pin.
+- **Impact if no action:** A later change can offer an unsupported Codex version, or measure an unsupported Claude program, and no test fails.
+- **Root question:** How does the runner keep a version above the pin out of Codex discovery and the first-start measurement, so that a change that lets one in fails a test?
+- **Options:**
+  - **A.** Add two offline cases. Discovery leaves out a later Codex with machine login on. The measurement returns `Unavailable` for the later Claude fixture with a fixture login. The Codex case needs a new fixture that prints a Codex version above the pin. Check it in as an executable, mode `100755`, because a fixture that a test writes and then runs can fail with the busy-file error that `plans/follow-ups/codex-fixture-discovery-flakes.md` records. Cost: the cases guard the calls, but each caller still chooses its own rule. Effort: Small.
+  - **B.** Check the same two refusals through the runner binary: the `hello` offer, and the result of the measurement command. Cost: the tests run one level above the level that fails, and the measurement case of the CLI tests writes its fixture in the way that can fail with the busy-file error. Effort: Medium.
+  - **C.** A, and give the exact-pin callers a shared probe with no rule argument. A separate Claude machine entry point, with no agent and no pin argument, keeps the minimum of the machine rule. Keep one private `--version` run under both entry points. Cost: two entry points, and more change than D. Effort: Medium.
+  - **D.** Let the version rule take facts in place of a rule choice. Cost: the measurement still passes a flag, so its case stays. Effort: Small. D has these parts:
+    - `login_kinds` takes the agent and the setting `agents.machine_login` in place of `Versions`. It accepts a version other than the pin only for `Agent::Claude` with the setting on.
+    - Remove `Versions`. `Driver::discover` passes the setting for both agents. The measurement passes it as off, because the measurement runs with a supplied login.
+    - Add Codex rows with the setting on to the unit table, and the measurement case of A. After D, no call can give Codex a later version, so D needs no Codex fixture.
+  - **E.** Give the measurement the login-kind check of `Driver::start`. Move the check at `crates/runner-agents/src/driver.rs:130` to `:134` into one `Program` method, and call it from `Driver::start` and from `start_measurement`. Add the measurement case of A. Cost: two guards hold one rule, and Codex still needs A, C, or D. Effort: Small.
+- **Left out:**
+  - More cases for the current comparison helper, which takes the rule choice as an input. They leave the choices of the callers untested. D brings this approach back, because its helper takes the agent and the setting.
+  - A lint, or a test for the class, that refuses `Versions::PinOrLater` outside the Claude call. C and D protect the same calls with no new check, and a new lint needs the user's approval.
+- **Wider fix:** C. The exact rule is then the default for every caller, and only Claude machine discovery calls the named exception. D protects Codex as well as C, but it leaves a flag at the measurement call. E is a guard, and it covers only the measurement.
+- **Previous examples:** None found. `plans/follow-ups/github-login-read-failures-lack-a-test.md:29` leaves out a helper unit test for the same reason: the `testing` skill tests through the entry point that real callers use.
+- **Related:**
+  - `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md`: the same code. Both items change `login_kinds` and its unit table. C here holds the split of option B of that item. With option A there, C here gives the same code as B there. One branch can hold both fixes.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same test code. The Codex case of A needs a checked-in fixture because of the busy-file error of that item. C and D need no Codex fixture.
+  - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same code, `Program::probe`. Its options A and B run the version rule again before each start. After C here, that check calls the entry point of its agent.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code. Its option F changes how `Program::probe` starts `--version`. C here keeps one private `--version` run, so F changes one place.
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code. Its option D changes how `Program::probe` starts `--version`. C here keeps one private `--version` run, so D changes one place.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. This item cites `docs/turns-and-agents.md:145` to `:149` inside `## Agents`, which option A of that item moves.
+- **Recommendation:** C. It makes the exact pin the default of every caller, and no caller can widen it with an argument. The fix rule ranks a structural wider fix first. With the inclusive rule of `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md`, C has these parts:
+  - The machine entry point takes no agent and no pin. It uses `Agent::Claude` and `CLAUDE_VERSION`, and it applies the inclusive rule: the exact pin text gives `token` and `api-key`, and another version at or above the pin gives an empty list.
+  - Then no Codex call can reach the machine entry point. So the Codex case of A protects nothing that the unit rows of the two rules do not. The `testing` skill needs no case for each entry when one case shows the behaviour, so C needs no Codex fixture.
+  - The measurement case calls `runner_agents::start_measurement` with the checked-in `crates/runner-agents/tests/fixtures/claude_machine_later.py` and a fixture login, and it expects `AgentError::Unavailable`.
+  - Gate the measurement case with `#[cfg(feature = "live")]` and no `#[ignore]`, because the function exists only with `live`, at `crates/runner-agents/src/lib.rs:22` to `:23`. The case starts no real agent, makes no network call, and uses no real login, like the fixture cases of `crates/runner-cli/tests/measure.rs`. The gate tests with `--all-features`, at `xtask/src/check.rs:29`, so the case runs in the gate.
+- **Action:** fix after merge, apply C, because the current callers pass the right rule, and the branch that found it had used both fix rounds.

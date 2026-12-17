@@ -13,7 +13,7 @@
 - **Background:**
   - The filter masks each exact copy of a registered value. For a token, it also masks each run of at least 21 characters of the token.
   - The filter merges overlapping matches into one marker, in `crates/runner-core/src/filter/text.rs:220` to `:230`. It holds back an end that can still grow, as `docs/secrets.md:149` to `:151` say.
-  - Each `turn` registers its token, and the filter keeps each value until the process ends, as `docs/secrets.md:155` says.
+  - Each `turn` registers the key of its agent process, and each gateway turn also registers its turn token. The filter keeps each value until the process ends, as `docs/secrets.md:155` says.
   - Commit `2e32dd2` emits a marker as soon as a masked run is known, and it holds only an end that can still grow. It also keeps each released suffix shorter than the longest registered value.
   - Before that commit, a probe with 32 chunks of 16 characters held all 512 bytes and emitted no marker. Nobody measured the cost after that commit.
   - Complete fields use `field`. Streamed text uses `filter` with the held text and the released suffixes. Both use the same matcher, which starts again at each character.

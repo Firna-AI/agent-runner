@@ -1,11 +1,9 @@
 # Machine login
 
 This doc holds the requirements and the decisions in force for the
-machine login of Claude. It covers the setting, the status check, the
-status in `hello`, the login check, the machine turn, the versions, and
-the accepted risks. [Turns and agents](turns-and-agents.md) gives the
-rules of every turn. [Credential sidecar](credential-sidecar.md) gives the
-gateway login kinds. The terms are those of the
+machine login of Claude. [Turns and agents](turns-and-agents.md) gives
+the rules of every turn. [Credential sidecar](credential-sidecar.md)
+gives the gateway login kinds. The terms are those of the
 [architecture doc](architecture.md#terms).
 
 The machine login is the own login of the `claude` program on the runner
@@ -201,14 +199,15 @@ A machine turn is a Claude `turn` whose credential has the login kind
 
 ### Claude versions
 
-- With the setting on, the `hello` also offers Claude at a later version
-  than the named version, the version that the runner release names.
-  The offer gives the version that the program reports.
-- For a later version, `loginKinds` is empty. So a turn of a gateway login
+- With the setting on, the `hello` also offers Claude at another version
+  at or above the named version, the version that the runner release
+  names. The offer gives the version that the program reports.
+- For such a version, `loginKinds` is empty. So a turn of a gateway login
   kind fails with `agent_unavailable`, as [Turns](turns-and-agents.md#turns)
   says. A machine turn and the status check run as on the named version.
-- A later version has a higher semantic-version precedence. A pre-release
-  of the named version, or a version that is not semantic, is not later.
+- The comparison uses semantic-version precedence, which ignores build
+  metadata. A pre-release of the named version, or a version that is not
+  semantic, gets no offer.
 - Rejected alternative: only the named version. Reason: `claude` updates
   itself by default, so it soon passes the named version.
 - Rejected alternative: an upper bound. Reason: a patch release can also
@@ -239,12 +238,13 @@ A machine turn is a Claude `turn` whose credential has the login kind
   environment of the runner. Reason: Claude then acts as it does in the
   terminal of that user.
 - The status gives the email address of the login to the backend.
-- A later `claude` can change a flag, a frame, or the answer of its status
-  check. A machine turn can then fail, or wait until the host stops it.
-  The check can report a signed-in `claude` as signed out. This lasts
-  until a runner release supports that version.
-- Accepted risk, decided on 2026-12-17: the output filter does not mask
-  the logins of the runner user in a machine turn, such as a key in its
-  environment or keychain. When the agent prints one, the runner saves it
-  in the state file and sends it to the backend unmasked. A backend on
-  another device makes the harm larger.
+- A `claude` other than the named version can change a flag, a frame, or
+  the answer of its status check. A machine turn can then fail, or wait
+  until the host stops it. The check can report a signed-in `claude` as
+  signed out. This lasts until a runner release supports that version.
+- Accepted risk, decided by Cal on 2026-12-17: the output filter does not
+  mask the logins of the runner user in a machine turn, such as a key in
+  its environment or keychain. When the agent prints one, the runner saves
+  it in the state file and sends it to the backend unmasked. A backend on
+  another device makes the harm larger. Rejected alternative: a mask for
+  these logins in the output filter.

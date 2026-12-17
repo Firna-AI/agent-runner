@@ -14,7 +14,7 @@
   - "The status check" of `docs/machine-login.md` requires a JSON object with a boolean `loggedIn` field. A check fails when the program gives no JSON object or no boolean `loggedIn`. A failed check counts as signed out.
   - `parse_status` decodes the answer straight into the wire type `MachineLogin` with `serde_json::from_slice`.
   - The runner admits a machine turn by its own current status.
-  - Since the user's choice of 2026-12-17, with `agents.machine_login` on, the status check also runs on a `claude` above the pin, 2.1.318. "Claude versions" of `docs/machine-login.md` states that rule. A later `claude` can send an optional field with a new type.
+  - Since the user's choice of 2026-12-17, with `agents.machine_login` on, the status check also runs on a `claude` at another version at or above the pin, 2.1.318. "Claude versions" of `docs/machine-login.md` states that rule. A later `claude` can send an optional field with a new type.
   - Under options A, B, and D, such an answer fails the whole check, and a signed-in runner user gets `no_login`. Options C and E handle it, because the field is then absent.
   - The failure list of "The status check" does not name an optional field of another type. "The status in `hello`" of the same doc rejects a rule that lets a new value of `claude` fail the check.
   - Other answers of agent programs also use derived decodes that accept an array:
@@ -61,7 +61,7 @@
   - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc rule. C and E here add a rule to a bullet of "The status in `hello`" in `docs/machine-login.md`. That bullet says "Each string is the text that the program gives". Each masking option of that item changes that sentence. One doc edit can hold both.
   - `plans/follow-ups/dropped-connection-cancels-login-check.md`: the same doc section. Its option G adds a rule to "The status in `hello`" of `docs/machine-login.md`, the section that C and E here change. One doc edit can hold both.
   - `plans/follow-ups/refused-machine-login-waits-for-retries.md`: the same code, the Claude frames. D here reads each Claude frame, the type `Frame` at `crates/runner-agents/src/claude/wire.rs:7` to `:9`, through a new decoder. Options B and F of that item add a variant to `System`, at `:93` to `:95` of the same file. The new variant must decode through that decoder too. The fixes do not conflict.
-  - `plans/follow-ups/claude-pin-with-build-metadata-gets-no-offer.md`: the same rule. That item makes the version rule offer a Claude at or above the pin, and it changes the fact at `:17` here.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. C and E here add a rule to `docs/machine-login.md`, which has 250 lines, the length target. One more line puts it over the target, as that item says. So the branch of C shortens other text of that doc or moves a section, or it takes the split of that item.
 - **Recommendation:** C. C answers the root question for the status answer, because an array then fails the check and a field of another type is absent. D best protects the codebase, and it is blocked. The work of C:
   - Decode the status answer into a `serde_json::Map`. An array or other non-object then fails the check.
   - Take each field by name. No boolean `loggedIn` fails the check.

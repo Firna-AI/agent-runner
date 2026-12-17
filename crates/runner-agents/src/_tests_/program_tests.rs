@@ -1,4 +1,4 @@
-//! Gateway and machine offers for pinned and later versions.
+//! Gateway and machine offers for the pin and for other versions.
 
 use runner_core::protocol::credentials::LoginKind;
 
@@ -14,6 +14,12 @@ fn version_rule_limits_gateway_kinds_to_the_pin() {
         (
             "later patch under PinOrLater",
             "2.1.400",
+            Versions::PinOrLater,
+            Some(Vec::new()),
+        ),
+        (
+            "pin with build metadata under PinOrLater",
+            "2.1.318+local",
             Versions::PinOrLater,
             Some(Vec::new()),
         ),

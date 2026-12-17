@@ -16,7 +16,7 @@ use crate::storage::Storage;
 use crate::{claude, codex};
 
 /// The Claude pin supports every login kind. With machine login on, the driver
-/// also offers later versions for machine turns only.
+/// also offers other versions at or above the pin for machine turns only.
 pub const CLAUDE_VERSION: &str = "2.1.318";
 
 /// The Codex version the driver checks with `--version` and offers in `hello`.

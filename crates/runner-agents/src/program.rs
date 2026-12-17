@@ -21,7 +21,7 @@ use crate::environment;
 pub(crate) enum Versions {
     /// Accept only the pin.
     Pin,
-    /// Also accept later versions for machine turns.
+    /// Also accept other versions at or above the pin for machine turns.
     PinOrLater,
 }
 
@@ -94,7 +94,7 @@ fn login_kinds(version: &str, pin: &str, versions: Versions) -> Option<Vec<Login
         Versions::PinOrLater => {
             let version = Version::parse(version).ok()?;
             let pin = Version::parse(pin).ok()?;
-            version.cmp_precedence(&pin).is_gt().then(Vec::new)
+            version.cmp_precedence(&pin).is_ge().then(Vec::new)
         }
     }
 }

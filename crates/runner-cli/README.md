@@ -20,8 +20,8 @@ that needs other services composes
 ## What This Crate Does
 
 `agent-runner run --config <file>` reads the runner's TOML settings and
-connects to the backend with the configured transport. The runner offers
-each configured agent program whose version matches a supported pin.
+connects to the backend with the configured transport. It offers each
+agent program at its pin, and a Claude at or above it for machine turns.
 See [runner-agents](../runner-agents/README.md) for paths and versions.
 Stdio hosts handle stream rotation using the restart code in the
 [transport protocol](../../docs/protocol.md#transports).
@@ -232,9 +232,9 @@ agent program can fail, so the runner does not offer that agent. An
 approved secret run can fail for the same reason.
 
 The runner offers an agent when its program has the pinned version. With
-`agents.machine_login` on, it also offers a later Claude, for machine
-turns only. `runner_agents::CLAUDE_VERSION` and
-`runner_agents::CODEX_VERSION` give the pins, so a host can log them.
+`agents.machine_login` on, it also offers another Claude version at or
+above the pin, for machine turns only. `runner_agents::CLAUDE_VERSION`
+and `runner_agents::CODEX_VERSION` give the pins, so a host can log them.
 
 Each agent process starts the helpers with the host's executable and the
 helper arguments. The hidden subcommand calls the two helper functions

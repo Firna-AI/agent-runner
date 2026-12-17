@@ -17,9 +17,9 @@ and Codex. Embed it in a runner that has the agent programs installed.
 `Driver::discover` reads the program paths from `runner_core::Settings`.
 It runs each configured program with `--version`. It offers the program
 in `hello` when that version equals the pin. With `agents.machine_login`
-on, it also offers a later Claude version, for machine turns only. That
-offer gives the real version and no gateway login kinds, as
-[Claude versions](../../docs/machine-login.md#claude-versions) says. The
+on, it also offers another Claude version at or above the pin, for machine
+turns only. That offer gives the real version and no gateway login kinds,
+as [Claude versions](../../docs/machine-login.md#claude-versions) says. The
 public constants `CLAUDE_VERSION` and `CODEX_VERSION` hold the pins:
 Claude Code 2.1.318 and Codex 0.170.0. A host program can log them, or
 check its installed programs against them. Set `agents.claude.path` and
@@ -154,6 +154,8 @@ The process fixtures and the schema generator use Python 3.
    The Claude pin is also the lowest version that a machine turn accepts.
    The fixture `tests/fixtures/claude_machine_later.py` prints a later
    version, `2.5.0`. Keep its version above the pin when the pin moves.
+   The fixture `tests/fixtures/claude_machine_build.py` prints the pin
+   with build metadata, `2.1.318+local`. Move it with the pin.
 2. For Claude, compare the candidate SDK declarations and stream-json
    implementation to the initialize, input, settings, and Stop-hook
    frames. Check UUID echoes, text block boundaries, and task notices.

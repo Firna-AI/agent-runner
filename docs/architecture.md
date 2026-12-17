@@ -167,9 +167,9 @@ These rules hold at the boundaries:
   events, and the turn records. For each thread, it holds the agent, the
   conversation reference, and the saved masked instructions. It also
   holds the revisions of the file reports.
-- Command data can persist in saved instructions, identifiers, and
-  fields of unconfirmed events. The state file holds no complete incoming
-  command, token, login, or secret value.
+- Command data can persist in saved instructions, identifiers, and fields
+  of unconfirmed events. The state file holds no complete incoming command.
+  [Trust boundaries](#trust-boundaries) gives its rule for credentials.
 - Each save replaces the whole file atomically. A crash leaves either the
   old file or the new file.
 

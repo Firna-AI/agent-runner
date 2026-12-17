@@ -14,7 +14,7 @@
   - The list at `docs/secrets.md:136` to `:140` names the masked values: the runner token, each turn token, each secret value of a run, and each MCP `env` or `headers` value of at least eight Unicode scalar values.
   - The code registers two more values as tokens: the GitHub token, at `crates/runner-core/src/git_credentials/mod.rs:34`, and the agent process key, at `crates/runner-core/src/secrets/registry.rs:92`. For a token, the filter also masks each run of at least 21 characters of it.
   - "Accepted risks" of the same doc names the key of a running agent process, at `docs/secrets.md:170` to `:172`, but not its mask.
-  - `docs/secrets.md` is a protocol doc. The `documentation` skill makes a requirement that a protocol doc does not state a decision for the user.
+  - `docs/secrets.md` is a protocol doc. Under the `documentation` skill, a new requirement in a protocol doc is a decision for the user.
 - **Problem:** The list does not name the GitHub token or the agent process key. A reader of the list cannot tell that the filter masks them.
 - **Impact if no action:** A change of the filter can drop the mask of these values, and no doc shows the loss. A reader who checks the code against the doc finds two registrations that the doc does not give.
 - **Root question:** Which values does "The output filter" name as masked, so that the list matches what the code masks?
@@ -31,6 +31,6 @@
   - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same section. That item moves the machine-turn line below the list. One edit of the section can hold both fixes.
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same list. Its options add MCP `url` and `args` values to the list, so the later of the two branches keeps the entries of the other.
   - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc section. Its option B narrows "The output filter", whose list A here extends. One doc edit can hold both.
-  - `plans/follow-ups/state-docs-promise-login-free-storage.md`: the same section. Its option C defines the state file rule by the masked values of this list.
+  - `plans/follow-ups/state-file-rule-names-credential-kinds.md`: the same section. Its option A defines the state file rule by the masked values of this list.
 - **Recommendation:** A. It makes the list complete with two lines, and it keeps the explicit list that a reader checks against the code.
 - **Action:** decide after merge, because A adds two requirements to the protocol doc `docs/secrets.md`, and the user decides each new requirement.

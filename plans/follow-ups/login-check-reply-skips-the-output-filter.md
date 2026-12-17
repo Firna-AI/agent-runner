@@ -44,6 +44,8 @@
   - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same doc rule. Its options C and E add a rule to a bullet of "The status in `hello`". That bullet says "Each string is the text that the program gives". Each option here that masks the status changes that sentence. One doc edit can hold both.
   - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same doc section. Its option C moves the machine-turn line of "The output filter" to "Accepted risks" of `docs/secrets.md`. Option B here narrows the same section, so one doc edit can hold both.
   - `plans/follow-ups/masked-value-list-omits-two-sources.md`: the same doc section. Its option A adds two values to the list of "The output filter", which option B here narrows. One doc edit can hold both.
+  - `plans/follow-ups/state-file-rule-names-credential-kinds.md`: the same doc section. Option A of that item links "The output filter" of `docs/secrets.md` for the masked values, and B here narrows that section. The two edits fit, because that option names no masked value.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Options B and D here record a rule in `docs/machine-login.md`, which has 250 lines, the length target. One more line puts it over the target, as that item says.
 - **Recommendation:** B. The runner sends the status on purpose, also in the unfiltered `hello`, so a filter on the reply can only hide account data. F best protects the codebase. Reasons and parts:
   - No status field holds a secret by design.
   - Under A, an email that is also an MCP value shows as `[redacted]` in the reply but in clear in the `hello`.

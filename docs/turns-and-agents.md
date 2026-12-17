@@ -144,9 +144,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   carry them as parts, as [Releases](updates.md#releases) says.
 - Each release names the version range of each agent program that it
   supports. The `hello` offers an agent whose program exists and is in
-  range. The machine login of Claude also accepts later versions, for
-  machine turns only, as [Claude versions](machine-login.md#claude-versions)
-  says. A turn of a gateway login kind still needs a version in range.
+  range. For machine turns only, Claude also accepts other versions at or
+  above it, as [Claude versions](machine-login.md#claude-versions) says.
+  A turn of a gateway login kind still needs a version in range.
 - Both agents run with no approval prompts and with the rights of the
   runner user.
 - Each turn starts its own agent process, and the end of the turn closes

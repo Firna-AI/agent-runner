@@ -138,6 +138,8 @@ the agent environment.
   - each turn token that the runner process got
   - each secret value of a run of the runner process
   - each MCP `env` or `headers` value of at least eight Unicode scalar values
+- The filter does not mask the logins of the runner user in a machine
+  turn, as [Accepted risks](machine-login.md#accepted-risks) says.
 - Before the runner saves or sends an event or a reply, it replaces each
   exact copy of a masked value with `[redacted]`. Its own logs pass the
   same filter.

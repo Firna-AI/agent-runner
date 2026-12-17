@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Fix after merge.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1042 option C.
-- **Location:** `crates/runner-protocol/src/commands.rs:75`, `crates/runner-core/src/link/negotiation.rs:91`, `crates/runner-core/src/link/command.rs:178`, `crates/runner-receiver/src/command.rs:62`, `crates/runner-receiver/src/command.rs:71`, `crates/runner-receiver/src/connection.rs:126`, `crates/runner-receiver/src/connection.rs:148`, [Command budget](../../docs/protocol.md#command-budget).
+- **Location:** `crates/runner-protocol/src/commands.rs:78`, `crates/runner-core/src/link/negotiation.rs:109`, `crates/runner-core/src/link/command.rs:189`, `crates/runner-receiver/src/command.rs:62`, `crates/runner-receiver/src/command.rs:71`, `crates/runner-receiver/src/connection.rs:126`, `crates/runner-receiver/src/connection.rs:148`, [Command budget](../../docs/protocol.md#command-budget).
 - **Reason:** The peers agree today, and extracting their negotiation rules touches both send paths and the runner's hard queue limit.
 
 - **Terms:**
@@ -20,5 +20,6 @@
 - **Wider fix:** C. A shared classifier gives both peers the same queue and credit decision.
 - **Previous examples:** Commit `95f452b` replaced the receiver's copy of the event tag table with the protocol's event kind. Commit `f6e47f1` verifies that both peers charge a fallback Stop to ordinary credit when both allowances are active.
 - **Related:** `plans/follow-ups/stop-cancel-waits-for-store.md` can change who attempts priority cancellation. Priority cancellation uses no negotiated credit under either send order.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `## Commands` of `docs/protocol.md`, with "Command budget", which this item links. So that branch updates the link here.
 - **Recommendation:** C. Keep one shared rule for charging grants while preserving the runner's independent hard bounds.
 - **Action:** fix after merge, apply C, because the current wire tests cover the shared behavior and the refactor spans both peers.

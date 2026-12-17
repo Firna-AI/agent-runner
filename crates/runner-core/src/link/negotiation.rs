@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use runner_protocol::backend_tools::BackendTool;
-use runner_protocol::codec::Message;
+use runner_protocol::codec::{self, Message};
 use runner_protocol::command_budget::CommandClass;
 use runner_protocol::events::{BuiltinEvent, Event};
 use runner_protocol::extensions::ExtensionName;
-use runner_protocol::handshake::{Capability, Hello, KnownCapability, Welcome};
+use runner_protocol::handshake::{AgentOffer, Capability, Hello, KnownCapability, Welcome};
 use runner_protocol::ids::StreamId;
 use runner_protocol::replies::Reply;
 use runner_protocol::stop::StopCancelResult;
@@ -18,8 +18,25 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use crate::error::Error;
 use crate::secrets::SECRET_TOOL;
 
+use super::command::repair_frame;
+
+/// Send this connection's hello and decode the backend's welcome.
+pub(super) async fn handshake(
+    transport: &dyn Transport,
+    hello: &Hello,
+) -> Result<(Welcome, bool), Error> {
+    transport.send(&Message::Hello(hello.clone())).await?;
+    let frame = repair_frame(transport.receive().await?.ok_or(Error::Disconnected)?)?;
+    match codec::decode_welcome(frame.as_bytes()) {
+        Ok(Some(welcome)) => Ok(welcome.into_accepted()),
+        Ok(None) => Err(Error::Welcome),
+        Err(source) => Err(runner_transport::error::Error::Protocol { source }.into()),
+    }
+}
+
 pub(crate) struct Negotiated {
     pub(crate) stream: StreamId,
+    pub(crate) offers: Arc<[AgentOffer]>,
     pub(crate) capabilities: Vec<KnownCapability>,
     pub(crate) extensions: Vec<ExtensionName>,
     pub(crate) tools: Arc<[BackendTool]>,
@@ -67,6 +84,7 @@ impl Negotiated {
         let dropped_tools = dropped_tools || welcome.tools.len() != tool_count;
         Ok(Self {
             stream: welcome.stream_id,
+            offers: hello.agents.clone().into(),
             capabilities: welcome
                 .capabilities
                 .into_iter()

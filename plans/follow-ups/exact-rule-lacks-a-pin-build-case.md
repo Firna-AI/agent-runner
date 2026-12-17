@@ -1,0 +1,40 @@
+# Exact rule lacks a case for a pin build
+
+- **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 29 of its review.
+- **Location:** `crates/runner-agents/src/_tests_/program_tests.rs:8`, the table test `version_rule_limits_gateway_kinds_to_the_pin`, with its build row at `:20` to `:25`. `crates/runner-agents/src/program.rs:88` to `:100`, `login_kinds`. `crates/runner-agents/tests/machine_login/versions.rs:63`, `machine_login_off_rejects_later_claude`.
+- **Reason:** The branch that found it had used both of its fix rounds, and the finding is not critical.
+
+- **Terms:**
+  - **Pin:** the exact version of each agent program that a runner release names, such as `2.1.318` for Claude.
+  - **Build metadata:** the part of a semantic version after `+`, such as `local` in `2.1.318+local`. Semantic-version precedence ignores it.
+  - **`Versions`:** the rule that a caller of the version check picks: `Versions::Pin` takes only the exact pin text, and `Versions::PinOrLater` also takes another version at or above the pin.
+- **Background:**
+  - `login_kinds` at `crates/runner-agents/src/program.rs:88` to `:100` gives `token` and `api-key` for the exact pin text. Under `Versions::PinOrLater`, another text at or above the pin in precedence gets an empty list, for machine turns only. Under `Versions::Pin`, each other text gets no offer.
+  - Claude with `agents.machine_login` off, Codex, and the first-start measurement use `Versions::Pin`. So `2.1.318+local` must get no offer from them.
+  - The table test has the row `2.1.318+local` under `Versions::PinOrLater` only, at `crates/runner-agents/src/_tests_/program_tests.rs:20` to `:25`. The test `machine_login_off_rejects_later_claude` gives discovery only the fixture `claude_machine_later.py`, which prints `2.5.0`.
+  - A change of the shared text check at `crates/runner-agents/src/program.rs:89` fails two tests: the build row of the table, and `other_claude_versions_run_only_machine_turns`. Both expect an empty `loginKinds` for `2.1.318+local` under `Versions::PinOrLater`.
+  - In the locked `semver` 1.0.28, `cmp_precedence` and a requirement `=2.1.318` both ignore build metadata. So a rewrite of the exact rule with either one accepts `2.1.318+local`.
+- **Problem:** No test gives `Versions::Pin` another text with the same precedence as the pin. Suppose that a change lets the `Versions::Pin` arm at `crates/runner-agents/src/program.rs:93` accept equal precedence and give the gateway kinds. Then every test passes.
+- **Impact if no action:** A later change of the `Versions::Pin` arm can offer a build of the pin, such as `2.1.318+local`, for gateway turns with the machine login off, or to Codex and the measurement, and no test fails.
+- **Root question:** Which test fails when the exact-pin rule starts to accept a text with the same precedence as the pin, such as `2.1.318+local`?
+- **Options:**
+  - **A.** Run `machine_login_off_rejects_later_claude` with both checked-in fixtures, `claude_machine_later.py` and `claude_machine_build.py`. Assert an empty offer list and no status call for each. Rename the test, because `2.1.318+local` is not a later version. Update `plans/follow-ups/codex-fixture-discovery-flakes.md:21` and the **Background** of `plans/follow-ups/cli-overview-omits-machine-login-setting.md`, which name it. Cost: each case starts a process. Effort: Small.
+  - **B.** Start the offline runner binary with the machine login off, and check the agent list of its first `hello`. It also covers the settings load of the CLI. Cost: more setup. Effort: Medium.
+  - **C.** Add one row to the table: `2.1.318+local` under `Versions::Pin` gives `None`. Put it beside the `Versions::PinOrLater` row of the same version. It fails on the named break at the lowest level, and it starts no process. Cost: it tests the private rule, as the table already does, and it relies on the later-version case to check which rule discovery picks. Effort: Small.
+  - **D.** Give each row of the table one version and its expected result under both `Versions::Pin` and `Versions::PinOrLater`. Assert both in the loop, and name the case and the rule in each failure message. The rows are the pin, `2.1.400`, `2.1.318+local`, `2.1.317`, `2.1.318-beta.1`, and `2.1`. Keep each current assertion. Cost: the `Versions::Pin` results of `2.1.317`, `2.1.318-beta.1`, and `2.1` catch no realistic change. Effort: Small.
+- **Left out:**
+  - Change nothing. It fails the goal, because no test then fails on the named break.
+  - Another later-version case. It fails the goal, because its precedence is above the pin.
+  - A property test over generated versions. It is a test for the class, which needs the user, and it needs a new dependency.
+  - One fixture list that both tests of `versions.rs` share. D is better on every point: it covers the same gap with no process start.
+- **Wider fix:** D. No row can give a result for one rule only, so the gap cannot come back in this table.
+- **Previous examples:** `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md` records similar gaps in the tests of Codex discovery and of the measurement.
+- **Related:**
+  - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code. Its options C and D rewrite `Versions` and this table, so C and D here move with the table. Each option here also guards Codex and the measurement, which share the exact rule.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same test code. A here runs the checked-in `claude_machine_build.py` in place, so the busy-file race of that item does not apply. That item names the test that A renames, at its `:21`.
+  - `plans/follow-ups/cli-overview-omits-machine-login-setting.md`: the same rule. Its options correct the term "version range" of `docs/turns-and-agents.md`, which fits `2.1.318+local`. Its **Background** names `machine_login_off_rejects_later_claude`, which A here renames, so A updates that name there.
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: the same code. It cites the version rule at `crates/runner-agents/src/program.rs:88` to `:100`, and its option A logs each drop of `Program::probe`. The options here change only tests, so neither item changes the work of the other.
+- **Recommendation:** D. It catches the named break at the lowest level with no process start, and the gap cannot come back in the table.
+- **Action:** fix after merge, apply D, because the branch that found it had used both of its fix rounds, and the finding is not critical.

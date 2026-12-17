@@ -9,10 +9,11 @@ turn revocation, and the stores that keep them.
 [Model usage](model-usage.md) covers the usage records of the gateway.
 The terms are those of the [architecture doc](architecture.md#terms).
 
-The runner takes a gateway URL and a turn token for each turn. The
-sidecar holds the real logins, refreshes their OAuth tokens, and swaps the
-turn token for the login on each model request (Decision 4). Reason: the
-agent and its tools can then never read a login.
+The runner takes a gateway URL and a turn token for each turn, except a
+[machine turn](machine-login.md). The sidecar holds the real logins,
+refreshes their OAuth tokens, and swaps the turn token for the login on
+each model request (Decision 4). Reason: the agent and its tools can then
+never read a login.
 
 ## Where the sidecar runs
 
@@ -36,7 +37,7 @@ The `credential` of each `turn` command holds these fields:
 | --- | --- | --- |
 | `gatewayUrl` | string | The model [gateway base URL](#gateway-routes) for the agent of the turn. |
 | `token` | string | The turn token. |
-| `loginKind` | string | `token` or `api-key`. |
+| `loginKind` | string | `token`, `api-key`, or `machine`. |
 | `account` | object | For a Codex `token` login only: `accountId`, and optional `email`, `planType`, and `userId`. |
 | `promptCacheTtl` | string | Optional, for Claude only. The one value is `1h`. |
 | `gitCredentialUrl` | string | Optional. The route of [GitHub credentials](#github-credentials). |
@@ -47,6 +48,8 @@ The `credential` of each `turn` command holds these fields:
  "loginKind":"token"}
 ```
 
+- A `machine` credential holds only `loginKind`, as
+  [The machine turn](machine-login.md#the-machine-turn) says.
 - Both URLs must form valid HTTP request targets. They use HTTP or HTTPS
   on any host and omit user information and queries. The runner ignores
   fragments. HTTPS connections verify certificates against trusted roots

@@ -35,5 +35,6 @@
 - **Wider fix:** C. Integer information then survives until the check, in construction and in decoding.
 - **Previous examples:** The item `plans/follow-ups/opaque-integers-exceed-the-wire-range.md` at commit `92ae25e` recorded the conversion to floats and the first options. Commit `f180523` deleted it when it applied the chosen option.
 - **Related:** `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A splits `docs/protocol.md`, and option A here adds a rule to `## Wire format` of that doc, so the later of the two branches rechecks the length and the citations of the other.
+  - `plans/follow-ups/follow-up-kinds-can-contradict-actions.md`: work on this file. Its option A sets the **Kind** here to Needs decision, because the **Action** here is `ask the user`.
 - **Recommendation:** B. It enforces the published wire range with a smaller change. C best protects callers that build opaque objects from data that is already parsed.
 - **Action:** ask the user, because B rejects input that the decoder accepts now, beyond the user's choice of 30 November 2026.

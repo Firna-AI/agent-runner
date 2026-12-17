@@ -2,7 +2,55 @@
 
 use serde_json::json;
 
+use crate::codec::{Message, decode};
+use crate::handshake::{Capability, KnownCapability};
 use crate::refusals::RefusalMarker;
+
+#[test]
+fn hello_machine_login() {
+    let fixture = machine_hello(json!({
+        "loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty",
+        "email": "reader@example.com", "subscriptionType": "max"
+    }));
+    let Message::Hello(hello) = decode(fixture.to_string().as_bytes()).unwrap() else {
+        panic!("expected a hello");
+    };
+    assert_eq!(
+        hello.capabilities,
+        [Capability::Known(KnownCapability::MachineLogin)]
+    );
+    super::assert_wire_snapshot("hello_machine_login", fixture);
+}
+
+#[test]
+fn hello_machine_logged_out() {
+    super::assert_wire_snapshot(
+        "hello_machine_logged_out",
+        machine_hello(json!({
+            "loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"
+        })),
+    );
+}
+
+fn machine_hello(status: serde_json::Value) -> serde_json::Value {
+    json!({
+        "type": "hello",
+        "protocolVersion": 1,
+        "runnerId": "runner-7f3a",
+        "streamId": "stream-1",
+        "processStartId": "process-1",
+        "release": {"version": "1.4.0", "target": "x86_64-unknown-linux-musl", "features": []},
+        "agents": [{
+            "agent": "claude",
+            "version": "2.1.318",
+            "loginKinds": ["token", "api-key"],
+            "machineLogin": status
+        }],
+        "roots": ["repo"],
+        "capabilities": ["machineLogin"],
+        "extensions": []
+    })
+}
 
 message_snapshot!(
     hello,

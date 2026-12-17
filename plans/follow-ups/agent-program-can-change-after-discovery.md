@@ -1,0 +1,45 @@
+# Agent program can change after discovery
+
+- **Severity:** Medium. **Likelihood:** Common. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, review round 3, a problem outside the scope.
+- **Location:** `crates/runner-agents/src/program.rs:36`, `Program::probe`, which makes the configured path canonical at `:42` and reads the version once. `crates/runner-agents/src/program.rs:83`, `Program::command`, which starts the program at the saved path. `crates/runner-agents/src/driver.rs:37`, `Driver::discover`, which probes once at startup. `crates/runner-agents/src/driver.rs:114`, `Driver::start`, where a check before each start goes. `crates/runner-agents/src/driver.rs:93`, `AgentDriver::offers`. `crates/runner-agents/src/machine_login.rs:75`, where the status check starts the program. `docs/turns-and-agents.md:145` to `:149`, the version rule of the offers.
+- **Reason:** The probe and the saved path are the same on `origin/main`, and each fix option adds a refusal or changes a requirement, which the user decides.
+
+- **Terms:**
+  - **Probe:** `Program::probe`, which runs a configured agent program with `--version` and applies the version rule before the runner offers its agent in `hello`.
+  - **Pin:** the one version of an agent program that a runner release supports for each login kind: `CLAUDE_VERSION`, `2.1.318`, and `CODEX_VERSION`, `0.170.0`, at `crates/runner-agents/src/driver.rs:20` and `:23`.
+  - **Offer:** an entry of the `agents` field of `hello`, with the agent, the version, and the gateway login kinds `loginKinds`.
+  - **Gateway turn:** a turn of the login kind `token` or `api-key`, which sends its model requests through a gateway with a turn token.
+  - **Machine turn:** a Claude turn that runs with the own login of the runner user and no gateway, when the setting `agents.machine_login` is on.
+- **Background:**
+  - At startup, `Driver::discover` probes each configured program once. The probe makes the path canonical, so it follows each symbolic link to the file, and it saves that path with the offer.
+  - Each start of an agent runs `Program::command`, which starts the program at the saved path. The login status check does the same, at `crates/runner-agents/src/machine_login.rs:75`. The runner does not read the version again, and each connection gives the same offers in its `hello`.
+  - `docs/turns-and-agents.md:145` to `:149` says that the `hello` offers an agent whose program is in the version range of the release, and that a gateway turn needs a version in range. On 2026-12-17 the user chose to offer a Claude at or above the pin for machine turns, with the real version in the offer.
+  - The runner starts its own `claude` with `DISABLE_AUTOUPDATER=1`, at `crates/runner-agents/src/claude/launch.rs:161`. With `agents.machine_login` on, the configured program is the own `claude` of the runner user, which updates itself by default, as `docs/machine-login.md:211` to `:212` says. On the computer of the branch that found this item, that `claude` moved from 2.1.348 to 2.1.351 in one day.
+  - An update can write new files at the same path, as `npm install -g` of the Claude package does. An install can also keep each version in its own file and move a link to the new file.
+- **Problem:** When the file at the saved path changes after startup, the next turn runs the new program under the version and the login kinds that `hello` gave for the old one. A gateway turn can then run a version other than the pin, and the offer of a machine turn gives an old version. When an update moves a link instead, the runner keeps the old file, and a start fails once that file is gone. Nobody reproduced either case.
+- **Impact if no action:** A gateway turn can run a program that the release does not support, and the backend sees a version that does not run. With the machine login on, this follows each update of the runner user's `claude` until the runner restarts.
+- **Root question:** How does each start run only a program whose version gives the offer of its turn?
+- **Options:**
+  - **A.** Check the program before each start. Make the configured path canonical again, and compare the file identity, which is the device, the inode, the size, and the modification time, with the identity at the probe. When the path or the identity changed, probe again, and apply the version rule to the start. Refuse a start that the new version does not allow with `Unavailable`, as `Driver::start` does for a missing login kind. Keep the new result, so that the next `hello` gives the new version. `AgentDriver::offers` takes `&self` at `crates/runner-agents/src/driver.rs:93`, and `Driver` holds each `Option<Program>` with no lock at `:27` to `:28`, so the new result needs a lock or another form of interior mutability. Cost: a new refusal of a start that runs today, and a change that keeps the four values stays unseen. Effort: Medium.
+  - **B.** Probe again before each start, with no identity check, and refuse as in A. Cost: one more `--version` run at each start, which the probe allows up to 5 seconds, and the same new refusal. Effort: Small.
+  - **C.** Probe again at each connection, before its `hello`, so that the offer follows the program. Cost: a change between two connections still runs under the old offer. Effort: Small.
+  - **D.** Change nothing in the code. Record next to the version rule of `docs/turns-and-agents.md` that a program that changes after startup runs under the old offer until the runner restarts. Cost: the rule that a gateway turn needs a version in range then has an exception. Effort: Small.
+- **Left out:**
+  - A private copy of the probed file. It fails for a program that is a script with package files, such as the `cli.js` of the npm package of `claude`.
+  - A restart of the runner when the program changes. It ends the running turns, and A gives the same result with no lost work.
+  - A watch of the file. A is better on every point: it checks at each start, the moment that matters, and it needs no watcher task.
+- **Wider fix:** A. Each start then checks its own program, so no later path to a start can skip the check.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: the same code, `Program::probe`. Its option A logs the cause of each refused probe. A probe before a start, as in A and B here, needs the same log.
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code. Its option D makes a guarded start the only way to run an agent program. The check of A here can go into that start, so one branch can hold both changes.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code. Its option F registers each run of an agent program, the probe too, under the force stop handle. A probe before each start must also register.
+  - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code, `Program::probe`. Its option B adds a read limit to the probe. A probe before each start must keep that limit.
+  - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code. Its option C splits `Program::probe` into two entry points, so the check of A here calls the entry point of its agent.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. D adds a line inside `## Agents` of `docs/turns-and-agents.md`, which option A of that item moves.
+  - `plans/follow-ups/cli-overview-omits-machine-login-setting.md`: the same lines. Its options change the wording of `docs/turns-and-agents.md:145` to `:149`, which the **Background** here quotes, and D here adds a line next to them. The later of the two branches updates the text, the quote, and the citations of the other.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same code, `Program::probe`, `Driver::discover`, and `Driver::start`. A and B here add a probe before each start, so each fixture test of a start runs one more probe. A fixture that a test writes and then runs can fail that probe with the busy-file error of that item.
+- **Recommendation:** A. It keeps the rule that a gateway turn needs a version in range, it keeps the offer true after an update, and it adds no probe to a start whose program did not change.
+- **Action:** decide after merge, because A refuses a start that runs today, and a new refusal is a choice of the user.

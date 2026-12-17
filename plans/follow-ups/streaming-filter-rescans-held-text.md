@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Large. **Confidence:** Medium. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, option B of review finding 135, the wider fix split off the direct fix. Commit `2e32dd2` applied the direct fix, option A.
-- **Location:** `crates/runner-core/src/filter/text.rs:176`, `filter`, with its loop over each character at `:198`. `crates/runner-core/src/filter/text.rs:62` and `:82`, `Matches::known` and `Matches::continued`, with the seed test at `:63` to `:68`. `crates/runner-core/src/filter/text.rs:263`, `released_suffix`. `crates/runner-core/src/filter/text.rs:142`, `match_ranges`, the walk of file diffs. `crates/runner-core/src/filter/streaming.rs:70`, `Sanitizer::delta`. `crates/runner-core/src/filter/chunks.rs:18`, `Chunks::push`. `docs/secrets.md:134` to `:136`, and `:140`.
+- **Location:** `crates/runner-core/src/filter/text.rs:176`, `filter`, with its loop over each character at `:198`. `crates/runner-core/src/filter/text.rs:62` and `:82`, `Matches::known` and `Matches::continued`, with the seed test at `:63` to `:68`. `crates/runner-core/src/filter/text.rs:263`, `released_suffix`. `crates/runner-core/src/filter/text.rs:142`, `match_ranges`, the walk of file diffs. `crates/runner-core/src/filter/streaming.rs:70`, `Sanitizer::delta`. `crates/runner-core/src/filter/chunks.rs:18`, `Chunks::push`. `docs/secrets.md:149` to `:151`, and `:155`.
 - **Reason:** One incremental matcher needs a wider check of credential matching than the direct fix, so the branch applied only the bounded direct fix.
 
 - **Terms:**
@@ -12,8 +12,8 @@
   - **Released suffix:** the end of already sent text that a later chunk could still complete into a masked value, kept in `Held::released`.
 - **Background:**
   - The filter masks each exact copy of a registered value. For a token, it also masks each run of at least 21 characters of the token.
-  - The filter merges overlapping matches into one marker, in `crates/runner-core/src/filter/text.rs:220` to `:230`. It holds back an end that can still grow, as `docs/secrets.md:134` to `:136` say.
-  - Each `turn` registers its token, and the filter keeps each value until the process ends, as `docs/secrets.md:140` says.
+  - The filter merges overlapping matches into one marker, in `crates/runner-core/src/filter/text.rs:220` to `:230`. It holds back an end that can still grow, as `docs/secrets.md:149` to `:151` say.
+  - Each `turn` registers the key of its agent process, and each gateway turn also registers its turn token. The filter keeps each value until the process ends, as `docs/secrets.md:155` says.
   - Commit `2e32dd2` emits a marker as soon as a masked run is known, and it holds only an end that can still grow. It also keeps each released suffix shorter than the longest registered value.
   - Before that commit, a probe with 32 chunks of 16 characters held all 512 bytes and emitted no marker. Nobody measured the cost after that commit.
   - Complete fields use `field`. Streamed text uses `filter` with the held text and the released suffixes. Both use the same matcher, which starts again at each character.
@@ -34,5 +34,6 @@
   - The [MCP masking rule](../../docs/secrets.md#the-output-filter) limits registration to values of at least eight Unicode scalar values. The work of this matcher grows with each registered value.
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: same code. Its options B and C register more MCP values, and the work of this matcher grows with each one.
   - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: shared wider fix. Option B there gives one scanner both completed spans and incomplete suffixes. The incremental matcher of B here can be that scanner, so one branch can do both.
+  - `plans/follow-ups/masked-value-list-omits-two-sources.md`: the same file. Its option A adds two lines to the list of masked values at `docs/secrets.md:136` to `:140`, above the lines that this item cites at `:149` to `:155`. The branch that changes the line count updates the citations.
 - **Recommendation:** B. One incremental matcher bounds the filter state by construction and removes the repeated scanning.
 - **Action:** fix after merge, apply B, because it needs a wider check of credential matching than the direct fix, which the branch applied.

@@ -3,6 +3,19 @@
 use serde_json::json;
 
 message_snapshot!(
+    login_check_result,
+    json!({
+        "type": "login.check.result", "commandId": "c-1",
+        "machineLogin": {"loggedIn": true, "authMethod": "api_key", "apiProvider": "firstParty"}
+    })
+);
+
+message_snapshot!(
+    login_check_result_unavailable,
+    json!({"type": "login.check.result", "commandId": "c-2"})
+);
+
+message_snapshot!(
     files_read_success,
     json!({
         "type": "files.read.result", "commandId": "cmd-9",

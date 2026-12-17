@@ -83,7 +83,7 @@ impl Runner for Composition {
             agent_processes,
         } = *self;
         settings.validate()?;
-        if Driver::has_login_environment(&settings.agents).await {
+        if !settings.agents.machine_login && Driver::has_login_environment(&settings.agents).await {
             tracing::warn!(
                 "[runner-cli] GitHub or provider login variables are set in the runner environment or agents.env_file"
             );

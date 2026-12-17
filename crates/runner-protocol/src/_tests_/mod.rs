@@ -24,6 +24,7 @@ macro_rules! event_snapshot {
 
 mod codec_tests;
 mod command_snapshots;
+mod credential_tests;
 mod event_snapshots;
 mod handshake_snapshots;
 mod limit_tests;

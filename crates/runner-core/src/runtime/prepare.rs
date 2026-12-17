@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 
-use runner_protocol::credentials::{TurnCredential, parse_gateway_url};
-use runner_protocol::ids::{CommandId, MessageId};
+use runner_protocol::ids::MessageId;
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{Agent, Notice, TurnCommand};
 
 use crate::agent::{AgentInput, AgentStart, Conversation};
-use crate::error::{AgentError, DiskError, Error};
+use crate::error::{DiskError, Error};
 use crate::link::Negotiated;
 use crate::secrets::RunnerMcp;
 use crate::state::{Change, OpenTurn, ThreadRecord, TurnRecord};
@@ -50,6 +49,7 @@ impl Shared {
                 &command.message.id,
                 command.choice.agent,
                 &command.credential,
+                &negotiated.offers,
             )
             .await?
         {
@@ -81,13 +81,8 @@ impl Shared {
                 return Ok(None);
             }
             Ok(Admission::Deny(failure)) => {
-                self.reject(
-                    turn,
-                    Some(message),
-                    failure,
-                    Some(bearer(&command.credential)),
-                )
-                .await?;
+                self.reject(turn, Some(message), failure, bearer(&command.credential))
+                    .await?;
                 return Ok(None);
             }
             Err(Error::Disk(DiskError::Write)) => {
@@ -95,7 +90,7 @@ impl Shared {
                     turn,
                     Some(message),
                     Failure::Save,
-                    Some(bearer(&command.credential)),
+                    bearer(&command.credential),
                 )
                 .await?;
                 return Ok(None);
@@ -138,92 +133,10 @@ impl Shared {
     pub(super) async fn finish_pending_stop(
         &self,
         turn: TurnContext,
-        credential: Bearer<'_>,
-    ) -> Result<(), Error> {
-        self.revoke_refused_turn(&turn, Some(credential)).await;
-        self.finish(turn, End::Stopped, None, None).await
-    }
-
-    pub(super) async fn admit_turn(
-        &self,
-        turn: &TurnContext,
-        command: &CommandId,
-        message: &MessageId,
-        agent: Agent,
-        credential: &TurnCredential,
-    ) -> Result<bool, Error> {
-        let bearer = bearer(credential);
-        if !self
-            .screen_turn(turn, Some(command), Some(message), Some(bearer))
-            .await?
-        {
-            return Ok(false);
-        }
-        let valid_gateway = self.valid_gateway(bearer.0);
-        let failure =
-            if !valid_gateway
-                || credential
-                    .git_credential_url
-                    .as_deref()
-                    .is_some_and(|url| parse_gateway_url(url).is_none())
-            {
-                Failure::InvalidCommand
-            } else if !self.offers.iter().any(|offer| {
-                offer.agent == agent && offer.login_kinds.contains(&credential.login_kind)
-            }) {
-                Failure::Agent(AgentError::Unavailable)
-            } else {
-                return Ok(true);
-            };
-        self.reject(
-            turn.clone(),
-            Some(message.clone()),
-            failure,
-            valid_gateway.then_some(bearer),
-        )
-        .await?;
-        Ok(false)
-    }
-
-    fn valid_gateway(&self, gateway: &str) -> bool {
-        parse_gateway_url(gateway).is_some()
-            && self
-                .services
-                .turn_revoker
-                .as_ref()
-                .is_none_or(|revoker| revoker.revocation_url(gateway).is_ok())
-    }
-
-    pub(super) async fn screen_turn(
-        &self,
-        turn: &TurnContext,
-        command: Option<&CommandId>,
-        message: Option<&MessageId>,
         credential: Option<Bearer<'_>>,
-    ) -> Result<bool, Error> {
-        match self.check_turn(turn) {
-            Ok(()) => {}
-            Err(Error::Identity) => {
-                self.invalid(None).await?;
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        }
-        if self.read_only(&turn.thread_id).await? {
-            self.read_only_warning(command.cloned()).await?;
-            return Ok(false);
-        }
-        if let Some(message) = message {
-            match self.services.filter.identity(message.as_str()) {
-                Ok(()) => return self.check_end_identity(turn).await,
-                Err(Error::Identity) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        let credential = credential.filter(|(gateway, _)| self.valid_gateway(gateway));
-        self.reject(turn.clone(), None, Failure::InvalidCommand, credential)
-            .await?;
-        Ok(false)
+    ) -> Result<(), Error> {
+        self.revoke_refused_turn(&turn, credential).await;
+        self.finish(turn, End::Stopped, None, None).await
     }
 
     async fn reserve(

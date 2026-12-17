@@ -9,7 +9,11 @@ use url::{SyntaxViolation, Url};
 use crate::ids::{AccountId, UserId};
 use crate::sensitive::SensitiveString;
 
-/// The kind of login behind a turn token.
+use self::wire::WireCredential;
+
+mod wire;
+
+/// A gateway login kind behind a signed turn token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LoginKind {
@@ -18,6 +22,27 @@ pub enum LoginKind {
     /// A provider API key.
     #[serde(rename = "api-key")]
     ApiKey,
+}
+
+/// The kind of credential used by a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TurnLoginKind {
+    /// A subscription token or a ChatGPT sign-in.
+    Token,
+    /// A provider API key.
+    ApiKey,
+    /// The agent's local login, offered separately from gateway login kinds.
+    Machine,
+}
+
+impl From<LoginKind> for TurnLoginKind {
+    fn from(kind: LoginKind) -> Self {
+        match kind {
+            LoginKind::Token => Self::Token,
+            LoginKind::ApiKey => Self::ApiKey,
+        }
+    }
 }
 
 /// A supported setting for the Claude prompt cache.
@@ -48,7 +73,7 @@ pub struct AccountClaims {
 /// The gateway and temporary credential for one turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TurnCredential {
+pub struct GatewayCredential {
     /// The base URL of the model gateway.
     pub gateway_url: String,
     /// The signed turn token.
@@ -64,6 +89,34 @@ pub struct TurnCredential {
     /// The Git credential gateway route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_credential_url: Option<String>,
+}
+
+/// The authentication supplied for one turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "WireCredential", into = "WireCredential")]
+pub enum TurnCredential {
+    /// Use a signed token through a model gateway.
+    Gateway(GatewayCredential),
+    /// Use the agent's own login on this machine.
+    Machine,
+}
+
+impl TurnCredential {
+    /// Get the login kind used for this turn.
+    pub fn login_kind(&self) -> TurnLoginKind {
+        match self {
+            Self::Gateway(credential) => credential.login_kind.into(),
+            Self::Machine => TurnLoginKind::Machine,
+        }
+    }
+
+    /// Get the gateway details when the turn uses a gateway.
+    pub fn gateway(&self) -> Option<&GatewayCredential> {
+        match self {
+            Self::Gateway(credential) => Some(credential),
+            Self::Machine => None,
+        }
+    }
 }
 
 /// Parse an HTTP or HTTPS request target without user information or a query.

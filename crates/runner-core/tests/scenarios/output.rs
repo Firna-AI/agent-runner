@@ -110,7 +110,10 @@ async fn credentials_split_across_chunks_are_masked_before_the_wire_and_state_fi
         start.request.instructions.as_deref(),
         Some("Avoid [redacted]")
     );
-    assert_eq!(start.request.credential.token.expose(), TOKEN);
+    assert_eq!(
+        start.request.credential.gateway().unwrap().token.expose(),
+        TOKEN
+    );
     let agent = start.connect();
     assert!(matches!(
         event(&mut backend).await,

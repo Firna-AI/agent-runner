@@ -1,0 +1,74 @@
+# The login check leaves helper processes running
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 16 of its review.
+- **Location:** `crates/runner-agents/src/machine_login.rs:56`, `check`, with the 10-second limit at `:57` to `:63`. `crates/runner-agents/src/machine_login.rs:70` to `:94`, `read_status`, which starts `claude` from `program.command()` at `:75`, sets `kill_on_drop` at `:87`, and waits for the end of the output at `:90`. `crates/runner-agents/src/program.rs:36`, `Program::probe`, which runs `--version` at `:43` to `:52` in the process group of the runner with only `kill_on_drop`. `crates/runner-agents/src/program.rs:83`, `Program::command`, the raw start path. `crates/runner-agents/src/process.rs:45`, `Process::spawn`, the guarded start of a turn. `crates/runner-agents/src/process_lifecycle.rs`, the group guard. `crates/runner-agents/src/process_platform.rs:56`, `UnixProcess::new`. `crates/runner-core/src/runtime/connection_reply.rs:39` to `:43` and `crates/runner-core/src/runtime/engine.rs:75`, two places that drop a running check. [The status check](../../docs/machine-login.md#the-status-check). [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes).
+- **Reason:** It is a rare product bug, because the leak needs a child of `claude auth status` that outlives the check, and the fix changes no message and no public interface.
+
+- **Terms:**
+  - **Status check:** the run of `claude auth status --json` that reads the machine login of Claude, at start and at each `login.check`.
+  - **Version probe:** the run of `claude --version` or `codex --version` that `Program::probe` makes at start, before the runner offers an agent.
+  - **Key helper:** a program that Claude can start to get a login key, such as the `apiKeyHelper` of its user settings.
+  - **Group guard:** the code in `crates/runner-agents/src/process_lifecycle.rs` that sends the last signal to the process group of an agent process before it reaps the leader.
+  - **Force stop:** `AgentProcesses::force_stop`, which a host calls to kill the agent processes of its handle at once.
+- **Background:**
+  - The status check gives Claude 10 seconds to answer. It starts `claude` in the process group of the runner and uses the Tokio option `kill_on_drop`.
+  - The version probe works the same way, with a limit of 5 seconds. The probe is on `origin/main`.
+  - Each turn starts through `Process::spawn` instead. Each turn process gets its own process group, and the group guard signals that group before it reaps the leader.
+  - "Agent programs and processes" of `docs/turns-and-agents.md` gives the group rules for agent processes. `docs/architecture.md` defines an agent process as one run of an agent program for one turn. So no protocol doc covers the check or the probe.
+  - The runtime drops a running check in two places. A closed reply channel drops it at `crates/runner-core/src/runtime/connection_reply.rs:39` to `:43`. A runtime shutdown aborts each reply job at `crates/runner-core/src/runtime/engine.rs:75`.
+  - No measurement shows which children `claude auth status --json` starts. The program file of `claude` 2.1.348 holds the strings `/usr/bin/security` and `find-generic-password`, the Keychain read of macOS.
+  - The same file names the helper settings `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, and `otelHeadersHelper`. It also holds `skipRetrievingKeyFromApiKeyHelper`, so the key helper may not run in the check.
+- **Problem:**
+  - When the check times out or the runtime drops it, Tokio kills only the direct child, `claude`. A key helper that `claude` started can keep running.
+  - If the helper holds standard output open, `claude` can exit before the limit while the helper keeps the check waiting. The check then reports signed out, although `claude` answered.
+  - The version probe at `crates/runner-agents/src/program.rs:43` has the same gap. A child of a probe that times out outlives the probe.
+- **Impact if no action:** Repeated checks can leave helper processes running after the runner reports the check complete. Those processes keep the login environment that they inherited.
+- **Root question:** Which processes may outlive a login check, and how does the runner end the other processes when the check answers, times out, or is cancelled?
+- **Options:**
+  - **A.** Give the check its own process group and a cleanup guard. Send the final group signal before the reap of the leader. Cost: a second copy of the group and reap rules of the turns, and the version probe keeps the gap. Effort: Medium.
+  - **B.** Reuse the process group and the reap logic of the turns for the check. Give the check its own process handle. Test a cancel with a helper that signals when it starts. Cost: the version probe keeps the gap, and each later run of an agent program must choose this path again. Effort: Medium.
+  - **C.** Give the check a scope of the operating system that owns its descendants. This needs separate Linux and macOS work. Effort: Large.
+  - **D.** Make a guarded start the only way to run an agent program. Effort: Medium. D has these parts:
+    - `Program` gives out no raw `Command`. The version probe, the status check, and each turn launch then start in their own process group, each with the group guard.
+    - The handle stays a parameter. The probe and the check use a private handle until the force stop question of `plans/follow-ups/login-status-check-escapes-force-stop.md` is decided.
+    - D is the structural part of option F of that item, without its force stop rule.
+    - Cost: the probe runs before `Storage::open`, so `UnixProcess` needs a form with no private folder and no storage.
+    - Cost: the four turn launch calls in `crates/runner-agents/src/claude/launch.rs` and `crates/runner-agents/src/codex/launch.rs` also change.
+  - **E.** Change no code. Record under "Accepted risks" of `docs/machine-login.md` that a check that times out or is cancelled ends only `claude`. Record that a child of `claude` can run on, with the login environment, until it ends by itself. It drops the assumption that the runner must end the children of a check. No protocol doc requires that. Cost: a helper or a sign-in prompt can stay after the check, and each repeated check can add one. Effort: Small.
+- **Left out:**
+  - A separate group alone leaves the kill of Tokio aimed at the child. A signal to the group of the runner also reaches unrelated processes.
+  - A `SIGTERM` to `claude` alone, so that `claude` ends its own children. B is better on every point, because its group signal reaches each child directly.
+  - A walk of the process tree by process ID before the kill. It breaks the safety reason of the reap rules in "Agent programs and processes" of `docs/turns-and-agents.md`. A process ID can go to a new process between the scan and the signal.
+  - A Linux subreaper. It breaks the reap rules of the same section, and it has no macOS form.
+  - A check that runs on after the 10-second limit. It fails the goal, because its child still outlives the answer.
+  - A host that ends the process tree of the runner. It fails the goal, because a timeout or a cancelled check still leaves the child while the runner runs.
+  - A rule in "The status check" of `docs/machine-login.md` that the check leaves no process. It is a new requirement, so it needs the user, and the fix does not need it.
+- **Wider fix:** D. B must know the check. D removes the raw start paths of `Program`: `Program::command` at `crates/runner-agents/src/program.rs:83`, and the `Command::new` of the probe at `:43`. So the probe, the check, and each later run get a group. C stays the wider fix for children that leave the group, on Linux only.
+- **Previous examples:** Commit `64d67b3` keeps each group leader unreaped until the last signal. Commit `56b8a3e` added the operating-system scope of C for approved runs. Commits `26f714f` and `75770ae` closed force stop races for turn processes, not this leak.
+- **Related:**
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: a repeat in part, the same code, and a shared wider fix. That item notes the same leak in its **Problem** and points here. Its options B, D, and F also give the check its own group. D here takes the handle as a parameter, so that item later only passes the host's handle. One edit of "The status check" in `docs/machine-login.md` can hold both rules.
+  - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same code. Both items change how the check reads its answer in `crates/runner-agents/src/machine_login.rs`. One branch can hold both. The new read must still give the whole answer to the parser.
+  - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code. D here changes how the probe and the check start and read. The read limit of that item goes into the same read.
+  - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: a shared wider fix. Its option B is the same operating-system scope as C here. After B or D here, its option A also waits for the children of a check.
+  - `plans/follow-ups/macos-stop-paths-unverified.md`: work that waits. B and D rest on the group stop paths that that item has not checked on macOS.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same test code. The test needs a checked-in `claude_machine.py` mode whose `auth status` starts a child, not a program that `fixture` writes.
+  - `plans/follow-ups/dropped-connection-cancels-login-check.md`: the same code. The status check uses `kill_on_drop`, so a dropped future kills `claude`. Under options A, B, D, E, and G of that item, a connection drop no longer drops the check. This item then keeps only its timeout and shutdown paths. Under its options C and F, the drop stays one more path that the cleanup here must cover. The fixes do not conflict.
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: the same code, `Program::probe` at `crates/runner-agents/src/program.rs:36`. D here changes how the probe starts. Option A of that item returns the cause of each drop from the same function. The fixes do not conflict.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, which this item links. The later of the two branches updates the link of the other.
+  - `plans/follow-ups/linux-member-scan-misreads-some-processes.md`: a shared wider fix and the same code. Its option C is the same operating-system scope as C here. Under D here, the probe and the check get the group guard, which uses `has_live_members` at `crates/runner-agents/src/process_platform.rs:84`. That item fixes that check.
+  - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same file, `crates/runner-agents/src/claude/launch.rs`. D here changes the turn launch calls at `:46` and `:117`. Options A and B of that item change the same file at `:151` to `:156` and `:189` to `:191`. The fixes do not conflict.
+  - `plans/follow-ups/private-folder-removal-stops-at-first-error.md`: the same code, `UnixProcess`. D here adds a form of `UnixProcess` with no private folder. That item changes the folder removal of `UnixProcess`, at `crates/runner-agents/src/process_platform.rs:111`. The later of the two branches keeps the removal for the form with a folder.
+  - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same code, `Program::command`. Its option A checks the program before each start. That check can go into the guarded start of D here, so one branch can hold both changes.
+  - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code. Its option C splits `Program::probe` into two entry points with one private `--version` run, so option D here changes one place.
+- **Recommendation:** D. The fix rule ranks the structural wider fix D before the direct fix B, and D is not blocked. These conditions hold for D:
+  - Do not wait for the end of standard output. Wait for the exit of `claude` without a reap, then signal the group, then read to the end. Otherwise a child that holds standard output keeps the check waiting until the limit.
+  - Use a private `AgentProcesses` for the check, as `crates/runner-agents/src/measure.rs:42` does, and pass it in as a parameter.
+  - `UnixProcess::new` at `crates/runner-agents/src/process_platform.rs:56` needs a private folder. Give it a form with none.
+  - In the test, drop the check future after the child signals that it runs. A timeout drops the same future, so one test covers both cases. Drop the future directly, not through a closed connection.
+  - The 10-second limit and the shutdown abort stay under each change of the reply channel. So this fix is needed also when a later change stops the drop at `connection_reply.rs:39` to `:43`.
+  - Record the guarded start of each agent program run in the `runner-agents` README. The fix removes a defect, so it needs no new requirement in a protocol doc.
+  - A has a precedent in `crates/runner-files/src/program.rs:28`, which `crates/runner-files/src/skills/codex.rs:70` uses. That guard has no reaper thread for a runtime shutdown and no grace signal. A copy must not disarm after a reap, as `crates/runner-files/src/skills/org/fetch.rs:48` does.
+  - C has no unprivileged form on macOS, the platform of the desktop host. Approved runs are refused there, as "The run" of `docs/secrets.md` says.
+- **Action:** fix after merge, apply D, because the leak is rare and D changes no message and no public interface.

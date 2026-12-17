@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use runner_receiver::protocol::codec::Message;
 use runner_receiver::protocol::commands::{BuiltinCommand, Command};
-use runner_receiver::protocol::credentials::{LoginKind, TurnCredential};
+use runner_receiver::protocol::credentials::{GatewayCredential, LoginKind, TurnCredential};
 use runner_receiver::protocol::events::BuiltinEvent;
 use runner_receiver::protocol::handshake::Hello;
 use runner_receiver::protocol::ids::{CommandId, MessageId, ThreadId, ToolId, TurnId};
@@ -55,14 +55,14 @@ pub(super) async fn register(receiver: &Receiver, peer: &Peer, turn: &TurnContex
             id: MessageId::new("message").unwrap(),
             text: "test input".to_owned(),
         },
-        credential: TurnCredential {
+        credential: TurnCredential::Gateway(GatewayCredential {
             gateway_url: "https://example.invalid".to_owned(),
             token: SensitiveString::new("fake-turn-token"),
             login_kind: LoginKind::ApiKey,
             account: None,
             prompt_cache_ttl: None,
             git_credential_url: None,
-        },
+        }),
         attachments: None,
         instructions: None,
         commit_author: None,

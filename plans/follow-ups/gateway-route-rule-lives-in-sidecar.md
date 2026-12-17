@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Effort:** Medium. **Confidence:** High. **Harder later:** Yes.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review findings 940 option D and 1041 option C.
-- **Location:** `crates/runner-sidecar/src/revocation/client.rs:30`, `Client::revocation_url`, the sidecar builder. `crates/runner-cli/src/revoke_turn.rs:12`, `Gateway::revocation_url`, the CLI adapter. `crates/runner-core/src/runtime/prepare.rs:189` to `:194`, the gateway URL check of `Shared::valid_gateway`, which calls `Revoker::revocation_url`. `crates/runner-protocol/src/credentials.rs:71`, `parse_gateway_url`. [Gateway routes](../../docs/credential-sidecar.md#gateway-routes).
+- **Location:** `crates/runner-sidecar/src/revocation/client.rs:30`, `Client::revocation_url`, the sidecar builder. `crates/runner-cli/src/revoke_turn.rs:12`, `Gateway::revocation_url`, the CLI adapter. `crates/runner-core/src/runtime/admission.rs:62` to `:67`, the gateway URL check of `Shared::valid_gateway`, which calls `Revoker::revocation_url`. `crates/runner-protocol/src/credentials.rs:124`, `parse_gateway_url`. [Gateway routes](../../docs/credential-sidecar.md#gateway-routes).
 - **Reason:** Moving the route rule into the protocol requires deciding whether all core embedders must use the binary's model gateway paths.
 
 - **Terms:**
@@ -29,7 +29,7 @@
 - **Previous examples:** Commit `6d719f8` moved common gateway URL parsing into `runner-protocol` for admission, drivers, and sidecar clients. Commit `1c05862` covers refusal through the production builder and CLI.
 - **Related:**
   - `plans/follow-ups/chatgpt-answer-headers-lack-a-test.md`: same section, "Gateway routes" of `docs/credential-sidecar.md`, in different paragraphs. Its option C states the answer headers of the ChatGPT routes there. The fixes do not conflict.
-  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same section, "Gateway routes" of `docs/credential-sidecar.md`, in different paragraphs: option D here edits the route rule at `:131` to `:134`, and its option A edits near the masking rule at `:178` to `:179`. The fixes do not conflict.
+  - `plans/follow-ups/encoded-error-answers-lack-a-requirement.md`: same section, "Gateway routes" of `docs/credential-sidecar.md`, in different paragraphs: option D here edits the route rule at `:134` to `:137`, and its option A edits near the masking rule at `:181` to `:182`. The fixes do not conflict.
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same code, the revocation path of a turn. This item decides where to check the route, and that item covers the timing of the revocation call after the check.
   - `plans/follow-ups/helper-names-can-drift-from-served-commands.md`: a similar cause. The binary applies a rule that the libraries leave to each embedder, and only the binary's tests cover it.
   - `plans/follow-ups/stop-admission-refusal-precedence.md`: same code. Its option D moves the gateway URL check of admission after the Stop signal, and option D here changes what that check requires.

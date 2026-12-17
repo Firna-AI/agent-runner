@@ -3,7 +3,7 @@
 - **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-11-28, from `calummoore/secrets-approved-runs-and-backend-tools-f56z`, finding 4.
-- **Location:** `crates/runner-core/src/runtime/child.rs:188`, `crates/runner-core/src/runtime/child.rs:198`, `crates/runner-core/src/runtime/end.rs:216`.
+- **Location:** `crates/runner-core/src/runtime/child.rs:188`, `crates/runner-core/src/runtime/child.rs:198`, `crates/runner-core/src/runtime/end.rs:176`.
 - **Reason:** Subagent announcements and terminal fallbacks belong to the turn lifecycle code outside the MCP work.
 
 - **Terms:**

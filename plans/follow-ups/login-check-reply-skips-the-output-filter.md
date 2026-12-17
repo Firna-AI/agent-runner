@@ -1,0 +1,58 @@
+# The login check reply skips the output filter
+
+- **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 4 of its review.
+- **Location:** `crates/runner-core/src/runtime/login_check.rs:49` to `:66`, `Engine::login_check`. `crates/runner-core/src/runtime/connection_reply.rs:17`, `Engine::connection_reply`, the send path of each reply. `crates/runner-core/src/runtime/file_commands.rs:210`, `mask_diff`, an example of a reply job that masks its own fields. `crates/runner-core/src/link/session.rs:64`, where `Link::run` reads the agent offers for each connection. `crates/runner-core/src/runtime/hello.rs:69`, `HelloStartup::connection_hello`, which builds each complete `hello`. `crates/runner-core/src/link/negotiation.rs:28`, the `hello` send, and `:185`, the reply send. `crates/runner-core/src/runtime/driver.rs:33`, `MachineLoginDriver`. `crates/runner-protocol/src/machine_login.rs:11`, `MachineLogin`. [The output filter](../../docs/secrets.md#the-output-filter). [The status in `hello`](../../docs/machine-login.md#the-status-in-hello) and [The login check](../../docs/machine-login.md#the-login-check).
+- **Reason:** It is a rare product bug at Low severity, and the recommended option narrows a requirement of `docs/secrets.md` on `origin/main`.
+
+- **Terms:**
+  - **Output filter:** the runner component in `crates/runner-core/src/filter/`. It replaces each exact copy of a masked value with `[redacted]` before the runner saves or sends an event or a reply.
+  - **Login status:** the `machineLogin` object that the runner reads from `claude auth status --json`. It holds `loggedIn`, `authMethod`, `apiProvider`, `email`, and `subscriptionType`.
+  - **`login.check`:** the backend command that makes the runner check the machine login of Claude again. The runner answers with the reply `login.check.result`.
+- **Background:**
+  - "The output filter" of `docs/secrets.md` requires that each event and each reply passes the output filter before the runner saves or sends it.
+  - Each reply job masks its own fields, for example the file reads and the diffs. `Engine::connection_reply` sends the reply that the job gives, with no filter of its own.
+  - The `login.check.result` reply carries the login status, with four optional strings: `authMethod`, `apiProvider`, `email`, and `subscriptionType`.
+  - The `hello` carries the same status in the Claude entry of `agents`. The filter requirement does not name the `hello`.
+  - `Link::run` reads the offers of the driver for each connection, at `crates/runner-core/src/link/session.rs:64`. `HelloStartup::connection_hello` at `crates/runner-core/src/runtime/hello.rs:69` builds the `hello` from them, with no filter.
+  - The `hello` and the reply both read the status through the runtime adapter `MachineLoginDriver`, at `crates/runner-core/src/runtime/driver.rs:33`. The runtime wraps the driver of the host in it once.
+  - On a WebSocket or a Unix socket, each reconnect `hello` sends the same status again, with no filter.
+  - "Accepted risks" of `docs/machine-login.md` says that the status gives the email address of the login to the backend.
+  - Since the user's choice of 2026-12-17, "The output filter" of `docs/secrets.md` says that the filter does not mask the logins of the runner user in a machine turn. "Accepted risks" of `docs/machine-login.md` records that risk. The filter still masks a value equal to such a login when a registered source gives it, such as an MCP `env` value of a `turn`.
+- **Problem:** `Engine::login_check` sends the reply through `Engine::connection_reply`, and neither passes the status strings through the output filter. The other reply jobs mask their own fields before they send. So a status string that equals a masked value goes out in clear text. An example is an MCP `env` value that holds the runner user's email address.
+- **Impact if no action:** The reply breaks the filter requirement for one reply type. The chance that a status string equals a masked value is small.
+- **Root question:** Must the login status pass the output filter in each message that carries it, the `hello` and `login.check.result`?
+- **Options:**
+  - **A.** Pass each status string of the reply through the output filter before the runner sends it. Risk: an email that equals a masked value shows as `[redacted]` in the reply but in clear text in the `hello`. Effort: Small.
+  - **B.** Narrow the requirement in "The output filter" of `docs/secrets.md`. The login status that the runner reads from the agent program then passes no filter, as in the `hello`. Cost: the filter requirement gets an exception for the login status. Effort: Small.
+  - **C.** Change nothing. Risk: the reply keeps breaking the filter requirement of `docs/secrets.md`. Effort: Small.
+  - **D.** Pass each status string through the filter in the `hello` and in the reply. Record the rule in `docs/machine-login.md`. It drops the assumption that the `hello` passes no filter. Cost: the first `hello` comes before most masked values exist, so a later message can still differ from it. An email that equals an MCP value then shows as `[redacted]` in the login line. D is Small when built once in `MachineLoginDriver`. If D does not use the adapter, the `hello` mask goes in `HelloStartup::connection_hello`. Effort: Small.
+  - **E.** Give the reply channel a masked reply type that only one mask function makes. The function has an arm for each reply type, and `Engine::connection_reply` calls it before each send. A new reply type then cannot skip the choice. It drops the assumption, which the code holds, that each reply job masks its own fields. Cost: the file replies keep their own masks for paths and diffs, so their arms only pass them on. Effort: Medium.
+  - **F.** Extend E to every message that the runner sends. One mask function matches each outgoing message type: the `hello`, each reply, and the stop and budget messages. Events pass on, because the runner masks them before it saves them. Each arm destructures its type with no rest pattern. It drops the assumption that only replies need one mask step. Cost: it changes the `hello` send at `crates/runner-core/src/link/negotiation.rs:28` and the reply send at `:185`. If F does not use the adapter, the `hello` mask goes in `HelloStartup::connection_hello`. The file replies keep their own masks for display paths. Effort: Medium.
+- **Left out:**
+  - Leaving the account strings out of the reply fails the goal. The login line of the desktop host shows the email and the subscription. It also breaks the design of the desktop local mode that the user set on 2026-12-16. That design adds the status check, and its login line names the email and the subscription.
+  - A mask against tokens only. B gives the same protection with less work, because no token can reach the status. The status check clears its environment and drops each `AGENT_RUNNER_` variable. The runner token comes from `connection.token_file`, and turn tokens go only to gateway turns.
+  - Dropping a status string that the filter would change breaks the requirement of "The output filter" in `docs/secrets.md`. It also breaks the rule of "The status in `hello`" in `docs/machine-login.md` that each string is the text that the program gives.
+- **Wider fix:** F. E leaves the `hello` outside the mask step. E and F prevent the class only when each arm destructures its type with no rest pattern.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: the same file, `crates/runner-core/src/runtime/file_commands.rs`. Option E here moves the masks of the file replies into one mask function. That item rewrites the masks of the file diff reply. The later of the two branches moves the mask of the other.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `crates/runner-core/src/runtime/login_check.rs`. Its option D changes what `login.check.result` carries after a force stop. Options A and D here filter the same reply, so one branch can hold both changes.
+  - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same doc. Its options add values to "The output filter" of `docs/secrets.md`, which option B here narrows. One doc edit can hold both answers.
+  - `plans/follow-ups/dropped-connection-cancels-login-check.md`: the same code, `Engine::login_check` and `Engine::connection_reply`. Option A here filters the status strings where the reply is built, so it fits each option of that item. Under option B of that item, a worker sends the reply, so E here must also cover the worker. Under option E of that item, one change of `connection_reply` can hold both fixes.
+  - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same doc rule. Its options C and E add a rule to a bullet of "The status in `hello`". That bullet says "Each string is the text that the program gives". Each option here that masks the status changes that sentence. One doc edit can hold both.
+  - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same doc section. Its option C moves the machine-turn line of "The output filter" to "Accepted risks" of `docs/secrets.md`. Option B here narrows the same section, so one doc edit can hold both.
+  - `plans/follow-ups/masked-value-list-omits-two-sources.md`: the same doc section. Its option A adds two values to the list of "The output filter", which option B here narrows. One doc edit can hold both.
+  - `plans/follow-ups/state-file-rule-names-credential-kinds.md`: the same doc section. Option A of that item links "The output filter" of `docs/secrets.md` for the masked values, and B here narrows that section. The two edits fit, because that option names no masked value.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Options B and D here record a rule in `docs/machine-login.md`, which has 250 lines, the length target. One more line puts it over the target, as that item says.
+- **Recommendation:** B. The runner sends the status on purpose, also in the unfiltered `hello`, so a filter on the reply can only hide account data. F best protects the codebase. Reasons and parts:
+  - No status field holds a secret by design.
+  - Under A, an email that is also an MCP value shows as `[redacted]` in the reply but in clear in the `hello`.
+  - On a WebSocket or a Unix socket, each reconnect `hello` sends the same value with no filter.
+  - B needs the exception and its reason in "The output filter" of `docs/secrets.md`.
+  - B needs the rule in `docs/machine-login.md`. It keeps the sentence "Each string is the text that the program gives" of "The status in `hello`".
+  - B needs a scenario test where a status email that equals a masked MCP value reaches the reply unchanged.
+  - If the user keeps the filter rule, D removes the impact. D is Small when built once in `MachineLoginDriver`.
+  - Each option that masks the status also changes that sentence of "The status in `hello`".
+- **Action:** decide after merge, because the recommended option B narrows the output filter requirement in `docs/secrets.md`, which is on `origin/main`.

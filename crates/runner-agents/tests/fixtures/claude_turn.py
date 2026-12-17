@@ -12,6 +12,19 @@ if sys.argv[1:] == ["--version"]:
     sys.exit(0)
 
 args = sys.argv[1:]
+
+
+def option(flag):
+    return args[args.index(flag) + 1] if flag in args else None
+
+
+resume = option("--resume")
+sources = option("--setting-sources")
+pathlib.Path("launch-options").write_text(json.dumps([resume, sources]))
+pathlib.Path("claude-config-dir").write_text(os.environ.get("CLAUDE_CONFIG_DIR", ""))
+assert resume == "saved-claude-session"
+assert sources == "project"
+
 for key in ("--input-format", "--output-format"):
     assert args[args.index(key) + 1] == "stream-json"
 assert args[args.index("--model") + 1] == "model-test"

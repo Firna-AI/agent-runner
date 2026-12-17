@@ -3,7 +3,7 @@
 - **Severity:** High. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, during the check of review finding 937.
-- **Location:** `crates/runner-core/src/runtime/engine.rs:72`, `crates/runner-core/src/runtime/priority.rs:177`, `crates/runner-core/src/runtime/prepare.rs:215`, [Turns](../../docs/turns-and-agents.md#turns).
+- **Location:** `crates/runner-core/src/runtime/engine.rs:72`, `crates/runner-core/src/runtime/priority.rs:221`, `crates/runner-core/src/runtime/prepare.rs:142`, [Turns](../../docs/turns-and-agents.md#turns).
 - **Reason:** The drop predates the reviewed changes, and ending every received turn extends shutdown to commands that have yet to reach durable admission.
 
 - **Terms:**
@@ -25,5 +25,6 @@
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md` covers revocation before a terminal event. Options D and E would make the same call while ending pending turns.
   - `plans/follow-ups/stop-cancel-waits-for-store.md` also proposes a change to the Stop admission contract. Its early-send option and E both affect when a pending turn can end.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `### Stop admission` of `docs/protocol.md` to a new page, and option E here changes that rule, so the later of the two branches updates the other.
+  - `plans/follow-ups/follow-up-kinds-can-contradict-actions.md`: work on this file. Its option A sets the **Kind** here to Needs decision, because the **Action** here is `ask the user`, and it adds the source to the **Added** line here.
 - **Recommendation:** D. It uses the existing turn tracker and finalization path for graceful exits. C would also cover crashes and needs a decision on when to commit admission.
 - **Action:** ask the user, because D would give a stopped end to turns received before the shutdown requirement currently applies to them.

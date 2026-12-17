@@ -64,7 +64,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `streamId` | string | The stream of the state file. |
 | `processStartId` | string | A new random ID at each start of the runner process. Reconnects keep it. |
 | `release` | object | The `version`, `target`, and `features` of the running build. |
-| `agents` | array | Each usable agent, with `agent`, the program `version`, and its `loginKinds`. |
+| `agents` | array | Each usable agent, with `agent`, the program `version`, its `loginKinds`, and an optional [`machineLogin`](machine-login.md#the-status-in-hello). `loginKinds` is empty for an agent that only machine turns can use, as [Claude versions](machine-login.md#claude-versions) says. |
 | `roots` | array | The ID of each root. The repository comes first. |
 | `capabilities` | array | The capabilities that the runner offers. |
 | `extensions` | array | The extension names that the runner offers. |
@@ -124,6 +124,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | --- | --- | --- |
 | `attachments` | `files.attachments_dir` set, or `files.context_folder` on | `attachment.put` |
 | `contextFolder` | `files.context_folder` | Context folder entries in the tree report |
+| `machineLogin` | `agents.machine_login` | [`login.check`](machine-login.md#the-login-check) |
 | `ports` | `ports.enabled`, on Linux | `ports.updated` |
 | `skills` | `skills.enabled` | `skills.updated`, `skill.read`, and the Codex skill input |
 | `update` | `update.enabled`, on Linux | `update.check` |
@@ -206,9 +207,9 @@ The runner sends each event in an envelope:
 - After either rotation, the runner saves the new stream and closes the
   connection. A runner that dials its backend connects again with a fresh
   `hello`. A [stdio runner](#transports) exits for the host to restart it.
-- File results and skill reads are replies outside the outbox. A reply
-  goes only on the connection of its request. A lost reply is not sent
-  again.
+- File results, skill reads, and login check results are replies outside
+  the outbox. A reply goes only on the connection of its request. A lost
+  reply is not sent again.
 
 ## Refusals
 
@@ -248,12 +249,14 @@ is confirmed. The backend owns retries after it stores the end, as
 | `tool.result` | See [Backend tools](secrets.md#backend-tools) | Answers a backend tool call. |
 | `update.check` | None | Checks the feed now, as [Checks](updates.md#checks) says. |
 | `skill.read` | See [Skills](optional-reports.md#skills) | Reads one skill. Capability `skills`. |
+| `login.check` | See [The login check](machine-login.md#the-login-check) | Checks the machine login again. Capability `machineLogin`. |
 
 - [Turns and agents](turns-and-agents.md) gives the fields and the effect
   of `turn`, `message`, `interrupt`, `stop`, `settings`, and `notice`.
 - `credential` is [the turn credential](credential-sidecar.md#the-turn-credential):
-  the gateway URL and the turn token of the agent. No command carries a
-  real login.
+  the gateway URL and the turn token of the agent, or only the `machine`
+  login kind of a [machine turn](machine-login.md#the-machine-turn). No
+  command carries a real login.
 - Commands of one thread take effect in the order of arrival. Commands of
   different threads do not wait for each other. A Stop that signals a
   pending or running turn waits for no earlier command.

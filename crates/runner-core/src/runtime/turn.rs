@@ -72,9 +72,9 @@ impl TurnWorker {
             self.request.tools.clone(),
             self.request
                 .credential
-                .git_credential_url
-                .as_ref()
-                .map(|_| self.request.credential.clone()),
+                .gateway()
+                .filter(|credential| credential.git_credential_url.is_some())
+                .cloned(),
             self.stop.clone(),
             filter,
         )?;

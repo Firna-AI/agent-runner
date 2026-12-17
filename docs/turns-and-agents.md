@@ -81,9 +81,11 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   `turn` whose agent is not the agent of its thread fails with
   `agent_mismatch`.
 - A `turn` for an agent or a login kind that the `hello` did not offer
-  fails with `agent_unavailable`.
-- A `turn` with an invalid `gatewayUrl` or `gitCredentialUrl` fails with
-  `invalid_command` before any agent receives the token. See
+  fails with `agent_unavailable`. A machine turn follows
+  [Admission](machine-login.md#admission), and can fail with `no_login`.
+- A `turn` of a gateway login kind with an invalid `gatewayUrl` or
+  `gitCredentialUrl` fails with `invalid_command` before any agent
+  receives the token. See
   [The turn credential](credential-sidecar.md#the-turn-credential).
 - The runner sends the end of a turn only after each agent process of the
   turn has exited.
@@ -141,8 +143,10 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   agent programs. The runner program does not bundle them. A release can
   carry them as parts, as [Releases](updates.md#releases) says.
 - Each release names the version range of each agent program that it
-  supports. The `hello` offers only an agent whose program exists and is
-  in range.
+  supports. The `hello` offers an agent whose program exists and is in
+  range. For machine turns only, Claude also accepts other versions at or
+  above it, as [Claude versions](machine-login.md#claude-versions) says.
+  A turn of a gateway login kind still needs a version in range.
 - Both agents run with no approval prompts and with the rights of the
   runner user.
 - Each turn starts its own agent process, and the end of the turn closes
@@ -198,6 +202,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 - `agents.env_file` names an optional env file, with no default. The
   runner applies the same filter and passes the remaining assignments to
   each agent process.
+- A machine turn keeps the variables that this filter drops, except the
+  prefix `AGENT_RUNNER_` and `CLAUDECODE`. It gets no agent home, as
+  [Environment and login](machine-login.md#environment-and-login) says.
 - No agent environment holds a turn token, a gateway URL, the runner
   token, or a secret value.
 
@@ -236,6 +243,9 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   provider, the runner forks it on the current provider. Later turns then
   resume the fork. Reason: Codex refuses a resume across providers.
 - A refused fork fails the turn with `resume_failed`.
+- A Claude thread that changes between the machine kind and a gateway
+  login kind fails its resume with `resume_failed`, as
+  [Conversations](machine-login.md#conversations) says.
 
 ### Background work of Claude
 

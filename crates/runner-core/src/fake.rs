@@ -27,6 +27,7 @@ impl AgentDriver for FakeDriver {
                 agent,
                 version: "fake".to_owned(),
                 login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+                machine_login: None,
             })
             .collect()
     }
@@ -38,7 +39,7 @@ impl AgentDriver for FakeDriver {
                 || format!("fake-{}", request.turn.thread_id.as_str()),
                 |saved| saved.reference,
             ),
-            login_kind: request.credential.login_kind,
+            login_kind: request.credential.login_kind(),
         };
         session
             .state

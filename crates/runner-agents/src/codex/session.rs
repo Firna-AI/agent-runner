@@ -221,7 +221,7 @@ impl Provider for Codex {
         self.events.root.thread = reference.clone();
         output.send(AgentEvent::Conversation(Conversation {
             reference,
-            login_kind: self.setup.login.kind(),
+            login_kind: self.setup.login.kind().into(),
         }));
         let initial = self.initial.take().ok_or(AgentError::Failed)?;
         self.input(&mut rpc, None, initial, output).await?;

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use runner_protocol::codec::Message;
 use runner_protocol::command_budget::CommandClass;
 use runner_protocol::commands::{BuiltinCommand, Command};
+use runner_protocol::credentials::TurnLoginKind;
 use runner_protocol::ids::{CommandId, ThreadId, TurnId};
 use runner_protocol::json::repair_lone_surrogates;
 use runner_protocol::sensitive::SensitiveString;
@@ -66,6 +67,12 @@ struct Credential {
 #[serde(rename_all = "camelCase")]
 struct GatewayHint {
     gateway_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginHint {
+    login_kind: TurnLoginKind,
 }
 
 impl IncomingCommand {
@@ -136,7 +143,11 @@ impl IncomingCommand {
         let guards = shared.journal.pin_guards(keys)?;
         let pending_stop = if let Some(turn) = pending_turn {
             let turn_pin = guards.first().cloned().ok_or(Error::Task)?;
-            Some(shared.commands.track_pending(turn, turn_pin)?)
+            Some(
+                shared
+                    .commands
+                    .track_pending(turn, negotiated.offers.clone(), turn_pin)?,
+            )
         } else {
             None
         };
@@ -222,7 +233,10 @@ fn malformed(frame: &Frame) -> Option<MalformedTurn> {
     if hints.kind != "turn" {
         return None;
     }
-    let credential = hints.credential.map(RawValue::get);
+    let credential = hints.credential.map(RawValue::get).filter(|raw| {
+        !serde_json::from_str::<LoginHint>(raw)
+            .is_ok_and(|hint| hint.login_kind == TurnLoginKind::Machine)
+    });
     Some(MalformedTurn {
         turn: TurnContext {
             thread_id: hints.thread_id,
@@ -262,5 +276,6 @@ pub(crate) fn command_id(command: &Command) -> &CommandId {
         BuiltinCommand::SecretDeny(command) => &command.command_id,
         BuiltinCommand::ToolResult(command) => &command.command_id,
         BuiltinCommand::SkillRead(command) => &command.command_id,
+        BuiltinCommand::LoginCheck(command) => &command.command_id,
     }
 }

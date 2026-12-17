@@ -20,8 +20,8 @@ that needs other services composes
 ## What This Crate Does
 
 `agent-runner run --config <file>` reads the runner's TOML settings and
-connects to the backend with the configured transport. The runner offers
-each configured agent program whose version matches a supported pin.
+connects to the backend with the configured transport. It offers each
+agent program at its pin, and a Claude at or above it for machine turns.
 See [runner-agents](../runner-agents/README.md) for paths and versions.
 Stdio hosts handle stream rotation using the restart code in the
 [transport protocol](../../docs/protocol.md#transports).
@@ -51,9 +51,11 @@ The library runs the same runner in a host program.
 it through the `runner_core::Runner` trait with a shutdown future. When
 it runs, it checks the settings, opens the state file, and discovers the
 agent programs. It adds the file and stats reports, the sidecar Git
-credential client, and the turn revoker. It warns through `tracing` when
-GitHub or provider login variables are set in the runner environment or
-`agents.env_file`. A host collects the warning with its own subscriber.
+credential client, and the turn revoker. With `agents.machine_login`
+off, it warns through `tracing` when GitHub or provider login variables
+are set in the runner environment or `agents.env_file`. With the setting
+on, it skips the warning, because a machine turn uses those variables.
+A host collects the warning with its own subscriber.
 The binary writes its warnings to standard error.
 
 The connector of the host opens each connection, so the library ignores
@@ -111,6 +113,10 @@ path = "/absolute/path/to/repository"
 Set `connection.transport` to `websocket` with `url` and `token_file`, or
 to `unix` with `socket`, to use a listening backend. `websocket` is the
 default transport.
+
+Add `machine_login = true` under `[agents]` to let Claude turns use the
+own `claude` login of the machine. The setting is off by default. See
+[Machine login](../../docs/machine-login.md).
 
 ### Embed the runner
 
@@ -225,9 +231,10 @@ after a stop. When the host ignores `SIGCHLD`, the version probe of an
 agent program can fail, so the runner does not offer that agent. An
 approved secret run can fail for the same reason.
 
-The runner offers an agent only when its program has the pinned version.
-`runner_agents::CLAUDE_VERSION` and `runner_agents::CODEX_VERSION` give
-the pins, so a host can log them.
+The runner offers an agent when its program has the pinned version. With
+`agents.machine_login` on, it also offers another Claude version at or
+above the pin, for machine turns only. `runner_agents::CLAUDE_VERSION`
+and `runner_agents::CODEX_VERSION` give the pins, so a host can log them.
 
 Each agent process starts the helpers with the host's executable and the
 helper arguments. The hidden subcommand calls the two helper functions
@@ -327,3 +334,4 @@ cargo test --locked -p runner-cli
 - [Workspace command reference](../../README.md#commands)
 - [Secrets](../../docs/secrets.md)
 - [Credential sidecar](../../docs/credential-sidecar.md#github-credentials)
+- [Machine login](../../docs/machine-login.md)

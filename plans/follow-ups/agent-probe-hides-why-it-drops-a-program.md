@@ -3,28 +3,33 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-05, from branch `calummoore/mokly-connect-207-a-agent-runner-force-kkh6`, review round 1, a problem outside the scope from the checks of findings 381 and 383.
-- **Location:** `crates/runner-agents/src/program.rs:21`, `Program::probe`, which drops a program with no log at `:22`, `:35`, `:36`, `:37`, and `:42`. `crates/runner-agents/src/driver.rs:39` to `:50`, where `Driver::discover` probes the Claude and the Codex program. `docs/protocol.md:67`, the `agents` field of `hello`, which option B changes.
+- **Location:** `crates/runner-agents/src/program.rs:36`, `Program::probe`, which drops a program with no log at `:42`, `:55`, `:56`, `:57`, `:61`, `:62`, and `:65`. `crates/runner-agents/src/program.rs:88` to `:100`, the version rule. `crates/runner-agents/src/driver.rs:49` to `:62`, where `Driver::discover` probes the Claude and the Codex program. `docs/protocol.md:67`, the `agents` field of `hello`, which option B changes.
 - **Reason:** The probe is the same on `origin/main`, so the problem is outside the change of the branch that found it.
 
 - **Terms:**
   - **Probe:** `Program::probe`, which runs a configured agent program with `--version` before the runner offers its agent in `hello`.
   - **Offer:** an entry of the `agents` field of `hello`, which names an agent that the runner can start.
   - **`SIGCHLD`:** the Unix signal for an exited child, whose setting `SIG_IGN` makes the kernel reap each exited child at once.
+  - **Pin:** the one version of an agent program that a runner release supports: `CLAUDE_VERSION`, 2.1.318, and `CODEX_VERSION`, 0.170.0, at `crates/runner-agents/src/driver.rs:20` and `:23`.
+  - **Machine turn:** a Claude turn of the login kind `machine`, which runs with the own login of the runner user and no gateway.
 - **Background:**
   - At startup, `Driver::discover` probes the program of each agent that the settings `agents.claude.path` and `agents.codex.path` name.
-  - The probe makes the path canonical, and it runs the program with `--version` under a limit of 5 seconds. Then it compares the version with the pin of the driver.
-  - `.output()` at `crates/runner-agents/src/program.rs:32` starts the program and waits for its exit.
+  - The probe makes the path canonical, and it runs the program with `--version` under a limit of 5 seconds. Then it applies the version rule, at `crates/runner-agents/src/program.rs:88` to `:100`.
+  - The version rule: the exact pin of the driver gives an offer with the login kinds `token` and `api-key`. For Claude with the setting `agents.machine_login` on, another semantic version at or above the pin in precedence gives an offer with an empty list of gateway login kinds, `loginKinds`, for machine turns only. Precedence ignores build metadata, so `2.1.318+local` gets that offer too. Each other version gives no offer. The user chose this rule on 2026-12-17. "Claude versions" of `docs/machine-login.md` states the rule.
+  - `.output()` at `crates/runner-agents/src/program.rs:52` starts the program and waits for its exit.
   - The probe returns `None` with no log at each of these lines of `program.rs`:
-    - `:22`, an omitted path, which disables the agent on purpose, as the `runner-agents` README says, or a path that cannot be made canonical.
-    - `:35`, the timeout.
-    - `:36`, a spawn or wait error.
-    - `:37`, output that is not UTF-8.
-    - `:42`, a failed exit status or a wrong version.
+    - `:42`, an omitted path, which disables the agent on purpose, as the `runner-agents` README says, or a path that cannot be made canonical.
+    - `:55`, the timeout.
+    - `:56`, a spawn or wait error.
+    - `:57`, output that is not UTF-8.
+    - `:61`, no version text: no first word in the output of Claude, or no `codex-cli ` prefix in the output of Codex, at `:59` and `:60`.
+    - `:62`, a failed exit status.
+    - `:65`, a version that the version rule refuses.
   - `program.rs` logs nothing, and the driver leaves the agent out of `hello`. A `turn` for that agent fails with `agent_unavailable`, as `docs/turns-and-agents.md:83` to `:84` says.
   - On 2026-12-06 Cal chose a host rule, which "Agent programs and processes" of `docs/turns-and-agents.md` now states: a host program that embeds the runner keeps each child of the runner waitable. It does not ignore `SIGCHLD` or set `SA_NOCLDWAIT`. A host that breaks the rule can make the probe fail with no log, which hides that host setting.
   - On Linux, Tokio 1.54.1, the locked version, waits for each child through a pidfd. So the wait of the probe fails when the host ignores `SIGCHLD`. On macOS, and on Linux when the pidfd call fails, Tokio installs its own `SIGCHLD` handler at the first child that it starts. That handler replaces an ignored setting, so the probe can succeed there. These facts come from a read of the source of Tokio and of `signal-hook-registry` 1.4.8, not from a run.
 - **Problem:** A user sees no offer for a configured program and no cause. With `SIGCHLD` ignored, a force stop test failed with `Unavailable`, because the wait of the probe failed and the driver offered no agent. The discovery flakes of `plans/follow-ups/codex-fixture-discovery-flakes.md` show only as `Unavailable` or `left: []` for the same reason.
-- **Impact if no action:** A user or a host must guess why an agent is missing: a wrong path, a wrong version, a slow program, or a host setting. Each flaky discovery in the tests also hides its cause.
+- **Impact if no action:** A user or a host must guess why an agent is missing: a wrong path, a refused version, a slow program, or a host setting. A refused version is a version other than the pin. For Claude with the machine login on, another semantic version at or above the pin is not refused. Each flaky discovery in the tests also hides its cause.
 - **Root question:** How does a user or a host learn why the runner does not offer a configured agent program?
 - **Options:**
   - **A.** Warn through `tracing` for each dropped program. The warning names the agent, the path, and the cause, and it holds no secret value. An omitted path gives no warning, because it disables the agent on purpose. One way is a probe that returns its cause as an error, which `Driver::discover` logs in one place. Effort: Small.
@@ -40,5 +45,11 @@
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: same code. Its failures show only as a missing offer, and option A here puts their cause in the log.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`, which **Background** here cites, to a new page. The later of the two branches updates the references of the other.
   - `plans/follow-ups/library-signal-function-changes-process-handling.md`: a similar cause. Its **Background** gives the same Tokio facts on `SIGCHLD`: on macOS, Tokio installs its own `SIGCHLD` handler at its first child. The fixes do not conflict.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `Program::probe`. Its option F registers the probe under the force stop handle. Option A here returns the cause of each drop from the same function.
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code, `Program::probe`. Option D of that item changes how the probe starts. Option A here returns the cause of each drop from the same function. The fixes do not conflict.
+  - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code, `Program::probe`. Option B of that item adds a new cause for a dropped program: an answer over the limit. A here must log that cause too.
+  - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same code, `Program::probe`. Its options A and B probe again before a start. Option A here must log the cause of a refusal there too.
+  - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code, `Program::probe` and the version rule at `crates/runner-agents/src/program.rs:88` to `:100`. Its option C splits the probe into two entry points. Option A here must then log the cause of each drop from both.
+  - `plans/follow-ups/exact-rule-lacks-a-pin-build-case.md`: the same code, the version rule at `crates/runner-agents/src/program.rs:88` to `:100`. Its options add tests of that rule and change no product code, so neither item changes the work of the other.
 - **Recommendation:** A. It puts the cause of each drop in the log with no change of a requirement or a frame message.
 - **Action:** fix after merge, apply A, because the problem is outside the scope of its branch, and a warning changes no requirement and adds no rejection.

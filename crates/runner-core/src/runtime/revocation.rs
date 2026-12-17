@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use runner_protocol::credentials::TurnCredential;
+use runner_protocol::credentials::{GatewayCredential, TurnCredential};
 use runner_protocol::ids::{ThreadId, TurnId};
 use runner_protocol::sensitive::SensitiveString;
 use runner_protocol::turn_events::TurnContext;
@@ -16,12 +16,16 @@ use super::Shared;
 
 pub(super) type Bearer<'a> = (&'a str, &'a SensitiveString);
 
-pub(super) fn bearer(credential: &TurnCredential) -> Bearer<'_> {
+pub(super) fn bearer(credential: &TurnCredential) -> Option<Bearer<'_>> {
+    credential.gateway().map(gateway_bearer)
+}
+
+fn gateway_bearer(credential: &GatewayCredential) -> Bearer<'_> {
     (&credential.gateway_url, &credential.token)
 }
 
 #[derive(Default)]
-pub(super) struct TurnCredentials(Mutex<BTreeMap<(ThreadId, TurnId), TurnCredential>>);
+pub(super) struct TurnCredentials(Mutex<BTreeMap<(ThreadId, TurnId), GatewayCredential>>);
 
 impl Shared {
     pub(super) async fn remember_credential(
@@ -29,7 +33,9 @@ impl Shared {
         turn: &TurnContext,
         credential: &TurnCredential,
     ) {
-        if self.services.turn_revoker.is_some() {
+        if self.services.turn_revoker.is_some()
+            && let Some(credential) = credential.gateway()
+        {
             self.turn_credentials.0.lock().await.insert(
                 (turn.thread_id.clone(), turn.turn_id.clone()),
                 credential.clone(),
@@ -45,7 +51,7 @@ impl Shared {
             .await
             .remove(&(turn.thread_id.clone(), turn.turn_id.clone()));
         if let Some(credential) = credential.as_ref() {
-            self.revoke_bearer(bearer(credential)).await;
+            self.revoke_bearer(gateway_bearer(credential)).await;
         }
     }
 

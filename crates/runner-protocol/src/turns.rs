@@ -166,7 +166,7 @@ pub struct TurnCommand {
     pub choice: AgentChoice,
     /// The turn's first message.
     pub message: UserMessage,
-    /// The gateway credential for the agent.
+    /// The turn credential for the agent.
     pub credential: TurnCredential,
     /// Complete attached files, in order.
     #[serde(default, skip_serializing_if = "Option::is_none")]

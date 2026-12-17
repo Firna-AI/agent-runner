@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use runner_core::protocol::commands::{BuiltinCommand, Command, CommandIdentity};
-use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::credentials::{LoginKind, TurnLoginKind};
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::ids::CommandId;
 use runner_core::protocol::turn_events::TurnEndState;
@@ -13,7 +13,9 @@ use runner_core::{
 };
 use runner_receiver::{Error, MemoryStore, Receiver};
 
-use crate::support::{Call, Host, ScriptedDriver, bounded, control, event, ready, send, turn};
+use crate::support::{
+    Call, Host, ScriptedDriver, bounded, control, event, gateway_mut, ready, send, turn,
+};
 
 #[tokio::test]
 async fn stop_cancels_a_pending_start_and_tombstones_an_unknown_turn() {
@@ -100,7 +102,7 @@ async fn a_restart_stops_unfinished_turns_without_starting_them_and_resumes_the_
     );
     agent.event(AgentEvent::Conversation(Conversation {
         reference: "saved-conversation".to_owned(),
-        login_kind: LoginKind::ApiKey,
+        login_kind: TurnLoginKind::ApiKey,
     }));
     agent.event(AgentEvent::Output(ReplyOutput::Thinking));
     assert!(matches!(
@@ -147,7 +149,7 @@ async fn a_restart_stops_unfinished_turns_without_starting_them_and_resumes_the_
     assert_ended(&backend, BuiltinCommand::Turn(Box::new(pending))).await;
     let mut second = turn("thread", "second");
     second.instructions = Some("Substitute instructions".to_owned());
-    second.credential.login_kind = LoginKind::Token;
+    gateway_mut(&mut second).login_kind = LoginKind::Token;
     send(&backend, BuiltinCommand::Turn(Box::new(second.clone()))).await;
     let start = bounded(starts.recv()).await.unwrap();
     assert_eq!(start.request.turn.turn_id, second.turn_id);
@@ -161,7 +163,7 @@ async fn a_restart_stops_unfinished_turns_without_starting_them_and_resumes_the_
     );
     assert_eq!(
         start.request.conversation.as_ref().unwrap().login_kind,
-        LoginKind::ApiKey
+        TurnLoginKind::ApiKey
     );
     start.fail(AgentError::ResumeFailed);
     assert!(

@@ -1,19 +1,19 @@
 //! Environment and MCP settings for the child programs.
 
-use std::collections::BTreeMap;
+mod mcp;
+
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
 
 use runner_core::git_credentials::GitCredentialConfig;
-use runner_core::protocol::sensitive::SensitiveString;
-use runner_core::protocol::turns::McpServer;
 use runner_core::{AgentError, AgentSettings, AgentStart, RunnerMcp};
-use serde::Deserialize;
-use serde_json::Value;
 use tokio::{fs, process::Command};
 
-use crate::Driver;
+use crate::{Driver, machine_login};
+
+pub(crate) use self::mcp::servers;
 
 const AUTHOR: [(&str, &str); 2] = [
     ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL"),
@@ -56,6 +56,10 @@ fn login_name(name: &str) -> bool {
 }
 
 pub(crate) fn inherit(command: &mut Command) {
+    inherit_matching(command, allowed);
+}
+
+fn inherit_matching(command: &mut Command, allowed: fn(&OsStr) -> bool) {
     command
         .env_clear()
         .envs(env::vars_os().filter(|(name, _)| allowed(name)));
@@ -83,11 +87,12 @@ pub(crate) async fn configure(
     command: &mut Command,
     request: &AgentStart,
 ) -> Result<(), AgentError> {
-    inherit(command);
-    if let Some(path) = &request.settings.env_file {
-        let source = fs::read_to_string(path).await.or(Err(AgentError::Failed))?;
-        command.envs(file_environment(&source));
-    }
+    let allowed = if request.credential.gateway().is_none() {
+        machine_login::allowed
+    } else {
+        allowed
+    };
+    configure_variables(command, request.settings.env_file.as_deref(), allowed).await?;
     if let Some(author) = request
         .commit_author
         .as_ref()
@@ -103,8 +108,25 @@ pub(crate) async fn configure(
     Ok(())
 }
 
-fn file_environment(source: &str) -> impl Iterator<Item = (&str, &str)> {
-    assignments(source).filter(|(key, _)| allowed(OsStr::new(key)))
+/// Load inherited and file variables with the same name filter.
+pub(crate) async fn configure_variables(
+    command: &mut Command,
+    env_file: Option<&Path>,
+    allowed: fn(&OsStr) -> bool,
+) -> Result<(), AgentError> {
+    inherit_matching(command, allowed);
+    if let Some(path) = env_file {
+        let source = fs::read_to_string(path).await.or(Err(AgentError::Failed))?;
+        command.envs(file_environment(&source, allowed));
+    }
+    Ok(())
+}
+
+fn file_environment(
+    source: &str,
+    allowed: fn(&OsStr) -> bool,
+) -> impl Iterator<Item = (&str, &str)> {
+    assignments(source).filter(move |(key, _)| allowed(OsStr::new(key)))
 }
 
 fn assignments(source: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -190,58 +212,6 @@ fn assignment(line: &str) -> Option<(&str, &str)> {
     Some((name, unquoted.unwrap_or(value)))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct McpFile {
-    mcp_servers: BTreeMap<String, Value>,
-}
-
-pub(crate) async fn servers(
-    settings: &AgentSettings,
-    turn: BTreeMap<String, McpServer>,
-    runner: &RunnerMcp,
-) -> Result<BTreeMap<String, McpServer>, AgentError> {
-    let mut entries = BTreeMap::new();
-    if !settings.mcp_entries.is_empty() {
-        let file = match &settings.mcp_file {
-            Some(path) => fs::read(path)
-                .await
-                .ok()
-                .and_then(|data| serde_json::from_slice::<McpFile>(&data).ok()),
-            None => None,
-        };
-        for name in &settings.mcp_entries {
-            let entry = file.as_ref().and_then(|file| file.mcp_servers.get(name));
-            if let Some(server) = entry.and_then(read_mcp) {
-                entries.insert(name.clone(), server);
-            } else {
-                tracing::warn!(
-                    "[runner-agents/environment] a configured MCP entry is missing or invalid"
-                );
-            }
-        }
-    }
-    entries.extend(turn);
-    if entries.remove(RunnerMcp::NAME).is_some() {
-        tracing::warn!("[runner-agents/environment] the runner MCP server name is reserved");
-    }
-    let command = runner.command().to_str().ok_or(AgentError::Failed)?;
-    entries.insert(
-        RunnerMcp::NAME.to_owned(),
-        McpServer::Stdio {
-            command: command.to_owned(),
-            args: runner
-                .args()
-                .iter()
-                .cloned()
-                .map(SensitiveString::new)
-                .collect(),
-            env: runner.env(),
-        },
-    );
-    Ok(entries)
-}
-
 pub(crate) fn record_agent_environment(
     command: &mut Command,
     runner: &RunnerMcp,
@@ -255,30 +225,6 @@ pub(crate) fn record_agent_environment(
         .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value.to_owned())))
         .collect();
     runner.set_agent_environment(environment)
-}
-
-fn read_mcp(entry: &Value) -> Option<McpServer> {
-    let mut entry = entry.as_object()?.clone();
-    if entry
-        .get("type")
-        .and_then(Value::as_str)
-        .is_some_and(|kind| !matches!(kind, "stdio" | "http"))
-    {
-        return None;
-    }
-    if entry.contains_key("command") {
-        entry
-            .entry("args")
-            .or_insert_with(|| Value::Array(Vec::new()));
-        entry
-            .entry("env")
-            .or_insert_with(|| Value::Object(Default::default()));
-    } else if entry.contains_key("url") {
-        entry
-            .entry("headers")
-            .or_insert_with(|| Value::Object(Default::default()));
-    }
-    serde_json::from_value(Value::Object(entry)).ok()
 }
 
 #[cfg(test)]

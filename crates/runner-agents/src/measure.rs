@@ -16,7 +16,7 @@ use tokio::process::Command;
 use crate::agent_processes::AgentProcesses;
 use crate::driver::{CLAUDE_VERSION, CODEX_VERSION};
 use crate::opening::Opening;
-use crate::program::Program;
+use crate::program::{Program, Versions};
 use crate::storage::Storage;
 use crate::{claude, codex};
 
@@ -34,7 +34,7 @@ pub async fn start_measurement(
         (Agent::Codex, LoginKind::ApiKey) => CODEX_VERSION,
         (Agent::Codex, LoginKind::Token) => return Err(AgentError::Unavailable),
     };
-    let program = Program::probe(agent, Some(&executable), version)
+    let program = Program::probe(agent, Some(&executable), version, Versions::Pin)
         .await
         .ok_or(AgentError::Unavailable)?;
     let storage = Arc::new(Storage::ephemeral()?);

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use runner_agents::{CODEX_VERSION, Driver};
 use runner_core::file_service::CodexSkillInput;
-use runner_core::protocol::credentials::{AccountClaims, LoginKind};
+use runner_core::protocol::credentials::{AccountClaims, LoginKind, TurnCredential, TurnLoginKind};
 use runner_core::protocol::handshake::AgentOffer;
 use runner_core::protocol::ids::{AccountId, CommandId, MessageId, NoticeId};
 use runner_core::protocol::turns::{Agent, Notice, UserMessage};
@@ -39,6 +39,7 @@ async fn configured(dir: &tempfile::TempDir) -> (Driver, Settings) {
             agent: Agent::Codex,
             version: CODEX_VERSION.into(),
             login_kinds: vec![LoginKind::Token, LoginKind::ApiKey],
+            machine_login: None,
         }]
     );
     (driver, settings)
@@ -163,7 +164,10 @@ async fn codex_forks_a_saved_api_key_thread_with_temporary_chatgpt_auth() {
     let dir = tempfile::tempdir().unwrap();
     let (driver, settings) = configured(&dir).await;
     let mut request = request(&settings, Agent::Codex, LoginKind::Token);
-    request.credential.account = Some(AccountClaims {
+    let TurnCredential::Gateway(credential) = &mut request.credential else {
+        panic!("expected a gateway turn");
+    };
+    credential.account = Some(AccountClaims {
         account_id: AccountId::new("public-account-id").unwrap(),
         email: Some("fixture@example.test".into()),
         plan_type: Some("plus".into()),
@@ -171,11 +175,11 @@ async fn codex_forks_a_saved_api_key_thread_with_temporary_chatgpt_auth() {
     });
     request.conversation = Some(Conversation {
         reference: "old-thread".into(),
-        login_kind: LoginKind::ApiKey,
+        login_kind: TurnLoginKind::ApiKey,
     });
     let session = bounded(driver.start(request)).await.unwrap();
     assert!(
-        matches!(event(&*session).await, AgentEvent::Conversation(saved) if saved.reference == "forked-thread" && saved.login_kind == LoginKind::Token)
+        matches!(event(&*session).await, AgentEvent::Conversation(saved) if saved.reference == "forked-thread" && saved.login_kind == TurnLoginKind::Token)
     );
     loop {
         if matches!(event(&*session).await, AgentEvent::Idle) {

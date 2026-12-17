@@ -14,6 +14,7 @@ pub mod handshake;
 pub mod ids;
 pub mod json;
 pub mod limits;
+pub mod machine_login;
 pub mod optional_reports;
 pub mod refusals;
 pub mod replies;

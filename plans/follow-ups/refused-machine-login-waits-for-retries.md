@@ -1,0 +1,55 @@
+# A refused machine login waits for retries
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 3 of its review.
+- **Location:** `crates/runner-agents/src/claude/events.rs:230` to `:241`, the login error check of a failed result. `crates/runner-agents/src/claude/wire.rs:95`, `System`, where an `api_retry` frame falls into `Other` at `:112` to `:113`. `crates/runner-agents/src/session.rs:130` and `:146`, where the shared session keeps the final error of the driver. [Login failures](../../docs/machine-login.md#login-failures).
+- **Reason:** It is a rare product bug at Medium severity, and no option is clearly best until a measurement with a real `claude.ai` login.
+
+- **Terms:**
+  - **Machine turn:** a Claude turn of the login kind `machine`. It runs with the own login and environment of the runner user, with no gateway and no turn token.
+  - **`no_login`:** the turn end code that tells the backend to offer the sign-in recovery of the machine login.
+  - **`api_retry` frame:** a `system` frame of the subtype `api_retry` that `claude` writes to its stream before it retries a refused model request.
+- **Background:**
+  - "Login failures" of `docs/machine-login.md` says that a machine turn ends with `no_login` after a failed result with a login error. The login errors are `authentication_failed`, `oauth_org_not_allowed`, and `cloud_credential_error`.
+  - The driver implements this at `crates/runner-agents/src/claude/events.rs:230` to `:241`. It reads the error of the last assistant frame when the result fails.
+  - The parser ignores `api_retry` frames. The `System` enum has no variant for them, so they fall into `Other`.
+  - Claude 2.1.318 retries a request that the API refuses with 401 up to 10 times.
+  - A measurement on 2026-12-16 used a local server that refused each request with 401. Claude sent 10 `api_retry` frames with `error_status` 401 and `error` `authentication_failed`, over 187.1 seconds.
+  - Then it sent the assistant frame with the error `authentication_failed` and the text "Invalid API key · Fix external API key", and a failed result.
+  - The local server logged 11 requests. They came at 0, 0.6, 1.8, 3.8, 8.8, 17.4, 35.7, 70.3, 108.8, 148.5, and 183.4 seconds after the first one.
+  - Claude writes the `api_retry` frame of attempt 3 after the third refused request, at 1.8 seconds.
+  - With `CLAUDE_CODE_MAX_RETRIES=0` in the environment, the final frames come at once. A smoke run of the runner with that setting ended the machine turn with `no_login` after 1.6 seconds.
+  - Since the user's choice of 2026-12-17, with `agents.machine_login` on, a machine turn runs a `claude` at or above the pin, 2.1.318. "Claude versions" of `docs/machine-login.md` states that rule. The measurement above covers 2.1.318 only, so the retries of a later version can differ.
+  - The shared session keeps the final error of the driver, at `crates/runner-agents/src/session.rs:130` and `:146`. A request whose reply never comes gets that error, at `:175` to `:182`.
+  - In a machine turn, a message, an `interrupt`, or a settings change that meets a closed `claude` input waits for the final result. So the turn ends with `no_login`.
+  - `Pipe::send` at `crates/runner-agents/src/process.rs:84` reports a write to a closed input as `SendError::BrokenPipe`.
+  - `Claude::input` at `crates/runner-agents/src/claude/inputs.rs:148` then answers `Deferred`, so the message stays in the queue of the core.
+  - `Claude::control` at `crates/runner-agents/src/claude/session.rs:86` keeps reading frames after such a write. So an `interrupt` or a settings change gets the error of the final result.
+  - `crates/runner-agents/src/claude/events.rs` has 292 lines. The repository allows 300 lines in each Rust file under `crates/`.
+- **Problem:** A machine turn with a refused key or token shows as running, with no output, for about three minutes. Then it ends with `no_login`. The measurement above gives 187.1 seconds.
+- **Impact if no action:** A user of the desktop app whose machine login has a revoked or wrong key waits about three minutes. Then the Agent tab of the desktop host shows the no-login state.
+- **Root question:** How soon does the user of the desktop app learn that `claude` refuses the login of a running machine turn?
+- **Options:**
+  - **A.** Change nothing. The turn ends with `no_login` after the retries of Claude. Cost: the user of the desktop app waits about three minutes with no output. Effort: Small.
+  - **B.** End a machine turn with `no_login` at the first `api_retry` frame whose `error` is `authentication_failed`. Cost: a 401 that a retry would fix also ends the turn. Effort: Small.
+  - **C.** Set `CLAUDE_CODE_MAX_RETRIES` low for machine turns. Cost: an overloaded or failed API also gets fewer retries, and the setting overrides the runner user's own value. Effort: Small.
+  - **D.** Send each retry to the host as a turn status event, so that the host can show the retry and offer Stop. Cost: a new event in the protocol. Effort: Medium.
+  - **E.** Send one `runner.warning` at the first `api_retry` frame with `authentication_failed` in a machine turn. It holds a new code, such as `login_refused`, and the `threadId` and `turnId`. The turn goes on, and the host can show the warning beside Stop. Record the code in `docs/protocol.md`. Cost: the driver needs a new warning event in `runner-core`, and the host must show it. The user of the desktop app still waits if that user does not press Stop. Effort: Medium.
+  - **F.** As B, but end the machine turn only at such a frame whose `attempt` is 3 or more. By the request times of the measurement, the turn then ends about 1.8 seconds after the first refused request. A 401 that `claude` recovers within two retries then does not end the turn. Record the rule in "Login failures" of `docs/machine-login.md`. Cost: the count is a guess until someone measures a refused `claude.ai` token. Effort: Small.
+- **Left out:**
+  - A check of the key before the turn fails the goal, because `claude auth status` reports a refused key as logged in. A model request by the runner itself breaks the rule of "The status check" in `docs/machine-login.md` that the runner never reads the login itself.
+  - An end after a time with no output fails the goal, because a long tool call also gives no output for minutes.
+- **Wider fix:** D. It shows each retry of every error kind to the host, so no silent retry hides the state of a turn.
+- **Previous examples:** None found.
+- **Related:**
+  - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same file, `crates/runner-agents/src/claude/events.rs`, which has 292 lines. B and F here add code to that file, and that item cites it.
+  - `plans/follow-ups/request-error-hides-agent-turn-end.md`: the same code. Under A here, the user of the desktop app waits about three minutes with no output. So a queued message at the login error is likely. The machine-turn fix that that item describes covers that message. Options B and F here end the turn at an `api_retry` frame while `claude` still runs. A refused key then causes no failed write.
+  - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same code, the Claude frames. B and F here add a variant to `System` in `crates/runner-agents/src/claude/wire.rs`. Option D of that item reads each Claude frame through a new decoder, so the new variant must decode through it too. The fixes do not conflict.
+- **Recommendation:** F. It ends the turn within seconds, and it gives a token refresh two retries to pass. D best protects the codebase. Reasons:
+  - The `claude` 2.1.348 program file holds the names `handleOAuth401Error`, `didRefreshFor401`, and `CLAUDE_CODE_OAUTH_401_WAIT_MS`. So `claude` recovers some 401 answers of a `claude.ai` login.
+  - No measurement shows whether such a recovery first sends an `api_retry` frame. If it does, B ends a turn that would succeed, and a signed-in user of the desktop app sees the signed-out notice. C has the same risk.
+  - One measurement with a refused `claude.ai` token can confirm the count of F. Do it before the change. Measure the pin, 2.1.318, and the newest `claude` of that day, because machine turns also run later versions since 2026-12-17.
+  - Nobody has made a refused `claude.ai` token yet. The work starts with a way to make one. For example, sign in, then sign out of all sessions on the account page of claude.ai.
+  - B and F add a variant to `System` and a check in `crates/runner-agents/src/claude/events.rs`. Keep that file at 300 lines or fewer, or move the new check to its own module.
+- **Action:** decide after merge, because the options trade a faster end against a turn that a retry could save, with no clearly best option until a measurement with a real `claude.ai` login.

@@ -267,6 +267,7 @@ fn required_capability(command: &BuiltinCommand) -> Option<KnownCapability> {
     match command {
         BuiltinCommand::AttachmentPut(_) => Some(KnownCapability::Attachments),
         BuiltinCommand::SkillRead(_) => Some(KnownCapability::Skills),
+        BuiltinCommand::LoginCheck(_) => Some(KnownCapability::MachineLogin),
         BuiltinCommand::UpdateCheck(_) => Some(KnownCapability::Update),
         BuiltinCommand::ReportRefresh(command) => match command.report {
             RefreshReport::Ports => Some(KnownCapability::Ports),

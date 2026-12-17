@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use runner_agents::Driver;
-use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::credentials::{LoginKind, TurnCredential};
 use runner_core::protocol::sensitive::SensitiveString;
 use runner_core::protocol::turns::{Agent, Effort};
 use runner_core::{AgentDriver, AgentEvent, ReplyOutput};
@@ -67,8 +67,11 @@ pub(crate) async fn run(agent: Agent, executable: &str) {
     request.choice.model = model.into();
     request.choice.effort = Effort::Low;
     request.choice.fast = false;
-    request.credential.gateway_url = format!("http://{address}");
-    request.credential.token = SensitiveString::new(token);
+    let TurnCredential::Gateway(credential) = &mut request.credential else {
+        panic!("expected a gateway turn");
+    };
+    credential.gateway_url = format!("http://{address}");
+    credential.token = SensitiveString::new(token);
     let session = driver.start(request).await.unwrap();
     let result = timeout(Duration::from_secs(45), async {
         let mut answer = None;

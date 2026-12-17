@@ -16,14 +16,17 @@ and Codex. Embed it in a runner that has the agent programs installed.
 
 `Driver::discover` reads the program paths from `runner_core::Settings`.
 It runs each configured program with `--version`. It offers the program
-in `hello` only when that version equals the pin. The public constants
-`CLAUDE_VERSION` and `CODEX_VERSION` hold the pins: Claude Code 2.1.318
-and Codex 0.170.0. A host program can log them, or check its installed
-programs against them. Set `agents.claude.path` and `agents.codex.path`
-to programs of these versions. Omit a path to disable that agent. The
-first runner root is the working directory. Private conversation data
-and temporary process files live beside the state file, in a directory
-with an `.agents` suffix.
+in `hello` when that version equals the pin. With `agents.machine_login`
+on, it also offers another Claude version at or above the pin, for machine
+turns only. That offer gives the real version and no gateway login kinds,
+as [Claude versions](../../docs/machine-login.md#claude-versions) says. The
+public constants `CLAUDE_VERSION` and `CODEX_VERSION` hold the pins:
+Claude Code 2.1.318 and Codex 0.170.0. A host program can log them, or
+check its installed programs against them. Set `agents.claude.path` and
+`agents.codex.path` to programs of these versions. Omit a path to disable
+that agent. The first runner root is the working directory. Private
+conversation data and temporary process files live beside the state
+file, in a directory with an `.agents` suffix.
 
 The driver supplies each turn token through a private Claude profile, a
 Codex App Server API-key login, or a private Codex ChatGPT login file.
@@ -41,6 +44,29 @@ commands. Codex runs with a private home and disables project-local Codex
 config, hooks, and exec policies. The reserved MCP entry and credential
 environment come from the runner. Codex still reads project `AGENTS.md`
 instructions.
+
+With `agents.machine_login` on and Claude found, `Driver::discover` runs
+`claude auth status --json` before it returns, and puts the status in the
+Claude offer. `login.check` runs the check again, one check at a time.
+The check reads the JSON answer whatever the exit status. A check that
+does not end in 10 seconds, cannot start, cannot read the env file, or
+gives no valid answer counts as logged out, with a warning that holds
+no program output.
+A driver that discovers Claude with the setting off refuses Claude
+machine turns.
+
+A machine turn keeps the environment of the runner user, and its
+`agents.env_file` entries, except names that start with `AGENT_RUNNER_`
+and `CLAUDECODE`. The status check uses the same environment. Claude
+then starts with `--setting-sources user,project,local`, no
+`CLAUDE_CONFIG_DIR` of the runner, no gateway profile, and no prompt cache
+setting. The other launch flags, the MCP settings, and the commit author
+stay as for a gateway turn. A failed result after the login error
+`authentication_failed`, `oauth_org_not_allowed`, or
+`cloud_credential_error` ends a machine turn with `AgentError::NoLogin`.
+If Claude closes its input during a machine turn, the driver defers new
+messages and continues to read the result. A pending control request
+also reads the result so it can report the login failure.
 
 When a turn includes a Git credential route, the driver appends the
 runner's HTTPS GitHub helper entries to the agent's Git configuration.
@@ -125,6 +151,11 @@ The process fixtures and the schema generator use Python 3.
    public pin, `CLAUDE_VERSION` or `CODEX_VERSION` in the driver, to that
    version. Set the same version in the `--version` output of the process
    fixtures under `tests/fixtures/` of this crate and of `runner-cli`.
+   The Claude pin is also the lowest version that a machine turn accepts.
+   The fixture `tests/fixtures/claude_machine_later.py` prints a later
+   version, `2.5.0`. Keep its version above the pin when the pin moves.
+   The fixture `tests/fixtures/claude_machine_build.py` prints the pin
+   with build metadata, `2.1.318+local`. Move it with the pin.
 2. For Claude, compare the candidate SDK declarations and stream-json
    implementation to the initialize, input, settings, and Stop-hook
    frames. Check UUID echoes, text block boundaries, and task notices.
@@ -154,10 +185,18 @@ cargo test --locked -p runner-agents --features live -- --ignored
 ### Key Code
 
 - [Driver](src/driver.rs) defines the public pins `CLAUDE_VERSION` and
-  `CODEX_VERSION`, checks them, and selects the program.
+  `CODEX_VERSION`, and selects the program.
+- [Program](src/program.rs) runs each program with `--version` and applies
+  the version rule.
 - [Agent processes](src/agent_processes.rs) defines `AgentProcesses`, the
   shared handle that `Driver::with_processes` takes, and its `force_stop`.
 - [Claude](src/claude/) handles stream-json and the Claude profile.
+- [Machine login](src/machine_login.rs) runs and caches the Claude
+  login status check, and names the variables that a machine turn keeps.
+- [Environment](src/environment.rs) filters the inherited and file
+  variables, and sets the commit author.
+- [MCP servers](src/environment/mcp.rs) merges the configured entries, the
+  turn servers, and the runner server.
 - [Codex](src/codex/) handles App Server traffic, logins, and thread forks.
 - [Session](src/session.rs) serializes provider I/O and closes the process.
 - [Process lifecycle](src/process_lifecycle.rs) orders the group signals,
@@ -174,4 +213,5 @@ cargo test --locked -p runner-agents --features live -- --ignored
 - [Turns and agents](../../docs/turns-and-agents.md)
 - [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes)
 - [Credential sidecar](../../docs/credential-sidecar.md#the-runner-side)
+- [Machine login](../../docs/machine-login.md)
 - [Optional reports](../../docs/optional-reports.md#org-skills)

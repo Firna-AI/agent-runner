@@ -1,0 +1,86 @@
+# A request error hides the agent's own turn end
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, the wider fix of item 13 of its review, and a problem outside its scope from the check of item 13.
+- **Location:** `crates/runner-core/src/runtime/steering.rs:171`, where `Inputs::feed` ends the turn with the error of `input`. `crates/runner-core/src/runtime/steering.rs:133`, the same for `interrupt`. `crates/runner-core/src/runtime/steering.rs:146`, the same for `settings`, through `provider_result` at `:229` to `:231`. `crates/runner-core/src/runtime/turn.rs:195` to `:219`, `Running::run`, the turn loop. `crates/runner-core/src/runtime/commands.rs:92` to `:95`, the `interrupt` command, and `:188` to `:202`, `Engine::stop`. `crates/runner-core/src/agent.rs:42`, `AgentSession`. `crates/runner-agents/src/session.rs:165`, `request`, with the kept final error at `:146` and `:175` to `:182`. `crates/runner-agents/src/claude/session.rs:86`, `Claude::control`, and `:119`, `Claude::failure`. `crates/runner-agents/src/claude/inputs.rs:148`, `Claude::input`. `crates/runner-agents/src/process.rs:36`, `SendError`, and `:84`, `Pipe::send`. [Turns](../../docs/turns-and-agents.md#turns). [Conversations](../../docs/turns-and-agents.md#conversations).
+- **Reason:** The fix changes the turn end of every driver, and the task message of the branch that found it forbade changes to turns of other kinds.
+
+- **Terms:**
+  - **Request:** a call of the core to a running agent session: `input`, `interrupt`, or `settings`.
+  - **Own end of the session:** the error that the driver gives through `next` after the agent process ends, such as `NoLogin` or `ResumeFailed`.
+  - **Machine turn:** a Claude turn of the login kind `machine`. It runs with the own login of the runner user.
+  - **Gateway turn:** a turn of the login kind `token` or `api-key`. It runs through the gateway of the backend with a turn token.
+  - **Turn end codes:** `resume_failed` says that the agent cannot continue the saved conversation. `no_login` tells the backend to offer sign-in recovery. `agent_failed` is the general failure of the agent.
+- **Background:**
+  - The turn loop `Running::run` at `crates/runner-core/src/runtime/turn.rs:195` to `:219` waits for a command of the backend or for the next output of the session.
+  - A message goes to `AgentSession::input` through `Inputs::feed`. An `Err` there ends the turn with that error, at `crates/runner-core/src/runtime/steering.rs:171`.
+  - The `interrupt` command calls `AgentSession::interrupt` through `Steering::Interrupt`, at `crates/runner-core/src/runtime/commands.rs:92` to `:95`. An `Err` there ends the turn, at `steering.rs:133`.
+  - A `stop` sends no request to the session. `Engine::stop` at `commands.rs:188` to `:202` ends the turn as stopped. After a stop, `until_stopped` at `crates/runner-core/src/runtime/turn.rs:118` ends the loop, and `TurnWorker::run` closes the session at `:126`. "Commands" of `docs/protocol.md` gives the two commands.
+  - A settings change calls `AgentSession::settings`. `provider_result` at `steering.rs:229` to `:231` makes its `Err` the end of the turn.
+  - The own end of the session comes through `next`. The loop ends the turn with that error, at `turn.rs:211`.
+  - The shared session of `runner-agents` keeps the final error of the driver, at `crates/runner-agents/src/session.rs:146`.
+  - A request whose reply never comes gets that kept error, at `session.rs:175` to `:182`. A request that the driver answers with its own error does not get it.
+  - "Conversations" of `docs/turns-and-agents.md` says that a saved conversation that the agent cannot resume fails the turn with `resume_failed`.
+  - "Login failures" of `docs/machine-login.md` says that a machine turn fails with `no_login` after a login error of Claude.
+  - The task message of the branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, from the user on 2026-12-16, said: "Do not change behaviour of turns that are not of the `machine` kind, and keep the setting off by default."
+- **Problem:** The core ends a turn with the error of a request, also after the agent process has ended. The driver then has not read its final result yet. That request error is the general `Failed`, so it hides the own end of the session. The cases:
+  - **Machine turns, fixed in the Claude driver only.** Before the fix, a message, an `interrupt`, or a settings change at a closed `claude` input ended a machine turn with `agent_failed`. The correct end is `no_login`. The later work must keep this fix or replace it with one that gives the same end:
+    - `Pipe::send` at `crates/runner-agents/src/process.rs:84` returns `SendError`, with the variants `BrokenPipe` and `Failed`.
+    - A write error of the kind `BrokenPipe` gives `SendError::BrokenPipe`, at `process.rs:88`.
+    - In a machine turn, `Claude::input` answers `Deferred` after such an error, at `crates/runner-agents/src/claude/inputs.rs:170` to `:171`. The input stays in the queue of the core.
+    - The driver then reads the failed result and gives `NoLogin` through `next`.
+    - In a machine turn, `Claude::control` keeps reading frames after such an error, at `crates/runner-agents/src/claude/session.rs:99`. So an `interrupt` or a settings change gets the error of the final result. `Claude::run` takes both at `:220` and `:228`, and both use `Claude::control`.
+  - **Gateway turns that resume a conversation.** The code is on `origin/main`:
+    - `Claude::control` maps a failed write to `AgentError::Failed`, at `crates/runner-agents/src/claude/session.rs:100`.
+    - It also maps an end of output to `Failed`, because `Pipe::read` gives `Failed` at `crates/runner-agents/src/process.rs:107`.
+    - `Claude::failure` at `crates/runner-agents/src/claude/session.rs:119` gives `ResumeFailed` while a resumed conversation has not started. Inside `Claude::control`, only the failed control answer at `:108` and the 30-second limit at `:116` use it. `Claude::run` also uses it for a failed read, at `:205`. `crates/runner-agents/src/claude/events.rs:239` and `:243` use it for the result.
+    - So an `interrupt` or a settings change during a failed resume can end the turn with `agent_failed`. This happens when the write fails or the output ends before the failed result.
+    - A settings change can also write and then meet the failed result before the control answer. `Claude::control` passes that frame on at `crates/runner-agents/src/claude/session.rs:111`. The result handling gives `ResumeFailed` at `crates/runner-agents/src/claude/events.rs:243`, and the turn ends with `resume_failed`.
+  - **Codex, no such path found.** The Codex driver resumes the saved thread inside `connect`, at `crates/runner-agents/src/codex/threads.rs:113`, `:136`, and `:153`.
+    - Its request loop starts only after `connect`, at `crates/runner-agents/src/codex/session.rs:228`. A request that waits during `connect` gets the kept final error of the shared session.
+    - After `connect`, each Codex end error is `Failed`. So a Codex request error hides no own end today. A later Codex end code, such as a login error, would meet the same problem.
+- **Impact if no action:** A gateway Claude turn whose resume fails during an `interrupt` or a settings change can end with `agent_failed`. The backend then cannot tell a lost conversation from a general failure. Each new driver or end code meets the same problem, unless its driver repeats the machine-turn fix.
+- **Root question:** Which error ends a turn when a request reaches an agent session whose process has ended, before the driver reads its final result?
+- **Options:**
+  - **A.** Change nothing. Record in "Turns" of `docs/turns-and-agents.md` that a request error can end a turn before the own end of the agent. Cost: a Claude resume that fails during an `interrupt` or a settings change can keep the end `agent_failed`. Effort: Small.
+  - **B.** Extend the machine-turn fix to every Claude turn. `Claude::input` and `Claude::control` then wait for the final result after a broken pipe in each login kind. B covers `resume_failed` for Claude. It does not cover another driver. Cost: after a message, a `claude` that closes its input but keeps its output open with no result keeps the turn open until a `stop`. The reason is that `Claude::input` answers `Deferred` with no time limit. An `interrupt` or a settings change still ends the turn after the 30-second limit of `Claude::control`, at `crates/runner-agents/src/claude/session.rs:93` and `:116`. Today such a gateway turn fails at once. Effort: Small.
+  - **C.** In `runner-core`, prefer the own end of the session to a request error, for every driver. C has these parts:
+    - When `input`, `interrupt`, or `settings` fails with `AgentError::Failed`, the turn stops feeding input.
+    - The turn reads `next` until the session gives its own error or no more events, for a short time at most.
+    - During the wait, the turn passes each event that `next` gives to `Running::event`, as the loop does at `crates/runner-core/src/runtime/turn.rs:209`. A wait that drops these events loses output.
+    - The fix chooses the value of that time. An example value is at most 5 seconds.
+    - The smoke runs of 2026-12-16 used `claude` 2.1.318. A machine turn with a refused API key and `CLAUDE_CODE_MAX_RETRIES=0` ended with `no_login` 1.3 seconds after its start. A turn with no login ended at admission, in 0.7 seconds.
+    - Without that setting, `claude` 2.1.318 retries a 401 for about three minutes, as `plans/follow-ups/refused-machine-login-waits-for-retries.md` says.
+    - The wait starts at the failed request, not at the start of the turn. So those times bound the wait only in those runs. The fix measures the time from a failed request to the own end of the session.
+    - Then the turn ends with that error, or with `agent_failed` when no error comes.
+    - Record the rule in the doc comment of `AgentSession` at `crates/runner-core/src/agent.rs:42` and in the `runner-core` README.
+    - Test it with a test driver: a request gets `Failed`, and then `next` gives `NoLogin`.
+    - The test drivers cannot do this today. `FakeDriver` at `crates/runner-core/src/fake.rs:19` never returns an error. `ScriptedDriver` at `crates/runner-core/tests/support/driver.rs:17` can fail `input` through `hold_input` at `:133`.
+    - `ScriptedDriver` cannot fail `interrupt` or `settings` on purpose, and its `next` always returns `Ok`, at `:203` to `:205`. So C needs a test hook that fails a request and then gives an error through `next`.
+    - `crates/runner-core/src/runtime/turn.rs` has 295 lines, so the new loop needs its own module.
+    - It drops the assumption that the fix lives in the Claude driver.
+    - Cost: a request error that does not end the session now ends the turn only after the wait. Effort: Medium.
+  - **D.** Give the Claude driver separate read and write tasks. The read task owns the end of the turn. Cost: it adds task coordination throughout the session, and it covers Claude only. Effort: Large.
+- **Left out:**
+  - More cached errors after the request channel closes still miss a write that returns its own error first. The shared session already caches the final error.
+  - No `InputReady` at an assistant login error fails the goal. An `interrupt`, a settings change, or a message after earlier output still writes to the closed input.
+  - The end of the driver in `AgentClose` fails the goal when `claude` closes its input before it writes the result. `Session::close` signals stop first, and the `biased` select at `crates/runner-agents/src/session.rs:142` to `:144` ends the provider with no error.
+  - A read of the pending Claude result inside the failed request makes the turn loop wait inside `feed`. The loop then reads no other command while it waits, so it needs a time limit. B gives the same end with no wait inside the request.
+- **Wider fix:** C. B and D must know how each driver fails a request. C prefers the own end of the session for every driver and every request kind.
+- **Previous examples:**
+  - Commit `09896cf` preserved completed replies when Claude closed.
+  - Commit `61f4e77` preserved queued input and events during session close.
+  - Commit `e3005b7` made the shared session keep the final error of the driver for a request whose reply never comes.
+  - Commit `4ba281e`, the machine-turn fix of branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, made `Pipe::send` report a broken pipe. It made `Claude::input` and `Claude::control` wait for the final result in a machine turn.
+- **Related:**
+  - `plans/follow-ups/refused-machine-login-waits-for-retries.md`: the same code. Under its option A, the user of the desktop app waits about three minutes with no output. So a queued message at the login error is likely. The machine-turn fix covers that message. Its options B and F end the turn at an `api_retry` frame while `claude` still runs. A refused key then causes no failed write.
+  - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: the same code. Both items change the contract of `AgentSession` and the input path of `crates/runner-core/src/runtime/steering.rs`. Under C here, the input of a failed request stays in the queue while the turn waits. Option C of that item must give that input a stage in its one record.
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: the same code, the end of a turn in `crates/runner-core/src/runtime/turn.rs`. Option B of that item adds one finalizer for each exit of `TurnWorker::run`. C here adds a wait for the own end of the session before that exit. The later of the two branches keeps the wait before the finalizer.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Its option A moves "Conversations" of `docs/turns-and-agents.md`, which this item links. The later of the two branches updates the link of the other.
+  - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: the same code. C here adds a wait inside `Running::run`, before the failure cleanup of `TurnWorker::run` at `crates/runner-core/src/runtime/turn.rs:125` to `:151`, which that item changes. A `stop` during the wait cuts it through `until_stopped` at `:118`, and the turn ends as stopped.
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: the same code. Its option B joins the exits of `TurnWorker::run` in one finalizer, the same finalizer as option B of `plans/follow-ups/stop-drops-detached-turn-saves.md`. C here adds a wait before such an exit. The later of the two branches keeps the wait before the finalizer.
+- **Recommendation:** C. The fix rule ranks the structural wider fix C before the direct fix B. C gives the own end for every driver and every request kind. These conditions hold for C:
+  - Keep the `no_login` end of a machine turn whose `claude` closes its input before the failed result. Two tests cover it today, in `crates/runner-agents/tests/machine_login/closed_input.rs`.
+  - Add a test with the new hook for `ResumeFailed` after a failed `interrupt`, next to the `NoLogin` test.
+- **Action:** fix after merge, apply C, because it changes the turn end of every driver, which the task message of the branch forbade.

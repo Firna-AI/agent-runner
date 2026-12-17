@@ -1,7 +1,10 @@
 //! Composition and graceful shutdown for one runner process.
 
+mod admission;
 mod child;
 mod commands;
+mod connection_reply;
+mod driver;
 mod end;
 mod engine;
 mod file_commands;
@@ -9,7 +12,9 @@ mod file_input;
 mod file_queue;
 mod file_reports;
 mod file_updates;
+pub(crate) mod hello;
 mod intake;
+mod login_check;
 mod output;
 mod prepare;
 mod priority;
@@ -34,12 +39,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use runner_protocol::events::{BuiltinEvent, Event, RunnerWarning};
-use runner_protocol::handshake::{
-    AgentOffer, Capability, Hello, KnownCapability, PROTOCOL_VERSION, Release,
-};
-use runner_protocol::ids::{CommandId, DiagnosticCode, ProcessStartId, StreamId};
+use runner_protocol::handshake::Release;
+use runner_protocol::ids::{CommandId, DiagnosticCode, StreamId};
 use runner_protocol::turn_events::{Diagnostic, TurnContext};
-use runner_protocol::wire::True;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
@@ -52,6 +54,7 @@ use crate::settings::Settings;
 use crate::state::{Change, Journal};
 
 use self::engine::Engine;
+use self::hello::HelloStartup;
 use self::priority::Commands;
 use self::revocation::TurnCredentials;
 use self::update::{UpdateRun, shutdown_for_updates};
@@ -95,11 +98,11 @@ impl Runtime {
             return Err(Error::Settings("extensions"));
         }
         Ok(Self {
+            services: driver::with_machine_login(services, settings.agents.machine_login),
             settings: Arc::new(settings),
             release,
             disk,
             connector,
-            services,
             helpers: HelperCommands::new(PathBuf::from(RunnerMcp::NAME)),
         })
     }
@@ -124,7 +127,6 @@ pub(crate) struct Shared {
     pub(crate) commands: Commands,
     pub(crate) tools: Tools,
     turn_credentials: TurnCredentials,
-    offers: Vec<AgentOffer>,
     update: UpdateRun,
 }
 
@@ -141,7 +143,6 @@ impl Runner for Runtime {
         } = *self;
         let journal = Journal::open(disk, StreamId::new(Uuid::new_v4().to_string())?).await?;
         let socket = ToolSocket::bind()?;
-        let offers = services.driver.offers();
         let update = UpdateRun::start(&settings, &*services.updater).await?;
         let shared = Arc::new(Shared {
             settings,
@@ -150,10 +151,9 @@ impl Runner for Runtime {
             commands: Commands::default(),
             tools: Tools::new(helpers, socket.path().to_owned()),
             turn_credentials: TurnCredentials::default(),
-            offers,
             update,
         });
-        let hello = shared.hello(release).await?;
+        let hello_startup = HelloStartup::new(&shared, release)?;
         let (stop_updates, mut shutdown) = shutdown_for_updates(shutdown);
         let run = async {
             loop {
@@ -164,7 +164,7 @@ impl Runner for Runtime {
                     let link = Link {
                         shared: shared.clone(),
                         connector: connector.clone(),
-                        hello: hello.clone(),
+                        hello_startup: hello_startup.clone(),
                         command_budget: Default::default(),
                         engine: inbox,
                         stop_engine: stop_engine.clone(),
@@ -200,54 +200,6 @@ impl Runner for Runtime {
 }
 
 impl Shared {
-    async fn hello(&self, mut release: Release) -> Result<Hello, Error> {
-        release.features.sort();
-        release.features.dedup();
-        let mut capabilities = Vec::new();
-        for capability in self.services.files.capabilities() {
-            let enabled = match capability {
-                KnownCapability::Ports => cfg!(target_os = "linux") && self.settings.ports.enabled,
-                KnownCapability::Skills => self.settings.skills.enabled,
-                KnownCapability::ContextFolder => self.settings.files.context_folder,
-                KnownCapability::Attachments => {
-                    self.settings.files.context_folder
-                        || self.settings.files.attachments_dir.is_some()
-                }
-                KnownCapability::Update => false,
-            };
-            if enabled && !capabilities.contains(&Capability::Known(capability)) {
-                capabilities.push(Capability::Known(capability));
-            }
-        }
-        if self.update.enabled {
-            capabilities.push(Capability::Known(KnownCapability::Update));
-        }
-        Ok(Hello {
-            protocol_version: PROTOCOL_VERSION,
-            runner_id: self.settings.runner.id.clone(),
-            stream_id: self.journal.stream_id().await,
-            process_start_id: ProcessStartId::new(Uuid::new_v4().to_string())?,
-            release,
-            agents: self.offers.clone(),
-            roots: self
-                .settings
-                .roots
-                .iter()
-                .map(|root| root.id.clone())
-                .collect(),
-            capabilities,
-            command_budget: None,
-            notice_budget: None,
-            stop_cancel: Some(True::default()),
-            extensions: self
-                .services
-                .extensions
-                .iter()
-                .map(|extension| extension.name())
-                .collect(),
-        })
-    }
-
     pub(super) async fn emit(&self, event: BuiltinEvent) -> Result<(), Error> {
         let events = self.services.filter.event(Event::Builtin(event))?;
         if events.is_empty() {

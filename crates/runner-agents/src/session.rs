@@ -113,6 +113,7 @@ pub(crate) trait Provider: Send {
 
 pub(crate) struct Session {
     requests: mpsc::UnboundedSender<Request>,
+    request_error: watch::Receiver<Option<AgentError>>,
     events: Mutex<mpsc::UnboundedReceiver<Event>>,
     input_generation: Arc<AtomicU64>,
     interrupted_inputs: Arc<Mutex<Vec<CommandId>>>,
@@ -126,6 +127,7 @@ impl Session {
         mut provider: Box<dyn Provider>,
     ) -> Box<dyn AgentSession> {
         let (requests, inbox) = mpsc::unbounded_channel();
+        let (ended, request_error) = watch::channel(None);
         let (send, events) = mpsc::unbounded_channel();
         let (stop, mut stopped) = watch::channel(false);
         let input_generation = Arc::new(AtomicU64::new(0));
@@ -141,6 +143,7 @@ impl Session {
                 _ = stopped.wait_for(|value| *value) => Ok(()),
                 result = provider.run(&mut process.pipe, inbox, &output) => result,
             };
+            ended.send_replace(Some(result.err().unwrap_or(AgentError::Failed)));
             let unconsumed = provider.finish(&output);
             if let Err(error) = result {
                 output.publish(Err(error));
@@ -150,6 +153,7 @@ impl Session {
         });
         Box::new(Self {
             requests,
+            request_error,
             events: Mutex::new(events),
             input_generation,
             interrupted_inputs,
@@ -163,10 +167,19 @@ impl Session {
         request: impl FnOnce(oneshot::Sender<Result<T, AgentError>>) -> Request + Send,
     ) -> Result<T, AgentError> {
         let (send, reply) = oneshot::channel();
-        self.requests
-            .send(request(send))
-            .or(Err(AgentError::Failed))?;
-        reply.await.or(Err(AgentError::Failed))?
+        if self.requests.send(request(send)).is_ok()
+            && let Ok(result) = reply.await
+        {
+            return result;
+        }
+        let mut request_error = self.request_error.clone();
+        let error = request_error
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|error| *error)
+            .unwrap_or(AgentError::Failed);
+        Err(error)
     }
 }
 

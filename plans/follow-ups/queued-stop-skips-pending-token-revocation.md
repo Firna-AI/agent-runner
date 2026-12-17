@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Outside the scope.
 - **Added:** 2026-12-01, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 1137.
-- **Location:** `crates/runner-core/src/runtime/commands.rs:179`, `crates/runner-core/src/runtime/end.rs:145`, `crates/runner-core/src/runtime/priority.rs:45` and `:119`, `crates/runner-core/src/runtime/prepare.rs:105`, `crates/runner-core/src/runtime/revocation.rs:40`, [Turn revocation](../../docs/sidecar-stores.md#turn-revocation).
+- **Location:** `crates/runner-core/src/runtime/commands.rs:188`, `crates/runner-core/src/runtime/end.rs:105`, `crates/runner-core/src/runtime/priority.rs:46` and `:123`, `crates/runner-core/src/runtime/prepare.rs:100`, `crates/runner-core/src/runtime/revocation.rs:46`, [Turn revocation](../../docs/sidecar-stores.md#turn-revocation).
 - **Reason:** The queued path predates the reviewed change.
 
 - **Terms:**
@@ -29,5 +29,6 @@
   - `plans/follow-ups/stop-drops-detached-turn-saves.md` also proposes one finalizer for running turns, as in C.
   - `plans/follow-ups/stop-admission-refusal-precedence.md` covers which end to publish when admission also refuses the turn.
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same code. Option A here checks that the model gateway URL is usable before it revokes, and that item decides which route rule that check applies.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A can move "Turn revocation" of `docs/sidecar-stores.md`, which this item links. So that branch updates the link here.
 - **Recommendation:** B. One owner keeps the credential available and orders revocation before the single end.
 - **Action:** fix after merge, apply B, because the missed revocation predates this change and the token never reached an agent.

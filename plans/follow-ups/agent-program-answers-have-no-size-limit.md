@@ -1,0 +1,44 @@
+# Agent program answers have no size limit
+
+- **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, from the check of item 18 of its review.
+- **Location:** `crates/runner-agents/src/program.rs:45` to `:56`, where `Program::probe` runs `--version` with `.output()` at `:52` under `timeout(Duration::from_secs(5), ...)`. `crates/runner-agents/src/machine_login.rs:79` to `:92`, where `read_status` runs `claude auth status --json` with `.spawn()` and `.wait_with_output()` at `:90`, under the 10-second limit of `check` at `:57` to `:63`. [The status check](../../docs/machine-login.md#the-status-check). [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes).
+- **Reason:** Only an agent program that writes a very large answer meets this Low, rare bug, and its fix does not get harder after the merge.
+
+- **Terms:**
+  - **Version probe:** the run of `claude --version` or `codex --version` that `Program::probe` makes at start, before the runner offers an agent in `hello`.
+  - **Status check:** the run of `claude auth status --json` that reads the machine login of Claude, at start and at each `login.check`.
+- **Background:**
+  - The version probe reads the whole standard output of the program into memory with the Tokio call `Command::output`. It has a time limit of 5 seconds and no size limit. The code is on `origin/main`.
+  - The status check reads the whole standard output of `claude auth status --json` into memory with `Child::wait_with_output`. It has a time limit of 10 seconds and no size limit. The branch of the machine login added it.
+  - A normal answer is small. The status answer is one small JSON object.
+  - The version probe of Claude takes the first word of the output, such as `2.1.318`. The probe of Codex takes all the trimmed text after `codex-cli `. The code is at `crates/runner-agents/src/program.rs:58` to `:61`.
+  - Each transport of the runner takes messages of up to 8 MiB, as `docs/protocol.md` says. The probe and the check have no such limit.
+  - The program is the program that the runner user configures with `agents.claude.path` or `agents.codex.path`. A machine turn runs the own `claude` of the runner user, which can be a wrapper.
+  - No protocol doc gives a size limit for these answers. "The status check" of `docs/machine-login.md` lists the failures of a check. They are an unreadable `agents.env_file`, no start, no answer in 10 seconds, no JSON object, and no boolean `loggedIn`.
+- **Problem:** A program that writes a large output before the time limit makes the runner keep all of it in memory. For example, a broken wrapper that prints text in a loop grows the memory of the runner until the time limit of 5 or 10 seconds ends.
+- **Impact if no action:** A broken or wrong agent program can make the runner use much memory at start or at each `login.check`. The memory goes back when the probe or the check ends.
+- **Root question:** How much of the answer of an agent program does the runner keep, and what happens to an answer that is larger?
+- **Options:**
+  - **A.** Change nothing. Record the risk under "Accepted risks" of `docs/machine-login.md` and in the `runner-agents` README. Cost: the memory use stays open-ended. Effort: Small.
+  - **B.** Read each answer with a read limit, for example 64 KiB. More output counts as a failed probe or a failed check. A failed probe offers no agent, and a failed check counts as signed out. Record the limit in "The status check" of `docs/machine-login.md` and in "Agent programs and processes" of `docs/turns-and-agents.md`. Cost: it is a new rejection, so it is blocked until the user approves it. Effort: Small.
+  - **C.** Keep the first bytes up to a limit and drop the rest, so the memory stays bounded. The probe still reads its version from the first bytes. Cost: a status answer that passes the limit is cut, so its JSON fails to parse and the check counts as signed out. That is still a new failure, so C is blocked too. The runner also reads and drops the rest until the program exits or the time limit ends. Effort: Small.
+- **Left out:**
+  - A shorter time limit. It does not bound the bytes, because a program can write fast.
+  - A memory limit of the operating system for the program. It limits the program, not the buffer of the runner.
+  - A streaming parse of the answer. The status check needs the whole JSON object. The Codex probe compares all its trimmed text with the pin. So a read limit is simpler.
+- **Wider fix:** B, when it lives in one shared read of each agent program answer. Option D of `plans/follow-ups/login-check-leaves-helper-processes.md` adds one guarded start for each run of an agent program, so the read limit can go there. Then each later run gets the limit.
+- **Previous examples:** Commit `f24846e` removed the cap of 256 notifications of the Codex child buffer. That buffer now grows with the output of Codex. `plans/follow-ups/codex-child-buffer-keeps-each-notification.md` records it.
+- **Related:**
+  - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same code. Both items change the read of the status answer in `crates/runner-agents/src/machine_login.rs`. One branch can hold both.
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code. Its option D changes how the probe and the check start and read. The read limit of B here goes into that read.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `read_status` at `crates/runner-agents/src/machine_login.rs:70` to `:94`, and `Program::probe`. Its option F makes one registered start for each run of an agent program. The read limit of B here can go into that start.
+  - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: the same code, `Program::probe`. B here adds a new cause for a dropped program: an answer over the limit. Option A of that item logs each cause, so it must log this one too.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`. This item links that section, and B here records the limit in it. The later of the two branches updates the other.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same code and test code. That item lists the causes for which `Program::probe` drops a program: a spawn error, a timeout, or a wrong version. B here adds one more cause, an answer over the limit. The test of B needs an agent program that writes a large answer. Make it a checked-in script that runs in place, not a program that the `fixture` helper of that item writes.
+  - `plans/follow-ups/codex-child-buffer-keeps-each-notification.md`: the same cause. In both items, the memory of the runner grows with the output of an agent program. The fixes do not conflict.
+  - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same code, `Program::probe`. Its options A and B probe again before each start, and each such probe needs the read limit of B here.
+  - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code, the `--version` run of `Program::probe`. Its option C splits the probe into two entry points with one private `--version` run. The read limit of B here goes into that run.
+- **Recommendation:** B. It bounds the memory with one clear rule: an answer over the limit is a failed probe or check. A normal answer is far below any such limit. C cuts the status answer silently and still fails the check.
+- **Action:** decide after merge, because the recommended option B adds a new rejection of a probe or a check, which only the user can approve.

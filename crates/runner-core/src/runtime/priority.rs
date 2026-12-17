@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use runner_protocol::commands::{BuiltinCommand, Command};
 use runner_protocol::credentials::TurnCredential;
+use runner_protocol::handshake::AgentOffer;
 use runner_protocol::ids::{CommandId, MessageId, ThreadId, TurnId};
 use runner_protocol::turn_events::TurnContext;
 use runner_protocol::turns::{Agent, McpServer, TurnCommand, TurnControl};
@@ -43,6 +44,7 @@ pub(super) struct PendingTurn {
     message_id: MessageId,
     agent: Agent,
     credential: TurnCredential,
+    offers: Arc<[AgentOffer]>,
     _turn_pin: Arc<()>,
 }
 
@@ -94,7 +96,9 @@ impl Shared {
 
     fn register_turn_secrets(&self, command: &TurnCommand) -> Result<(), Error> {
         let filter = &self.services.filter;
-        filter.register_token(&command.credential.token)?;
+        if let Some(credential) = command.credential.gateway() {
+            filter.register_token(&credential.token)?;
+        }
         for server in command
             .mcp_servers
             .iter()
@@ -119,6 +123,7 @@ impl Commands {
     pub(crate) fn track_pending(
         &self,
         command: &TurnCommand,
+        offers: Arc<[AgentOffer]>,
         turn_pin: Arc<()>,
     ) -> Result<watch::Receiver<bool>, Error> {
         let mut tracked = self.0.lock().or(Err(Error::Task))?;
@@ -134,6 +139,7 @@ impl Commands {
             message_id: command.message.id.clone(),
             agent: command.choice.agent,
             credential: command.credential.clone(),
+            offers,
             _turn_pin: turn_pin,
         });
         pending.queued += 1;
@@ -242,6 +248,7 @@ impl PendingTurn {
                 &self.message_id,
                 self.agent,
                 &self.credential,
+                &self.offers,
             )
             .await?
         {

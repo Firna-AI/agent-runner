@@ -1,5 +1,6 @@
 //! Newline-delimited provider traffic and shutdown of the process group.
 
+use std::io::ErrorKind;
 use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -29,6 +30,14 @@ pub(crate) struct Process {
 pub(crate) struct Pipe {
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
+}
+
+/// Failure to send a JSON line to the agent.
+pub(crate) enum SendError {
+    /// The agent's input pipe has closed.
+    BrokenPipe,
+    /// The message could not be encoded or written.
+    Failed,
 }
 
 impl Process {
@@ -72,13 +81,13 @@ impl Process {
 
 impl Pipe {
     /// Send a JSON value followed by a newline.
-    pub(crate) async fn send(&mut self, value: &impl Serialize) -> Result<(), AgentError> {
-        let mut bytes = serde_json::to_vec(value).or(Err(AgentError::Failed))?;
+    pub(crate) async fn send(&mut self, value: &impl Serialize) -> Result<(), SendError> {
+        let mut bytes = serde_json::to_vec(value).or(Err(SendError::Failed))?;
         bytes.push(b'\n');
-        self.input
-            .write_all(&bytes)
-            .await
-            .or(Err(AgentError::Failed))
+        match self.input.write_all(&bytes).await {
+            Err(error) if error.kind() == ErrorKind::BrokenPipe => Err(SendError::BrokenPipe),
+            result => result.or(Err(SendError::Failed)),
+        }
     }
 
     /// Read the next nonempty JSON line from the provider.

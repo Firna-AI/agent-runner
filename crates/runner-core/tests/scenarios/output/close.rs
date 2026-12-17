@@ -5,7 +5,7 @@ mod restored;
 use std::sync::Arc;
 
 use runner_core::protocol::commands::BuiltinCommand;
-use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::credentials::TurnLoginKind;
 use runner_core::protocol::events::BuiltinEvent;
 use runner_core::protocol::ids::{CommandId, MessageId, NoticeId, ToolId};
 use runner_core::protocol::tool_details::{AgentTool, ToolKind, ToolState};
@@ -83,7 +83,7 @@ async fn close_saves_parent_and_child_output_in_driver_order_before_the_turn_end
             }),
             AgentEvent::Conversation(Conversation {
                 reference: "saved-at-close".into(),
-                login_kind: LoginKind::ApiKey,
+                login_kind: TurnLoginKind::ApiKey,
             }),
             AgentEvent::Output(completed(
                 "parent-reply",

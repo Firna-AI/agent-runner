@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use runner_core::protocol::credentials::LoginKind;
+use runner_core::protocol::credentials::{LoginKind, TurnLoginKind};
 use runner_core::protocol::turns::Agent;
 use runner_core::{AgentDriver, AgentError, AgentEvent, Conversation, ReplyOutput};
 
@@ -36,7 +36,7 @@ async fn assert_restored(mode: &str, reference: &str) {
     let conversation = bounded(session.next()).await;
     assert!(
         matches!(conversation, Ok(Some(AgentEvent::Conversation(saved)))
-        if saved.reference == reference && saved.login_kind == LoginKind::ApiKey),
+        if saved.reference == reference && saved.login_kind == TurnLoginKind::ApiKey),
         "expected conversation {reference} for {mode}"
     );
     assert!(
@@ -65,7 +65,7 @@ fn saved(settings: &runner_core::Settings) -> runner_core::AgentStart {
     request.choice.model = "saved-conversation".into();
     request.conversation = Some(Conversation {
         reference: "old-thread".into(),
-        login_kind: LoginKind::ApiKey,
+        login_kind: TurnLoginKind::ApiKey,
     });
     request
 }

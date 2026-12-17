@@ -2,6 +2,32 @@
 
 use serde_json::json;
 
+use crate::codec::{Message, decode};
+use crate::command_budget::CommandClass;
+
+message_snapshot!(
+    turn_claude_machine,
+    json!({
+        "type": "turn",
+        "commandId": "cmd-machine",
+        "threadId": "thr-1",
+        "turnId": "turn-4",
+        "choice": {"agent": "claude", "model": "sonnet", "effort": "high", "fast": false},
+        "message": {"id": "msg-1", "text": "Review the notes."},
+        "credential": {"loginKind": "machine"}
+    })
+);
+
+#[test]
+fn login_check() {
+    let fixture = json!({"type": "login.check", "commandId": "c-1", "agent": "claude"});
+    let Message::Command(command) = decode(fixture.to_string().as_bytes()).unwrap() else {
+        panic!("expected a login check command");
+    };
+    assert_eq!(command.budget_class(), Some(CommandClass::Ordinary));
+    super::assert_wire_snapshot("login_check", fixture);
+}
+
 message_snapshot!(
     turn_claude,
     json!({

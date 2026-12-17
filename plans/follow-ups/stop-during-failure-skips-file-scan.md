@@ -3,7 +3,7 @@
 - **Severity:** Medium. **Likelihood:** Rare. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 133.
-- **Location:** `crates/runner-core/src/runtime/end.rs:148`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:168`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:125` to `:151`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. The [turn file rules](../../docs/files-and-stats.md#changed-files-of-a-turn).
+- **Location:** `crates/runner-core/src/runtime/end.rs:113`, the scan decision in `Shared::finish`. `crates/runner-core/src/runtime/end.rs:133`, the Stop check inside the journal edit of `Shared::finish`. `crates/runner-core/src/runtime/turn.rs:125` to `:151`, the failure cleanup in `TurnWorker::run`. `crates/runner-core/tests/scenarios/closing.rs:180` and `:219`. The [turn file rules](../../docs/files-and-stats.md#changed-files-of-a-turn).
 - **Reason:** Only a Stop that arrives during failure cleanup meets the defect, and the fix changes no public API.
 
 - **Terms:**
@@ -30,5 +30,7 @@
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its option C changes the restore of unconsumed input, a step of the failure cleanup of this item.
   - `plans/follow-ups/wait-for-escalated-agent-descendants.md`: same code. Its option A extends the session close at `crates/runner-core/src/runtime/turn.rs:126`, which the Stop handling here includes.
   - [Turn revocation](../../docs/sidecar-stores.md#turn-revocation) runs before `Shared::finish` saves the terminal event. Option B must preserve that order.
+  - `plans/follow-ups/request-error-hides-agent-turn-end.md`: the same code. Its option C adds a wait inside `Running::run`, before the failure cleanup of `TurnWorker::run` that this item changes. A Stop during that wait cuts it through `until_stopped`, and the turn ends as stopped.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A can move "Turn revocation" of `docs/sidecar-stores.md`, which this item links. So that branch updates the link here.
 - **Recommendation:** B. It prevents the runner from publishing one outcome with the file handling of another.
 - **Action:** fix after merge, apply B, because it requires Stop to arrive during failure cleanup and the fix does not change the public API.

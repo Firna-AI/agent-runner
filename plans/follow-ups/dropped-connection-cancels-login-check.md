@@ -1,0 +1,75 @@
+# A dropped connection cancels its login check
+
+- **Severity:** Medium. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
+- **Kind:** Fix after merge.
+- **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 15 of its review.
+- **Location:** `crates/runner-core/src/runtime/connection_reply.rs:17`, `Engine::connection_reply`, with the cancel at `:39` to `:43`. `crates/runner-core/src/runtime/login_check.rs:49`, `Engine::login_check`. `crates/runner-core/src/runtime/priority.rs:74`, the `seen` check, and `:78`, the `seen` record. `crates/runner-agents/src/machine_login.rs:43`, `Status::refresh`, which stores the status at `:46`. [The login check](../../docs/machine-login.md#the-login-check). [The outbox](../../docs/protocol.md#the-outbox). [Commands](../../docs/protocol.md#commands).
+- **Reason:** It is a rare product bug, because the loss needs a connection to drop during a status check of at most 10 seconds, and the fix changes no message and no public interface.
+
+- **Terms:**
+  - **`login.check`:** the backend command that makes the runner check the machine login of Claude again. The runner answers with the reply `login.check.result`.
+  - **Login status:** the `machineLogin` object that the runner reads from `claude auth status --json`. Machine turns and each `hello` use it.
+  - **`commandId`:** the identity of a command. The backend can send a command again after a reconnect, with the same `commandId`.
+  - **Reply slot:** one of the places for a running reply of a connection. `Engine::connection_reply` takes one before the reply work starts.
+  - **Command slot:** one unit of the command budget of a connection. "Command budget" of `docs/protocol.md` says when the runner renews a slot.
+- **Background:**
+  - An accepted `login.check` refreshes the login status. "The login check" of `docs/machine-login.md` says that each later admission and each later `hello` use the new status.
+  - The reply belongs to the connection of the request. "The outbox" of `docs/protocol.md` says that a reply goes only on that connection, and a lost reply is not sent again.
+  - `Engine::login_check` at `crates/runner-core/src/runtime/login_check.rs:49` runs the check as reply work through `Engine::connection_reply`.
+  - `Engine::connection_reply` at `crates/runner-core/src/runtime/connection_reply.rs:17` spawns the work in the engine jobs.
+  - A `biased` select at `connection_reply.rs:39` to `:43` ends the work when the reply channel of the connection closes.
+  - `Status::refresh` at `crates/runner-agents/src/machine_login.rs:43` stores the new status at `:46`, after the check ends. The check stops after 10 seconds.
+  - The runner records each `commandId` as seen when it accepts the command, at `crates/runner-core/src/runtime/priority.rs:74` to `:78`. "Commands" of `docs/protocol.md` says that a repeated `commandId` changes nothing.
+  - The runtime adapter `MachineLoginDriver` at `crates/runner-core/src/runtime/driver.rs:33` applies the Claude-only rule to each check, wherever the check runs. So options A, B, and E keep the rule with no extra work.
+  - A backend that ends a connection to get a fresh `hello` must wait for `login.check.result`. Otherwise the drop cancels the check.
+- **Problem:** When the connection drops during the check, the select cancels the work before `Status::refresh` stores the result. The runner already recorded the `commandId` as seen. So a resend with that `commandId` is discarded, and the backend never gets the result.
+- **Impact if no action:** After the user signs in and requests a refresh, the runner can keep the user signed out. This lasts until the backend sends a new `commandId`.
+- **Root question:** When the connection of an accepted `login.check` drops before the reply, how does its result reach the runner status and the backend?
+- **Options:**
+  - **A.** Run each accepted check as a runner task. Hold its command slot through the check, and send the result on the original connection. Cost: the slot stays taken for up to 10 seconds. "Command budget" of `docs/protocol.md` renews a slot earlier, when the command leaves its last runner queue. Effort: Small.
+  - **B.** Queue checks on a worker that the runner owns. Release the command slot when the worker takes the check. The connection then owns only the delivery of the reply. Cost: a new worker that must know that the login check has an effect. A later reply command with an effect can still lose it at a drop. Effort: Medium.
+  - **C.** Let the backend send the same `commandId` again when the cancel comes before the status update. Cost: recovery then depends on a resend. Effort: Medium.
+  - **D.** Do B or E, and keep each `login.check.result` that a closed connection did not take. Effort: Medium. D has these parts:
+    - Send the kept reply on the next connection, after its `welcome`.
+    - Variant: send it only in answer to a repeat of the same `commandId`. The variant needs a path past the `seen` check at `crates/runner-core/src/runtime/priority.rs:74`.
+    - Change the lost-reply rule of "The outbox" in `docs/protocol.md` for login checks, and "The login check" of `docs/machine-login.md`.
+    - It drops the assumption that a lost login check reply is never sent again. The branch of the machine login added that rule, with no user decision.
+    - Cost: the runtime keeps each lost reply until the next `welcome`. The backend gets a reply on a connection that did not ask for it.
+    - The receiver passes the reply on with no check of its `commandId`, at `crates/runner-receiver/src/receiver.rs:163`.
+  - **E.** Change `Engine::connection_reply` at `crates/runner-core/src/runtime/connection_reply.rs:29` to `:44`. A closed connection then skips only the reply slot and the send, never the work. Effort: Small. E has these parts:
+    - The work runs to its end in the engine jobs. The task sends the reply only to an open connection.
+    - Update the doc comment of `connection_reply`.
+    - Test a check whose backend drops while the check waits. Use the check channel of the test driver `LoginDriver`, at `crates/runner-core/tests/scenarios/machine_login.rs:210`.
+    - It drops the assumption that only the login check needs the fix.
+    - Cost: a file read, a diff, or a skill read of a dropped connection runs to its end, and nobody gets its reply.
+    - `file_reply` at `crates/runner-core/src/runtime/file_commands.rs:37` cancels that work today, but no test or doc requires the cancel.
+  - **F.** Change no code. Record two rules in "The login check" of `docs/machine-login.md`. Effort: Small. The rules and the cost:
+    - A dropped connection can end a `login.check` before it changes the login status.
+    - A backend with no `login.check.result` after a reconnect sends a new `login.check` with a new `commandId`.
+    - It drops the assumption that the runner must change.
+    - Cost: the runner keeps a `commandId` that changed nothing. A backend that resends the same `commandId`, as "Commands" of `docs/protocol.md` allows, keeps the old status.
+  - **G.** Do B or E, and send each `hello` only after each accepted check has ended. Effort: Medium. G has these parts:
+    - The 10-second limit of a check bounds the wait.
+    - The wait goes in `Link::run` before it reads the offers, at `crates/runner-core/src/link/session.rs:64`.
+    - `HelloStartup::connection_hello` at `crates/runner-core/src/runtime/hello.rs:69` builds each complete `hello` from those offers. It is not async, so a wait inside it needs a change of its signature.
+    - Add a rule to "The status in `hello`" of `docs/machine-login.md`: each `hello` carries the result of each `login.check` that the runner accepted before it.
+    - It drops the assumption that a `hello` takes the login status at the moment that the runner connects.
+    - Cost: a reconnect can wait up to 10 seconds. A backend that waits for the lost reply still gets none.
+- **Left out:**
+  - A reply that the runner saves for a new connection comes back as D. Its only reason to be left out was the lost-reply rule for login checks, which the branch of the machine login added.
+  - A `login.check` that skips the `seen` record is a simpler way to build C, not a separate approach. With it, a repeat also runs a new check after a check that ended.
+- **Wider fix:** E. B must know that the login check has an effect, so a later reply command with an effect can still lose it at a drop. E removes the cancel from the one shared reply path.
+- **Previous examples:** The runner already has a follow-up item for accepted turns that disappear during shutdown: `plans/follow-ups/received-turns-lost-at-shutdown.md`.
+- **Related:**
+  - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code. The status check uses `kill_on_drop`, so a dropped future kills `claude`. Under A, B, D, E, and G here, a connection drop no longer drops the check. That item then keeps only its timeout and shutdown paths. Under C and F, the drop stays one more path that its cleanup must cover. The fixes do not conflict.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same code, `Engine::login_check` and `Engine::connection_reply`. Its option A filters the status strings where the reply is built, so it fits each option here. Under B here, a worker sends the reply, so its option E must also cover the worker. Under E here, one change of `connection_reply` can hold both fixes.
+  - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `Status::refresh`. Under A, B, D, E, and G here, a check can outlive its connection, and it runs outside force stop until that item is fixed. Keep the check in the engine jobs, which a runtime shutdown aborts at `crates/runner-core/src/runtime/engine.rs:75`. Under option D of that item, a check that a force stop kills keeps the last status, as a dropped check does today.
+  - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same doc section. G here adds a rule to "The status in `hello`" of `docs/machine-login.md`. Options C and E of that item add a rule to the same section. One doc edit can hold both.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Its option A moves `## Commands` of `docs/protocol.md`, with "Command budget". This item links "Commands" and cites "Command budget". The later of the two branches updates the links of the other.
+  - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same test file. The test of E here uses the test driver `LoginDriver` of `crates/runner-core/tests/scenarios/machine_login.rs`, which has 272 lines. A Rust file may have 300. Option D of that item puts its test in a new file under `crates/runner-core/tests/scenarios/machine_login/`. The later of the two branches checks the line count of the shared file.
+- **Recommendation:** E. It keeps the effect of each accepted reply command when its connection drops, with a Small change of one shared function. Reasons:
+  - B adds a worker that must know that the login check has an effect.
+  - A holds its command slot through the check. The rule of "Command budget" in `docs/protocol.md` renews a slot earlier, when the command leaves its last runner queue.
+  - Under A, B, and E, the reconnect `hello` can still carry the old status if the check ends after the reconnect. Admission on the new connection reads the current status at `crates/runner-core/src/runtime/login_check.rs:32` to `:39`, so a machine turn works once the check ends.
+  - G and D also give the result to the backend after a drop. D is best for a backend that waits for its reply.
+- **Action:** fix after merge, apply E, because it is a product bug with the likelihood Rare, and E changes no message and no public interface, so the fix gets no harder after the merge.

@@ -17,8 +17,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use crate::support::{
-    Host, ScriptedDriver, TOKEN, begin_stdio, bounded, builtin, control, event, read, ready, send,
-    send_line, send_raw, send_wire, turn,
+    Host, ScriptedDriver, TOKEN, begin_stdio, bounded, builtin, control, event, gateway_mut, read,
+    ready, send, send_line, send_raw, send_wire, turn,
 };
 
 use super::file_pressure::{HeldFiles, upload};
@@ -58,7 +58,7 @@ async fn each_terminal_outcome_attempts_revocation_before_publishing_the_end() {
     ready(&mut backend).await;
     for id in ["finished", "stopped", "start-failed", "refused"] {
         let mut request = turn("thread", id);
-        request.credential.gateway_url = GATEWAY.to_owned();
+        gateway_mut(&mut request).gateway_url = GATEWAY.to_owned();
         if id == "refused" {
             request.message.id = MessageId::new(TOKEN).unwrap();
         }
@@ -108,7 +108,10 @@ async fn each_terminal_outcome_attempts_revocation_before_publishing_the_end() {
         assert_eq!(outcome, expected);
         assert_eq!(
             received.try_recv(),
-            Ok((GATEWAY.to_owned(), request.credential.token)),
+            Ok((
+                GATEWAY.to_owned(),
+                request.credential.gateway().unwrap().token.clone()
+            )),
             "{id}"
         );
     }
@@ -140,7 +143,7 @@ async fn shutdown_refuses_an_acknowledged_pending_turn_with_an_invalid_gateway()
     send_raw(&mut writer, upload("thread")).await;
     bounded(files.entered.notified()).await;
     let mut target = turn("thread", "invalid-gateway");
-    target.credential.gateway_url = "https://gateway.example/unsupported".into();
+    gateway_mut(&mut target).gateway_url = "https://gateway.example/unsupported".into();
     send_raw(&mut writer, BuiltinCommand::Turn(Box::new(target.clone()))).await;
     send_wire(
         &mut writer,
@@ -202,8 +205,9 @@ async fn assert_gateway_refusal(gateway: &str, git: Option<&str>, revokes: bool)
     let mut backend = host.backend(Arc::new(MemoryStore::default())).await;
     ready(&mut backend).await;
     let mut request = turn("thread", "invalid-gateway");
-    request.credential.gateway_url = gateway.to_owned();
-    request.credential.git_credential_url = git.map(str::to_owned);
+    let credential = gateway_mut(&mut request);
+    credential.gateway_url = gateway.to_owned();
+    credential.git_credential_url = git.map(str::to_owned);
     send(&backend, BuiltinCommand::Turn(Box::new(request.clone()))).await;
 
     let result = bounded(async {
@@ -221,7 +225,10 @@ async fn assert_gateway_refusal(gateway: &str, git: Option<&str>, revokes: bool)
         "{result:?}"
     );
     let expected = if revokes {
-        Ok((GATEWAY.to_owned(), request.credential.token))
+        Ok((
+            GATEWAY.to_owned(),
+            request.credential.gateway().unwrap().token.clone(),
+        ))
     } else {
         Err(mpsc::error::TryRecvError::Empty)
     };

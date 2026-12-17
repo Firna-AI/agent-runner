@@ -20,5 +20,6 @@
 - **Wider fix:** C. A shared classifier gives both peers the same queue and credit decision.
 - **Previous examples:** Commit `95f452b` replaced the receiver's copy of the event tag table with the protocol's event kind. Commit `f6e47f1` verifies that both peers charge a fallback Stop to ordinary credit when both allowances are active.
 - **Related:** `plans/follow-ups/stop-cancel-waits-for-store.md` can change who attempts priority cancellation. Priority cancellation uses no negotiated credit under either send order.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `## Commands` of `docs/protocol.md`, with "Command budget", which this item links. So that branch updates the link here.
 - **Recommendation:** C. Keep one shared rule for charging grants while preserving the runner's independent hard bounds.
 - **Action:** fix after merge, apply C, because the current wire tests cover the shared behavior and the refactor spans both peers.

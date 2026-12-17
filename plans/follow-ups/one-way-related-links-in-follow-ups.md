@@ -59,5 +59,6 @@
 - **Previous examples:** Commit `8376768` of 2026-12-08 added reverse lines that a fresh item check found missing, in `gateway-route-rule-lives-in-sidecar.md` and `long-docs-pass-the-length-target.md`.
 - **Related:**
   - `plans/follow-ups/follow-ups-cite-docs-by-line.md`: a shared fix. Its option B also changes the shared `plans` skill. Its option C adds a link check of `docs/` and `plans/` to `cargo xtask check`, like option C here. One check can hold both.
+  - `plans/follow-ups/follow-up-kinds-can-contradict-actions.md`: the same script and the same item. Its option C changes `skills/plans/scripts/follow-ups.sh`, next to which B here adds a scan. Its option A edits `received-turns-lost-at-shutdown.md`, as A here does. The later of the two branches keeps the edit of the other.
 - **Recommendation:** A. It follows the answer D of Cal of 2026-12-08, which keeps such facts current by hand, and it needs no decision of the user. C best protects the codebase, and a new check in the gate needs the user.
 - **Action:** fix after merge, apply A, because the links are outside the review scope of the branch that found them, and A changes no requirement.

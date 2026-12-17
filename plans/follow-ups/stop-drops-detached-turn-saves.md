@@ -44,5 +44,6 @@
   - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same code. Its rule requeues input in the close path that the finalizer of B owns.
   - `plans/follow-ups/approval-outcome-has-two-deciders.md`: same code. A secret request holds the work guard while `Shared::publish` saves its event and while it waits for its outcome, and the finalizer of B waits for that guard.
   - `plans/follow-ups/request-error-hides-agent-turn-end.md`: the same code, the end of a turn in `crates/runner-core/src/runtime/turn.rs`. Option C of that item adds a wait for the own end of the session before an exit of `TurnWorker::run`. The finalizer of B here runs at each exit. The later of the two branches keeps the wait before the finalizer.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `## Commands` of `docs/protocol.md`, with "Stop admission", and it can move "Turn revocation" of `docs/sidecar-stores.md`. This item links both. So that branch updates the links here.
 - **Recommendation:** B, with the pending receipt set of A built in. A alone leaves the other detached saves, such as the conversation reference, unchecked.
 - **Action:** fix after merge, apply B, because B changes turn supervision beyond receipt handling.

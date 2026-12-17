@@ -1,0 +1,41 @@
+# Follow-up kinds can contradict their actions
+
+- **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
+- **Kind:** Needs decision.
+- **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, item 32 of its review: the blocked wider fix of item 31, which the branch fixed with its direct fix. Its class has five occurrences.
+- **Location:** `plans/follow-ups/huge-bare-integers-round-silently.md:4` and `plans/follow-ups/received-turns-lost-at-shutdown.md:4`. In the shared skills repository, at commit `f1c03fd`: `skills/plans/templates/follow-up.md:4`, the **Kind** slot, with the kind sentences of the template at `:7`, `:14`, `:16`, and `:20` to `:22`. "Adding an item" of `skills/plans/references/follow-up-items.md`, which option B changes, and the kind sentences of that file at `:66`, `:108`, `:113`, `:196`, and `:205`. `skills/plans/scripts/follow-ups.sh:59` to `:63`, with its test `tests/follow_ups_test.sh`. `skills/decisions-and-findings/references/outcomes.md:168` to `:171`.
+- **Reason:** The recommended option changes rules of the shared skills, which the user merged, outside this repository.
+
+- **Terms:**
+  - **Kind:** the line of a follow-up item that names its next step: Fix after merge, Needs decision, Outside the scope, or Post-merge task.
+  - **Action:** the line of a follow-up item that gives its outcome, such as `fix after merge`, `ask the user`, or `decide after merge`.
+  - **Shared skills:** the skills repository that `AGENTS.md` names as `futex-ai/skills`. Its Git remote is `Firna-AI/skills`. It holds the `plans` and `decisions-and-findings` skills that each repository uses.
+- **Background:**
+  - Each follow-up item stores a **Kind** line and an **Action** line. `skills/plans/scripts/follow-ups.sh` prints the stored kind in its list, at `:59` to `:63`. It does not read the action.
+  - `skills/decisions-and-findings/references/outcomes.md:168` to `:171` says that an item with `decide after merge` gets the kind Needs decision.
+  - The template `skills/plans/templates/follow-up.md:4` offers Outside the scope beside the kinds that follow the action. No rule says which kind wins when both apply.
+  - The round 4 review of the branch found three items with the kind Outside the scope and `decide after merge`: `mcp-urls-and-args-stay-unmasked.md`, `masked-value-list-omits-two-sources.md`, and `agent-program-can-change-after-discovery.md`. The branch set their kind to Needs decision.
+  - Two items on `origin/main` pair the kind Outside the scope with `ask the user`: `huge-bare-integers-round-silently.md` and `received-turns-lost-at-shutdown.md`, both High. The **Added** line of `received-turns-lost-at-shutdown.md` does not say that it came from outside the scope of a review.
+  - Eleven other items pair the kind Outside the scope with `fix after merge`, such as `plans/follow-ups/preserve-oversized-event-warnings.md`, which is High. Their kind hides no user choice, but it differs from the kind that their action gives.
+  - Cal's answer D of 2026-12-08 to the deleted item `item-rules-let-copied-facts-go-stale.md` kept the rules of the shared `plans` skill for copied facts. That answer did not cover the kind.
+- **Problem:** The stored kind of an item can contradict its action, and the list prints the stored kind. The rule that matches the kind to the action did not stop three items of one branch from keeping Outside the scope.
+- **Impact if no action:** The list of follow-up items can hide an item that waits for the user's choice, such as the two High items above.
+- **Root question:** How does the list of follow-up items show each item that waits for the user's choice, whatever review list the item came from?
+- **Options:**
+  - **A.** Set the kind to Needs decision at `plans/follow-ups/huge-bare-integers-round-silently.md:4` and `plans/follow-ups/received-turns-lost-at-shutdown.md:4`. Add "a problem outside the scope" to the **Added** line of `received-turns-lost-at-shutdown.md`. Cost: the rule stays, so a later item can drift again. Effort: Small.
+  - **B.** A, and in the shared `plans` skill, drop Outside the scope from the kind list at `skills/plans/templates/follow-up.md:4`. Under "Adding an item" of `skills/plans/references/follow-up-items.md`, say that such an item takes the kind of its action, and that its **Added** line names the source. Cost: it changes a skill rule that the user merged. Old items keep the old kind until a branch edits them, such as the 11 items that pair Outside the scope with `fix after merge`. A kind can still drift when a final call changes the action. Effort: Medium.
+  - **C.** A, and in the shared `plans` skill, derive the label from the action. `skills/plans/scripts/follow-ups.sh` prints Fix after merge for `fix after merge`, Needs decision for `ask the user` or `decide after merge`, and Post-merge task for an item with a **Task** and no action. It prints the stored kind for an old item with no action. Drop the **Kind** slot at `:4` of the template. Reword each sentence that sets or names a kind: `:7`, `:14`, `:16`, and `:20` to `:22` of the template, `:66`, `:108`, `:113`, `:196`, and `:205` of `skills/plans/references/follow-up-items.md`, and `:168` to `:171` of `skills/decisions-and-findings/references/outcomes.md`. Update the test `tests/follow_ups_test.sh` of the script. The 11 items that pair Outside the scope with `fix after merge` then show Fix after merge. Cost: the script, its test, and three skill files change, outside this repository. Effort: Medium.
+- **Left out:**
+  - Change nothing. It fails the goal, because the list keeps showing Outside the scope for two items that wait for the user.
+  - A mark in `skills/plans/scripts/follow-ups.sh` for a kind that contradicts the action, like its `?` mark for a missing grade. It is a detection fix, and C removes the wrong case with no check.
+  - A question in the fresh check of new items that compares the kind with the action. It is a detection step, and C removes the wrong case with no step.
+  - Both facts in the kind, such as "Needs decision. Found outside the scope." The **Added** line already holds the source, so A is better on every point.
+- **Wider fix:** C. With no stored label, no item can show a kind that contradicts its action.
+- **Previous examples:** The three items of the round 4 review above, and the two items on `origin/main` above.
+- **Related:**
+  - `plans/follow-ups/huge-bare-integers-round-silently.md`: work on that file. A sets its **Kind** to Needs decision, because its **Action** is `ask the user`.
+  - `plans/follow-ups/received-turns-lost-at-shutdown.md`: work on that file. A sets its **Kind** to Needs decision, because its **Action** is `ask the user`, and adds the source to its **Added** line. Option A of `plans/follow-ups/one-way-related-links-in-follow-ups.md` also edits that file. The later of the two branches keeps the edit of the other.
+  - `plans/follow-ups/follow-ups-cite-docs-by-line.md`: the same template. Its option B changes `skills/plans/templates/follow-up.md`, which B and C here change. Both items cite Cal's answer D of 2026-12-08. One branch of the shared skills can hold both changes.
+  - `plans/follow-ups/one-way-related-links-in-follow-ups.md`: the same script and the same item. Its option B adds a scan next to `skills/plans/scripts/follow-ups.sh`, which C here changes. Its option A edits `received-turns-lost-at-shutdown.md`, as A here does.
+- **Recommendation:** C. It removes the stored label, so no item can show a kind that contradicts its action. A alone fixes the two current items.
+- **Action:** decide after merge, because B and C change rules of the shared skills, which the user merged, and the item can wait.

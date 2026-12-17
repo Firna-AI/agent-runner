@@ -35,5 +35,6 @@
 - **Related:**
   - `plans/follow-ups/reuse-subagent-child-thread.md`: same code. Its fix changes the child identity in `crates/runner-agents/src/codex/children.rs`, which decides when a waiting notification can route.
   - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same cause. In both items, the memory of the runner grows with the output of an agent program. The fixes do not conflict.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `## Limits` of `docs/protocol.md`, which holds the lines `:391` and `:395` that this item cites. So that branch updates the citations here.
 - **Recommendation:** C. It removes the cost of each notification with a change inside `Pending`, and the text that waits is output that the backend gets anyway. The first recommendation was B. B best protects the codebase, because it also bounds one long text. The round 4 final calls of 2026-11-28 chose C, because B adds a disk store of agent output and its masking for a rare burst.
 - **Action:** fix after merge, apply C, because no output is lost since commit `f24846e`, and C changes the burst test and the order in which `Pending` routes merged text.

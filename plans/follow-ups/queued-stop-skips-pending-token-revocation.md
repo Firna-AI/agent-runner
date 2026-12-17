@@ -29,5 +29,6 @@
   - `plans/follow-ups/stop-drops-detached-turn-saves.md` also proposes one finalizer for running turns, as in C.
   - `plans/follow-ups/stop-admission-refusal-precedence.md` covers which end to publish when admission also refuses the turn.
   - `plans/follow-ups/gateway-route-rule-lives-in-sidecar.md`: same code. Option A here checks that the model gateway URL is usable before it revokes, and that item decides which route rule that check applies.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A can move "Turn revocation" of `docs/sidecar-stores.md`, which this item links. So that branch updates the link here.
 - **Recommendation:** B. One owner keeps the credential available and orders revocation before the single end.
 - **Action:** fix after merge, apply B, because the missed revocation predates this change and the token never reached an agent.

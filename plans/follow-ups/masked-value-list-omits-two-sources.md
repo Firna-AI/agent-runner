@@ -1,7 +1,7 @@
 # Masked value list omits two sources
 
 - **Severity:** Low. **Effort:** Small. **Confidence:** High. **Harder later:** No.
-- **Kind:** Outside the scope.
+- **Kind:** Needs decision.
 - **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, review round 3, a problem outside the scope that the check of item 25 found.
 - **Location:** `docs/secrets.md:136` to `:140`, the list of masked values in "The output filter". `crates/runner-core/src/git_credentials/mod.rs:34`, where the runner registers the GitHub token of a gateway turn. `crates/runner-core/src/secrets/registry.rs:92`, where each turn registers the key of its agent process.
 - **Reason:** The list and the code are the same on `origin/main`, and the fix adds requirements to a protocol doc, which the user decides.
@@ -32,5 +32,6 @@
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same list. Its options add MCP `url` and `args` values to the list, so the later of the two branches keeps the entries of the other.
   - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc section. Its option B narrows "The output filter", whose list A here extends. One doc edit can hold both.
   - `plans/follow-ups/state-file-rule-names-credential-kinds.md`: the same section. Its option A defines the state file rule by the masked values of this list.
+  - `plans/follow-ups/streaming-filter-rescans-held-text.md`: the same file. It cites `docs/secrets.md:149` to `:151` and `:155`. Option A here adds two lines to the list at `:136` to `:140`, so those lines move. The branch that changes the line count updates the citations.
 - **Recommendation:** A. It makes the list complete with two lines, and it keeps the explicit list that a reader checks against the code.
 - **Action:** decide after merge, because A adds two requirements to the protocol doc `docs/secrets.md`, and the user decides each new requirement.

@@ -43,5 +43,6 @@
   - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same code. Its failure cleanup in `TurnWorker::run` includes the restore after the close at `turn.rs:148` to `:151`, which C changes.
   - [Command budget](../../docs/protocol.md#command-budget) states when a held note returns its allowance. The slot of a held `notice` lives in `Inputs::accepted` today.
   - `plans/follow-ups/request-error-hides-agent-turn-end.md`: the same code. Both items change the contract of `AgentSession` and the input path of `crates/runner-core/src/runtime/steering.rs`. Under option C of that item, the input of a failed request stays in the queue while the turn waits. Option C here must give that input a stage in its one record.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `## Commands` of `docs/protocol.md`, with "Command budget", which this item links. So that branch updates the link here.
 - **Recommendation:** C. It needs only the consumption reports that the contract already requires, and it removes the lists that each driver must keep correct.
 - **Action:** fix after merge, apply C, because the applied fixes restore each input that the two drivers list and stop note-only interrupts today, and C changes how each driver and core share the ownership of input.

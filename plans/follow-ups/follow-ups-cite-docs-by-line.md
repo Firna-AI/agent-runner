@@ -32,5 +32,6 @@
 - **Related:**
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: same files. Its split moves doc sections and their anchors, so the later of the two branches updates the links of the other.
   - `plans/follow-ups/one-way-related-links-in-follow-ups.md`: a shared fix. Its option B also changes the shared `plans` skill. Its option C adds a scan of one-way links to `cargo xtask check`, like option C here. One check can hold both.
+  - `plans/follow-ups/follow-up-kinds-can-contradict-actions.md`: the same template. Its options B and C change `skills/plans/templates/follow-up.md` in `Firna-AI/skills`, which B here changes. One branch of the shared skills can hold both changes.
 - **Recommendation:** A. It removes the existing cases in this repository, and B waits for the owner of `Firna-AI/skills`.
 - **Action:** fix after merge, apply A, because it edits the 24 items that **Problem** counts, outside the change that found the problem.

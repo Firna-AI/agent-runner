@@ -1,7 +1,7 @@
 # Agent program can change after discovery
 
 - **Severity:** Medium. **Likelihood:** Common. **Effort:** Medium. **Confidence:** Medium. **Harder later:** No.
-- **Kind:** Outside the scope.
+- **Kind:** Needs decision.
 - **Added:** 2026-12-17, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, review round 3, a problem outside the scope.
 - **Location:** `crates/runner-agents/src/program.rs:36`, `Program::probe`, which makes the configured path canonical at `:42` and reads the version once. `crates/runner-agents/src/program.rs:83`, `Program::command`, which starts the program at the saved path. `crates/runner-agents/src/driver.rs:37`, `Driver::discover`, which probes once at startup. `crates/runner-agents/src/driver.rs:114`, `Driver::start`, where a check before each start goes. `crates/runner-agents/src/driver.rs:93`, `AgentDriver::offers`. `crates/runner-agents/src/machine_login.rs:75`, where the status check starts the program. `docs/turns-and-agents.md:145` to `:149`, the version rule of the offers.
 - **Reason:** The probe and the saved path are the same on `origin/main`, and each fix option adds a refusal or changes a requirement, which the user decides.
@@ -39,5 +39,7 @@
   - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code, `Program::probe`. Its option B adds a read limit to the probe. A probe before each start must keep that limit.
   - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code. Its option C splits `Program::probe` into two entry points, so the check of A here calls the entry point of its agent.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. D adds a line inside `## Agents` of `docs/turns-and-agents.md`, which option A of that item moves.
+  - `plans/follow-ups/cli-overview-omits-machine-login-setting.md`: the same lines. Its options change the wording of `docs/turns-and-agents.md:145` to `:149`, which the **Background** here quotes, and D here adds a line next to them. The later of the two branches updates the text, the quote, and the citations of the other.
+  - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same code, `Program::probe`, `Driver::discover`, and `Driver::start`. A and B here add a probe before each start, so each fixture test of a start runs one more probe. A fixture that a test writes and then runs can fail that probe with the busy-file error of that item.
 - **Recommendation:** A. It keeps the rule that a gateway turn needs a version in range, it keeps the offer true after an update, and it adds no probe to a start whose program did not change.
 - **Action:** decide after merge, because A refuses a start that runs today, and a new refusal is a choice of the user.

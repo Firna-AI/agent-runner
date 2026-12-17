@@ -27,7 +27,7 @@
 - **Options:**
   - **A.** Split the seven docs in one docs-only branch, and change no requirement. For each doc, move whole sections to new linked pages until the doc has about 250 lines. Effort: Medium. Candidates:
     - `docs/protocol.md`, about 171 lines too long: `## Commands` from `:227`, with `### Command budget` and `### Stop admission`, `## Events` from `:338`, and `## Limits` from `:389`.
-    - `docs/sidecar-stores.md`, about 64 lines too long: `## Login refusals` from `:114`, 56 lines, or `## Turn revocation` from `:170` with `## The revocation store` from `:187`, 36 lines.
+    - `docs/sidecar-stores.md`, about 64 lines too long: `## Login refusals` from `:114`, 56 lines, which leaves 258 lines. `## Turn revocation` from `:170` with `## The revocation store` from `:187`, 36 lines, leaves 278 lines, so it needs a second move.
     - `docs/model-usage.md`, about 27 lines too long: `## The Codex price inputs` from `:98` and `## The raw tool usage` from `:126`.
     - `docs/files-and-stats.md`, about 17 lines too long: `## Attachments` from `:194`, or `## Stats` from `:237`.
     - `docs/credential-sidecar.md`, about 34 lines too long: `## GitHub credentials` from `:231`, 34 lines. `## Accepted risks` covers the whole sidecar, so it stays.
@@ -98,6 +98,16 @@
   - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same file. It cites `docs/turns-and-agents.md:145` to `:149`, inside `## Agents`, which option A here moves.
   - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same file. Its option D adds a line inside `## Agents` of `docs/turns-and-agents.md`, which option A here moves.
   - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same file. Its options C and E add a rule to "The status in `hello`" of `docs/machine-login.md`, which has 250 lines.
-  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same file. Its options B and D record a rule in `docs/machine-login.md`, which has 250 lines.
+  - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same file. Its options B and D record a rule in `docs/machine-login.md`, which has 250 lines. For B, the **Recommendation** of that item says so.
+  - `plans/follow-ups/cli-overview-omits-machine-login-setting.md`: the same file. Its options edit `docs/turns-and-agents.md:145` to `:149`, inside `## Agents`, which option A here moves.
+  - `plans/follow-ups/core-restores-only-driver-listed-inputs.md`: same file. It links `#command-budget` of `docs/protocol.md`, under `## Commands`, which option A moves. So A updates that link.
+  - `plans/follow-ups/peers-duplicate-command-budget-negotiation.md`: same file. It links `#command-budget` of `docs/protocol.md`, under `## Commands`, which option A moves. So A updates that link.
+  - `plans/follow-ups/read-notes-can-block-a-valid-turn.md`: same file. It links `#command-budget` and `#stop-admission` of `docs/protocol.md`, under `## Commands`, which option A moves. So A updates those links.
+  - `plans/follow-ups/stop-drops-detached-turn-saves.md`: same files. It links `#stop-admission` of `docs/protocol.md`, which option A moves, and `#turn-revocation` of `docs/sidecar-stores.md`, which option A can move. So A updates those links.
+  - `plans/follow-ups/queued-stop-skips-pending-token-revocation.md`: same file. It links `#turn-revocation` of `docs/sidecar-stores.md`, which option A can move. So A updates that link.
+  - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same files. It cites `docs/protocol.md:260`, inside `## Commands`, which option A moves, and it links `#turn-revocation` of `docs/sidecar-stores.md`, which option A can move. So A updates those references.
+  - `plans/follow-ups/stop-during-failure-skips-file-scan.md`: same file. It links `#turn-revocation` of `docs/sidecar-stores.md`, which option A can move. So A updates that link.
+  - `plans/follow-ups/codex-child-buffer-keeps-each-notification.md`: same file. It cites `docs/protocol.md:391` and `:395`, inside `## Limits`, which option A moves. So A updates those citations.
+  - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same file. It cites `docs/protocol.md:263` and `:265`, inside `## Commands`, which option A moves. So A updates those citations.
 - **Recommendation:** A. One docs-only branch moves the sections and fixes every link and citation at once, so no link points into a half-split doc.
 - **Action:** fix after merge, apply A, because the embedding change, fixed-token change, agent reap order and force stop change, and change of 2026-12-07 each stayed narrow, and the split reaches many docs and follow-up items outside them.

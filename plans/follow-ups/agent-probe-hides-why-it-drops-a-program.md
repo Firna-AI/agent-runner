@@ -50,5 +50,6 @@
   - `plans/follow-ups/agent-program-answers-have-no-size-limit.md`: the same code, `Program::probe`. Option B of that item adds a new cause for a dropped program: an answer over the limit. A here must log that cause too.
   - `plans/follow-ups/agent-program-can-change-after-discovery.md`: the same code, `Program::probe`. Its options A and B probe again before a start. Option A here must log the cause of a refusal there too.
   - `plans/follow-ups/exact-pin-tests-miss-two-entry-points.md`: the same code, `Program::probe` and the version rule at `crates/runner-agents/src/program.rs:88` to `:100`. Its option C splits the probe into two entry points. Option A here must then log the cause of each drop from both.
+  - `plans/follow-ups/exact-rule-lacks-a-pin-build-case.md`: the same code, the version rule at `crates/runner-agents/src/program.rs:88` to `:100`. Its options add tests of that rule and change no product code, so neither item changes the work of the other.
 - **Recommendation:** A. It puts the cause of each drop in the log with no change of a requirement or a frame message.
 - **Action:** fix after merge, apply A, because the problem is outside the scope of its branch, and a warning changes no requirement and adds no rejection.

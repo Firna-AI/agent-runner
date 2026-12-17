@@ -32,5 +32,6 @@
   - The [MCP masking rule](../../docs/secrets.md#the-output-filter) limits registration to values of at least eight Unicode scalar values. Matching longer values can still affect the identity check in `Shared::screen_turn`.
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: same code. Its options B and C register more MCP values, and each one can also fail the identity check of the malformed path here.
   - `plans/follow-ups/refused-turn-revocation-delays-other-threads.md`: same code. Its options B and D change how `Shared::reject` revokes the token and saves the failed end, which both options here call with a message ID.
+  - `plans/follow-ups/long-docs-pass-the-length-target.md`: same file. Its option A moves `## Commands` of `docs/protocol.md`, which holds the lines `:263` and `:265` that this item cites. So that branch updates the citations here.
 - **Recommendation:** B. It restores the documented failed end, also when an unrelated hint key repeats, for the same small effort as A.
 - **Action:** fix after merge, apply B, because only a backend that sends a malformed `turn` meets it, and the fix stays in the command path of the runner.

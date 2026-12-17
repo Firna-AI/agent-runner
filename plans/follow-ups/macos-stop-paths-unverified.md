@@ -35,3 +35,5 @@
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same tests. **Task** here names that item as the known flake of the test runs. A discovery failure of a fixture is that flake, not a stop path.
   - `plans/follow-ups/login-check-leaves-helper-processes.md`: work that waits. Options B and D of that item give the status check the group stop paths, which this task has not checked on macOS.
   - `plans/follow-ups/login-status-check-escapes-force-stop.md`: work that waits. Options B, D, and F of that item give the status check the group stop paths of the turns, which this task has not checked on macOS.
+  - `plans/follow-ups/cli-overview-omits-machine-login-setting.md`: the same file. Its option A can change the line count of `docs/turns-and-agents.md` above those lines, which this item cites at `:154` to `:157`. The branch that changes the line count updates the citation.
+  - `plans/follow-ups/state-file-rule-names-credential-kinds.md`: the same file. Each of its options can change the line count of `docs/architecture.md` above `:216`, which **Location** here cites. The branch that changes the line count updates the citation.

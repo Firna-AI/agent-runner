@@ -1,13 +1,13 @@
 # MCP URLs and arguments stay unmasked
 
 - **Severity:** Medium. **Effort:** Small. **Confidence:** High. **Harder later:** No.
-- **Kind:** Outside the scope.
+- **Kind:** Needs decision.
 - **Added:** 2026-11-30, from branch `calummoore/rust-agent-runner-normalization-93nr`, a problem outside the scope that the round 5 check of review finding 644 found. The registration skipped `url` and `args` already at commit `92ae25e`, before the reviewed range.
 - **Location:** `crates/runner-core/src/runtime/priority.rs:97`, `Shared::register_turn_secrets`, with the `match` at `:108` to `:111` and the eight-scalar check at `:113`. `crates/runner-core/src/runtime/priority.rs:60`, its call in `Shared::should_queue`, which `Link::receive_command` calls at `crates/runner-core/src/link/command.rs:204`. `crates/runner-protocol/src/turns.rs:127`, `McpServer`, with `args` at `:133` and `url` at `:140`. `crates/runner-agents/src/claude/launch.rs:206`, `mcp_config`, and `crates/runner-agents/src/codex/config.rs:163`, `server_config`. `crates/runner-agents/src/environment/mcp.rs:19`, `servers`, which adds the host entries. [The output filter](../../docs/secrets.md#the-output-filter), the masked values, and [Accepted risks](../../docs/secrets.md#accepted-risks), the accepted risk of short values. [Instructions, MCP servers, and the commit author](../../docs/turns-and-agents.md#instructions-mcp-servers-and-the-commit-author), the rule for `mcpServers`.
 - **Reason:** The behaviour predates the reviewed milestone, and masking `args` or `url` changes the list of masked values in `docs/secrets.md`, which the user decides.
 
 - **Terms:**
-  - **Output filter:** the runner code in `crates/runner-core/src/filter/` that replaces each copy of a registered value with `[redacted]` before it saves or sends text.
+  - **Output filter:** the runner code in `crates/runner-core/src/filter/` that replaces each copy of a registered value with `[redacted]` before it saves or sends text. A path or a branch name that a file operation needs keeps its real value, beside a masked display copy.
   - **Identity check:** `OutputFilter::identity`, which refuses an ID of a command that holds a registered value, because masking would change the ID.
   - **`SensitiveString`:** the protocol string type whose `Debug` output is `[redacted]`. It marks a wire value that can hold a credential.
 - **Background:**
@@ -18,16 +18,18 @@
   - Both drivers pass `args` and `url` unchanged into the MCP settings of the agent program.
   - At each agent start, the driver also adds the entries that `agents.mcp_entries` names from `agents.mcp_file`. Core never sees these entries, so the filter registers none of their values.
   - Since the user's choice of 2026-12-17, "The output filter" also says that the filter does not mask the logins of the runner user in a machine turn. "Accepted risks" of `docs/machine-login.md` records that risk. That rule covers the own environment and login of the runner user, not the MCP values of a `turn`.
-  - The filter keeps each value until the runner process ends. Each copy of a registered value becomes `[redacted]`, and the identity check refuses an ID that holds one.
+  - The filter keeps each value until the runner process ends. Each copy of a registered value becomes `[redacted]`, and the identity check refuses an ID that holds one. A path or a branch name that a file operation needs keeps its real value beside a masked display copy, as "Paths" of `docs/files-and-stats.md:42` to `:45` says. So a masked `url` or `args` value can still reach the events, the backend, and the state file in such a field.
 - **Problem:** The filter never registers a credential in an MCP URL, such as a key in its query or its path. It also skips a credential in a stdio argument, such as the value of `--api-key`. Agent output that repeats it, such as an MCP connection error, reaches events, logs, and the state file unmasked.
 - **Impact if no action:** A credential in `url` or `args` can reach the events, the logs, and the state file of the runner in clear text.
-- **Root question:** Which MCP values must the output filter mask, so that a credential in any field of an MCP server stays out of events and logs?
+- **Root question:** Which MCP values must the output filter mask, so that a credential in any field of an MCP server stays out of events and logs, apart from the real paths and branch names that file operations need?
 - **Options:**
   - **A.** Keep the behaviour, and document it. `docs/secrets.md` then says that the filter masks no `args` or `url` value, and that a backend passes MCP credentials in `env` or `headers`. Add the accepted risk. Effort: Small.
   - **B.** Register each `args` value and the `url` under the eight-scalar rule of `env` and `headers`, and update the list of masked values in [The output filter](../../docs/secrets.md#the-output-filter). Ordinary long arguments, such as a package name or a repository path, then become masked values until the runner process ends. Effort: Small.
   - **C.** Register the parts of the `url` that often carry credentials, under the eight-scalar rule: the user info, each path segment, and each query value. Document the rule of A for `args`. A credential in an argument then stays unmasked. Effort: Small.
   - **D.** Add an optional field to an MCP server entry that names its secret `args` entries and URL parts, and register only those values. This changes the `turn` command, and it gives the backend a new duty. Effort: Medium.
-- **Left out:** Registering only the arguments whose flag names look secret, such as `--token`, fails the goal, because a credential under another name stays unmasked. The options that the user answered on 30 November 2026 left out name matching for `env` and `headers` for the same reason.
+- **Left out:**
+  - Registering only the arguments whose flag names look secret, such as `--token`, fails the goal, because a credential under another name stays unmasked. The options that the user answered on 30 November 2026 left out name matching for `env` and `headers` for the same reason.
+  - A mask of each real path or branch name that holds a masked value. It breaks the "Paths" requirement of `docs/files-and-stats.md:42` to `:45`, so each option keeps that exception.
 - **Wider fix:** D. The backend then marks each secret, so no ordinary value becomes a masked value, and no credential depends on the field that holds it.
 - **Previous examples:** Commit `195eee3` added the eight-scalar rule for `env` and `headers` on 30 November 2026. [Accepted risks](../../docs/secrets.md#accepted-risks) accepts that a short approved-run secret also masks each unrelated copy of the same text.
 - **Related:**
@@ -36,7 +38,7 @@
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. `Sanitizer::accept` keeps an entry when a reply ends with the start of any registered value, at `crates/runner-core/src/filter/streaming.rs:42` to `:53`. B and C register more values, so that leak grows with them.
   - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same code. Each value that B or C registers can also fail the identity check of `Shared::screen_turn`, which the malformed path of that item runs.
   - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc. Options B, C, and D here add values to "The output filter" of `docs/secrets.md`, which option B of that item narrows. One doc edit can hold both answers.
-  - `plans/follow-ups/state-file-rule-names-credential-kinds.md`: work that waits for the answer here. Each of its options states the state file rule so that the rule accepts the gap of this item, so each needs the answer here. No option here makes the current rule true for every MCP value, because a short MCP `env` or `headers` value stays unmasked under each of them.
+  - `plans/follow-ups/state-file-rule-names-credential-kinds.md`: the same section, "The output filter" of `docs/secrets.md`. No option there waits for the answer here. Its option B lists the MCP values that the filter does not mask today. Each option here keeps that list true, but it can make the list wider than necessary, so the later of the two branches narrows it. No option here makes the current state file rule true, because a short MCP `env` or `headers` value stays unmasked under each of them.
   - `plans/follow-ups/masked-value-list-omits-two-sources.md`: the same list. That item adds the GitHub token and the agent process key to the list of masked values in `docs/secrets.md`, and options B, C, and D here add MCP values to it. The later of the two branches keeps the entries of the other.
   - `plans/follow-ups/masking-docs-confuse-sources-and-values.md`: the same section. Its option C moves the line that `:20` here restates to "Accepted risks" of `docs/secrets.md`, which option A here also edits. Options B and C here add sources of masked values, which change the case of its option A.
 - **Recommendation:** B. It applies the rule that the user chose for `env` and `headers` to each MCP string that the protocol types as sensitive. It has the same accepted cost: ordinary long values become masked. D best protects the codebase, because the backend then names each secret.

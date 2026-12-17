@@ -199,9 +199,34 @@ A machine turn is a Claude `turn` whose credential has the login kind
 
 ## Versions
 
+### Claude versions
+
+- With the setting on, the `hello` also offers Claude at a later version
+  than the named version, the version that the runner release names.
+  The offer gives the version that the program reports.
+- For a later version, `loginKinds` is empty. So a turn of a gateway login
+  kind fails with `agent_unavailable`, as [Turns](turns-and-agents.md#turns)
+  says. A machine turn and the status check run as on the named version.
+- A later version has a higher semantic-version precedence. A pre-release
+  of the named version, or a version that is not semantic, is not later.
+- Rejected alternative: only the named version. Reason: `claude` updates
+  itself by default, so it soon passes the named version.
+- Rejected alternative: an upper bound. Reason: a patch release can also
+  make a change, and a `claude` past the bound shows as missing.
+- Rejected alternative: a second `claude` of the named version. Reason: it
+  reads the data of a newer `claude`, and macOS can ask for keychain access.
+
+```json
+{"agent":"claude","version":"2.1.348","loginKinds":[],"machineLogin":{"loggedIn":true}}
+```
+
+### Protocol version
+
 - The machine login needs no new protocol version. The `hello` field is
   optional, and the capability is new, as [Versions](protocol.md#versions)
   allows.
+- An empty `loginKinds` needs no new protocol version either. Version 1
+  reads a list of any length, and the field stays present.
 - Rejected alternative: `machine` as a value of `loginKinds`. Reason: a
   reader of version 1 cannot read a login kind that it does not know. So
   that change needs version 2, and a receiver closes each connection of a
@@ -214,3 +239,12 @@ A machine turn is a Claude `turn` whose credential has the login kind
   environment of the runner. Reason: Claude then acts as it does in the
   terminal of that user.
 - The status gives the email address of the login to the backend.
+- A later `claude` can change a flag, a frame, or the answer of its status
+  check. A machine turn can then fail, or wait until the host stops it.
+  The check can report a signed-in `claude` as signed out. This lasts
+  until a runner release supports that version.
+- Accepted risk, decided on 2026-12-17: the output filter does not mask
+  the logins of the runner user in a machine turn, such as a key in its
+  environment or keychain. When the agent prints one, the runner saves it
+  in the state file and sends it to the backend unmasked. A backend on
+  another device makes the harm larger.

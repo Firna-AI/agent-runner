@@ -64,7 +64,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `streamId` | string | The stream of the state file. |
 | `processStartId` | string | A new random ID at each start of the runner process. Reconnects keep it. |
 | `release` | object | The `version`, `target`, and `features` of the running build. |
-| `agents` | array | Each usable agent, with `agent`, the program `version`, its `loginKinds`, and an optional [`machineLogin`](machine-login.md#the-status-in-hello). |
+| `agents` | array | Each usable agent, with `agent`, the program `version`, its `loginKinds`, and an optional [`machineLogin`](machine-login.md#the-status-in-hello). `loginKinds` is empty for an agent that only machine turns can use, as [Claude versions](machine-login.md#claude-versions) says. |
 | `roots` | array | The ID of each root. The repository comes first. |
 | `capabilities` | array | The capabilities that the runner offers. |
 | `extensions` | array | The extension names that the runner offers. |

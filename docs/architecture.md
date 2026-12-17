@@ -120,7 +120,9 @@ These rules hold at the boundaries:
   them only in memory.
 - The runner passes each event through the output filter before it saves
   or sends the event.
-- The state file never holds a token or a secret value.
+- The state file never holds a token or a secret value that the runner
+  got. In a machine turn, it can hold a login of the runner user that the
+  agent prints, as [Accepted risks](machine-login.md#accepted-risks) says.
 - A gateway that a backend serves connects to no address that
   [Upstream addresses](upstream-addresses.md) refuses. Reason: a backend
   can let its users name the upstream of a login.

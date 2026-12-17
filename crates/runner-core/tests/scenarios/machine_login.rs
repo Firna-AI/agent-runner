@@ -77,7 +77,9 @@ async fn machine_turn_when_logged_out_ends_no_login() {
 #[tokio::test]
 async fn machine_turn_runs_without_gateway_credentials() {
     let (scripted, mut starts) = ScriptedDriver::new();
-    let (services, mut revocations) = with_revoker(login_driver(true, scripted, None));
+    let driver = login_driver(true, scripted, None);
+    driver.offers.lock().unwrap()[0].login_kinds.clear();
+    let (services, mut revocations) = with_revoker(driver);
     let filter = services.filter.clone();
     let host = Host::configured(Arc::new(MemoryDisk::default()), services, |settings| {
         settings.agents.machine_login = true;

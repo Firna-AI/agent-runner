@@ -16,14 +16,17 @@ and Codex. Embed it in a runner that has the agent programs installed.
 
 `Driver::discover` reads the program paths from `runner_core::Settings`.
 It runs each configured program with `--version`. It offers the program
-in `hello` only when that version equals the pin. The public constants
-`CLAUDE_VERSION` and `CODEX_VERSION` hold the pins: Claude Code 2.1.318
-and Codex 0.170.0. A host program can log them, or check its installed
-programs against them. Set `agents.claude.path` and `agents.codex.path`
-to programs of these versions. Omit a path to disable that agent. The
-first runner root is the working directory. Private conversation data
-and temporary process files live beside the state file, in a directory
-with an `.agents` suffix.
+in `hello` when that version equals the pin. With `agents.machine_login`
+on, it also offers a later Claude version, for machine turns only. That
+offer gives the real version and no gateway login kinds, as
+[Claude versions](../../docs/machine-login.md#claude-versions) says. The
+public constants `CLAUDE_VERSION` and `CODEX_VERSION` hold the pins:
+Claude Code 2.1.318 and Codex 0.170.0. A host program can log them, or
+check its installed programs against them. Set `agents.claude.path` and
+`agents.codex.path` to programs of these versions. Omit a path to disable
+that agent. The first runner root is the working directory. Private
+conversation data and temporary process files live beside the state
+file, in a directory with an `.agents` suffix.
 
 The driver supplies each turn token through a private Claude profile, a
 Codex App Server API-key login, or a private Codex ChatGPT login file.
@@ -148,6 +151,9 @@ The process fixtures and the schema generator use Python 3.
    public pin, `CLAUDE_VERSION` or `CODEX_VERSION` in the driver, to that
    version. Set the same version in the `--version` output of the process
    fixtures under `tests/fixtures/` of this crate and of `runner-cli`.
+   The Claude pin is also the lowest version that a machine turn accepts.
+   The fixture `tests/fixtures/claude_machine_later.py` prints a later
+   version, `2.5.0`. Keep its version above the pin when the pin moves.
 2. For Claude, compare the candidate SDK declarations and stream-json
    implementation to the initialize, input, settings, and Stop-hook
    frames. Check UUID echoes, text block boundaries, and task notices.
@@ -177,7 +183,9 @@ cargo test --locked -p runner-agents --features live -- --ignored
 ### Key Code
 
 - [Driver](src/driver.rs) defines the public pins `CLAUDE_VERSION` and
-  `CODEX_VERSION`, checks them, and selects the program.
+  `CODEX_VERSION`, and selects the program.
+- [Program](src/program.rs) runs each program with `--version` and applies
+  the version rule.
 - [Agent processes](src/agent_processes.rs) defines `AgentProcesses`, the
   shared handle that `Driver::with_processes` takes, and its `force_stop`.
 - [Claude](src/claude/) handles stream-json and the Claude profile.

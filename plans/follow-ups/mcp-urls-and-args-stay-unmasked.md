@@ -17,6 +17,7 @@
   - `Shared::register_turn_secrets` registers the turn token and each qualifying `env` or `headers` value when the `turn` arrives. It skips `args` and `url`.
   - Both drivers pass `args` and `url` unchanged into the MCP settings of the agent program.
   - At each agent start, the driver also adds the entries that `agents.mcp_entries` names from `agents.mcp_file`. Core never sees these entries, so the filter registers none of their values.
+  - Since the user's choice of 2026-12-17, "The output filter" also says that the filter does not mask the logins of the runner user in a machine turn. "Accepted risks" of `docs/machine-login.md` records that risk. That rule covers the own environment and login of the runner user, not the MCP values of a `turn`.
   - The filter keeps each value until the runner process ends. Each copy of a registered value becomes `[redacted]`, and the identity check refuses an ID that holds one.
 - **Problem:** The filter never registers a credential in an MCP URL, such as a key in its query or its path. It also skips a credential in a stdio argument, such as the value of `--api-key`. Agent output that repeats it, such as an MCP connection error, reaches events, logs, and the state file unmasked.
 - **Impact if no action:** A credential in `url` or `args` can reach the events, the logs, and the state file of the runner in clear text.
@@ -34,7 +35,6 @@
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: same code. B and C register more values, and the work of the matcher of that item grows with each registered value.
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. `Sanitizer::accept` keeps an entry when a reply ends with the start of any registered value, at `crates/runner-core/src/filter/streaming.rs:42` to `:53`. B and C register more values, so that leak grows with them.
   - `plans/follow-ups/malformed-turn-drops-its-message-id.md`: same code. Each value that B or C registers can also fail the identity check of `Shared::screen_turn`, which the malformed path of that item runs.
-  - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same class and the same code. Both items cover values that the filter does not register. The options of both items add values to the list of masked values in "The output filter" of `docs/secrets.md`. One doc edit can hold both answers.
   - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same doc. Options B, C, and D here add values to "The output filter" of `docs/secrets.md`, which option B of that item narrows. One doc edit can hold both answers.
 - **Recommendation:** B. It applies the rule that the user chose for `env` and `headers` to each MCP string that the protocol types as sensitive. It has the same accepted cost: ordinary long values become masked. D best protects the codebase, because the backend then names each secret.
 - **Action:** ask the user, because B masks `args` and `url`, and the user's choice of 30 November 2026 covered only `env` and `headers`.

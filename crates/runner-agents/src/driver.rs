@@ -11,11 +11,12 @@ use runner_core::{AgentDriver, AgentError, AgentSession, AgentStart, Settings, a
 
 use crate::agent_processes::AgentProcesses;
 use crate::machine_login::Status;
-use crate::program::Program;
+use crate::program::{Program, Versions};
 use crate::storage::Storage;
 use crate::{claude, codex};
 
-/// The Claude version the driver checks with `--version` and offers in `hello`.
+/// The Claude pin supports every login kind. With machine login on, the driver
+/// also offers later versions for machine turns only.
 pub const CLAUDE_VERSION: &str = "2.1.318";
 
 /// The Codex version the driver checks with `--version` and offers in `hello`.
@@ -40,16 +41,23 @@ impl Driver {
             .ok_or(AgentError::Failed)?
             .path
             .clone();
+        let claude_versions = if settings.agents.machine_login {
+            Versions::PinOrLater
+        } else {
+            Versions::Pin
+        };
         let (claude, codex) = tokio::join!(
             Program::probe(
                 Agent::Claude,
                 settings.agents.claude.path.as_ref(),
-                CLAUDE_VERSION
+                CLAUDE_VERSION,
+                claude_versions,
             ),
             Program::probe(
                 Agent::Codex,
                 settings.agents.codex.path.as_ref(),
-                CODEX_VERSION
+                CODEX_VERSION,
+                Versions::Pin,
             ),
         );
         let enabled = claude.is_some() || codex.is_some();
@@ -86,11 +94,11 @@ impl AgentDriver for Driver {
         self.claude
             .iter()
             .map(|program| {
-                let mut offer = program.offer();
+                let mut offer = program.offer().clone();
                 offer.machine_login = self.machine_login.as_ref().map(Status::current);
                 offer
             })
-            .chain(self.codex.iter().map(Program::offer))
+            .chain(self.codex.iter().map(|program| program.offer().clone()))
             .collect()
     }
 
@@ -114,13 +122,21 @@ impl AgentDriver for Driver {
             return Err(AgentError::Failed);
         }
         let storage = self.storage.clone().ok_or(AgentError::Unavailable)?;
+        let program = match request.choice.agent {
+            Agent::Claude => self.claude.as_ref(),
+            Agent::Codex => self.codex.as_ref(),
+        }
+        .ok_or(AgentError::Unavailable)?;
+        if let TurnCredential::Gateway(gateway) = &request.credential
+            && !program.offer().login_kinds.contains(&gateway.login_kind)
+        {
+            return Err(AgentError::Unavailable);
+        }
         match request.choice.agent {
             Agent::Claude => {
-                let program = self.claude.as_ref().ok_or(AgentError::Unavailable)?;
                 claude::start(program, &self.directory, storage, &self.processes, request).await
             }
             Agent::Codex => {
-                let program = self.codex.as_ref().ok_or(AgentError::Unavailable)?;
                 codex::start(program, &self.directory, storage, &self.processes, request).await
             }
         }

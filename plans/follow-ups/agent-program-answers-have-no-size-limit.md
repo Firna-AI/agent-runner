@@ -3,7 +3,7 @@
 - **Severity:** Low. **Likelihood:** Rare. **Effort:** Small. **Confidence:** High. **Harder later:** No.
 - **Kind:** Needs decision.
 - **Added:** 2026-12-16, from branch `calummoore/local-mode-runner-machine-login-turn-3lpf`, from the check of item 18 of its review.
-- **Location:** `crates/runner-agents/src/program.rs:25` to `:36`, where `Program::probe` runs `--version` with `.output()` at `:32` under `timeout(Duration::from_secs(5), ...)`. `crates/runner-agents/src/machine_login.rs:79` to `:92`, where `read_status` runs `claude auth status --json` with `.spawn()` and `.wait_with_output()` at `:90`, under the 10-second limit of `check` at `:57` to `:63`. [The status check](../../docs/machine-login.md#the-status-check). [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes).
+- **Location:** `crates/runner-agents/src/program.rs:45` to `:56`, where `Program::probe` runs `--version` with `.output()` at `:52` under `timeout(Duration::from_secs(5), ...)`. `crates/runner-agents/src/machine_login.rs:79` to `:92`, where `read_status` runs `claude auth status --json` with `.spawn()` and `.wait_with_output()` at `:90`, under the 10-second limit of `check` at `:57` to `:63`. [The status check](../../docs/machine-login.md#the-status-check). [Agent programs and processes](../../docs/turns-and-agents.md#agent-programs-and-processes).
 - **Reason:** Only an agent program that writes a very large answer meets this Low, rare bug, and its fix does not get harder after the merge.
 
 - **Terms:**
@@ -13,7 +13,7 @@
   - The version probe reads the whole standard output of the program into memory with the Tokio call `Command::output`. It has a time limit of 5 seconds and no size limit. The code is on `origin/main`.
   - The status check reads the whole standard output of `claude auth status --json` into memory with `Child::wait_with_output`. It has a time limit of 10 seconds and no size limit. The branch of the machine login added it.
   - A normal answer is small. The status answer is one small JSON object.
-  - The version probe of Claude takes the first word of the output, such as `2.1.318`. The probe of Codex takes all the trimmed text after `codex-cli `. The code is at `crates/runner-agents/src/program.rs:38` to `:41`.
+  - The version probe of Claude takes the first word of the output, such as `2.1.318`. The probe of Codex takes all the trimmed text after `codex-cli `. The code is at `crates/runner-agents/src/program.rs:58` to `:61`.
   - Each transport of the runner takes messages of up to 8 MiB, as `docs/protocol.md` says. The probe and the check have no such limit.
   - The program is the program that the runner user configures with `agents.claude.path` or `agents.codex.path`. A machine turn runs the own `claude` of the runner user, which can be a wrapper.
   - No protocol doc gives a size limit for these answers. "The status check" of `docs/machine-login.md` lists the failures of a check. They are an unreadable `agents.env_file`, no start, no answer in 10 seconds, no JSON object, and no boolean `loggedIn`.
@@ -35,7 +35,6 @@
   - `plans/follow-ups/login-check-leaves-helper-processes.md`: the same code. Its option D changes how the probe and the check start and read. The read limit of B here goes into that read.
   - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `read_status` at `crates/runner-agents/src/machine_login.rs:70` to `:94`, and `Program::probe`. Its option F makes one registered start for each run of an agent program. The read limit of B here can go into that start.
   - `plans/follow-ups/agent-probe-hides-why-it-drops-a-program.md`: the same code, `Program::probe`. B here adds a new cause for a dropped program: an answer over the limit. Option A of that item logs each cause, so it must log this one too.
-  - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: the same code, `Program::probe`. Its options change the version check of the probe. Its option E runs the probe at each `login.check`, and B here must also limit that run.
   - `plans/follow-ups/long-docs-pass-the-length-target.md`: the same file. Its option A moves "Agent programs and processes" of `docs/turns-and-agents.md`. This item links that section, and B here records the limit in it. The later of the two branches updates the other.
   - `plans/follow-ups/codex-fixture-discovery-flakes.md`: the same code and test code. That item lists the causes for which `Program::probe` drops a program: a spawn error, a timeout, or a wrong version. B here adds one more cause, an answer over the limit. The test of B needs an agent program that writes a large answer. Make it a checked-in script that runs in place, not a program that the `fixture` helper of that item writes.
   - `plans/follow-ups/codex-child-buffer-keeps-each-notification.md`: the same cause. In both items, the memory of the runner grows with the output of an agent program. The fixes do not conflict.

@@ -231,9 +231,10 @@ after a stop. When the host ignores `SIGCHLD`, the version probe of an
 agent program can fail, so the runner does not offer that agent. An
 approved secret run can fail for the same reason.
 
-The runner offers an agent only when its program has the pinned version.
-`runner_agents::CLAUDE_VERSION` and `runner_agents::CODEX_VERSION` give
-the pins, so a host can log them.
+The runner offers an agent when its program has the pinned version. With
+`agents.machine_login` on, it also offers a later Claude, for machine
+turns only. `runner_agents::CLAUDE_VERSION` and
+`runner_agents::CODEX_VERSION` give the pins, so a host can log them.
 
 Each agent process starts the helpers with the host's executable and the
 helper arguments. The hidden subcommand calls the two helper functions

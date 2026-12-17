@@ -19,6 +19,7 @@
   - The `hello` and the reply both read the status through the runtime adapter `MachineLoginDriver`, at `crates/runner-core/src/runtime/driver.rs:33`. The runtime wraps the driver of the host in it once.
   - On a WebSocket or a Unix socket, each reconnect `hello` sends the same status again, with no filter.
   - "Accepted risks" of `docs/machine-login.md` says that the status gives the email address of the login to the backend.
+  - Since the user's choice of 2026-12-17, "The output filter" of `docs/secrets.md` says that the filter does not mask the logins of the runner user in a machine turn. "Accepted risks" of `docs/machine-login.md` records that risk. So the filter holds no such login that a status string could repeat.
 - **Problem:** `Engine::login_check` sends the reply through `Engine::connection_reply`, and neither passes the status strings through the output filter. The other reply jobs mask their own fields before they send. So a status string that equals a masked value goes out in clear text. An example is an MCP `env` value that holds the runner user's email address.
 - **Impact if no action:** The reply breaks the filter requirement for one reply type. The chance that a status string equals a masked value is small.
 - **Root question:** Must the login status pass the output filter in each message that carries it, the `hello` and `login.check.result`?
@@ -36,7 +37,6 @@
 - **Wider fix:** F. E leaves the `hello` outside the mask step. E and F prevent the class only when each arm destructures its type with no rest pattern.
 - **Previous examples:** None found.
 - **Related:**
-  - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same doc. Both items change "The output filter" of `docs/secrets.md`. One doc edit can hold both answers. Under option B here, a login value that that item masks would go out unmasked if `claude` writes it into a status string.
   - `plans/follow-ups/file-diffs-repeat-redaction-span-logic.md`: the same file, `crates/runner-core/src/runtime/file_commands.rs`. Option E here moves the masks of the file replies into one mask function. That item rewrites the masks of the file diff reply. The later of the two branches moves the mask of the other.
   - `plans/follow-ups/login-status-check-escapes-force-stop.md`: the same code, `crates/runner-core/src/runtime/login_check.rs`. Its option D changes what `login.check.result` carries after a force stop. Options A and D here filter the same reply, so one branch can hold both changes.
   - `plans/follow-ups/mcp-urls-and-args-stay-unmasked.md`: the same doc. Its options add values to "The output filter" of `docs/secrets.md`, which option B here narrows. One doc edit can hold both answers.

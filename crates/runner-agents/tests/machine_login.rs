@@ -2,6 +2,8 @@
 
 #[path = "machine_login/closed_input.rs"]
 mod closed_input;
+#[path = "machine_login/versions.rs"]
+mod versions;
 
 #[expect(
     dead_code,

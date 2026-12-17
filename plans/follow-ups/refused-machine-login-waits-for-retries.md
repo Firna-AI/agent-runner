@@ -20,6 +20,7 @@
   - The local server logged 11 requests. They came at 0, 0.6, 1.8, 3.8, 8.8, 17.4, 35.7, 70.3, 108.8, 148.5, and 183.4 seconds after the first one.
   - Claude writes the `api_retry` frame of attempt 3 after the third refused request, at 1.8 seconds.
   - With `CLAUDE_CODE_MAX_RETRIES=0` in the environment, the final frames come at once. A smoke run of the runner with that setting ended the machine turn with `no_login` after 1.6 seconds.
+  - Since the user's choice of 2026-12-17, with `agents.machine_login` on, a machine turn runs a `claude` at or above the pin, 2.1.318. "Claude versions" of `docs/machine-login.md` states that rule. The measurement above covers 2.1.318 only, so the retries of a later version can differ.
   - The shared session keeps the final error of the driver, at `crates/runner-agents/src/session.rs:130` and `:146`. A request whose reply never comes gets that error, at `:175` to `:182`.
   - In a machine turn, a message, an `interrupt`, or a settings change that meets a closed `claude` input waits for the final result. So the turn ends with `no_login`.
   - `Pipe::send` at `crates/runner-agents/src/process.rs:84` reports a write to a closed input as `SendError::BrokenPipe`.
@@ -42,13 +43,13 @@
 - **Wider fix:** D. It shows each retry of every error kind to the host, so no silent retry hides the state of a turn.
 - **Previous examples:** None found.
 - **Related:**
-  - `plans/follow-ups/claude-version-pin-hides-newer-machine-claude.md`: the same version. Its options B to E let machine turns run `claude` versions other than the pin. The measurement here covers 2.1.318 only, so the retries of another version can differ.
   - `plans/follow-ups/claude-resume-can-cross-login-kinds.md`: the same file, `crates/runner-agents/src/claude/events.rs`, which has 292 lines. B and F here add code to that file, and that item cites it.
   - `plans/follow-ups/request-error-hides-agent-turn-end.md`: the same code. Under A here, the user of the desktop app waits about three minutes with no output. So a queued message at the login error is likely. The machine-turn fix that that item describes covers that message. Options B and F here end the turn at an `api_retry` frame while `claude` still runs. A refused key then causes no failed write.
+  - `plans/follow-ups/login-status-reader-accepts-json-arrays.md`: the same code, the Claude frames. B and F here add a variant to `System` in `crates/runner-agents/src/claude/wire.rs`. Option D of that item reads each Claude frame through a new decoder, so the new variant must decode through it too. The fixes do not conflict.
 - **Recommendation:** F. It ends the turn within seconds, and it gives a token refresh two retries to pass. D best protects the codebase. Reasons:
   - The `claude` 2.1.348 program file holds the names `handleOAuth401Error`, `didRefreshFor401`, and `CLAUDE_CODE_OAUTH_401_WAIT_MS`. So `claude` recovers some 401 answers of a `claude.ai` login.
   - No measurement shows whether such a recovery first sends an `api_retry` frame. If it does, B ends a turn that would succeed, and a signed-in user of the desktop app sees the signed-out notice. C has the same risk.
-  - One measurement with a refused `claude.ai` token can confirm the count of F. Do it before the change.
+  - One measurement with a refused `claude.ai` token can confirm the count of F. Do it before the change. Measure the pin, 2.1.318, and the newest `claude` of that day, because machine turns also run later versions since 2026-12-17.
   - Nobody has made a refused `claude.ai` token yet. The work starts with a way to make one. For example, sign in, then sign out of all sessions on the account page of claude.ai.
   - B and F add a variant to `System` and a check in `crates/runner-agents/src/claude/events.rs`. Keep that file at 300 lines or fewer, or move the new check to its own module.
 - **Action:** decide after merge, because the options trade a faster end against a turn that a retry could save, with no clearly best option until a measurement with a real `claude.ai` login.

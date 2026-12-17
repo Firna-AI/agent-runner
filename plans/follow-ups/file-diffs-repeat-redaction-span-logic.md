@@ -3,7 +3,7 @@
 - **Severity:** Low. **Effort:** Medium. **Confidence:** High. **Harder later:** No.
 - **Kind:** Fix after merge.
 - **Added:** 2026-11-28, from branch `calummoore/rust-agent-runner-normalization-93nr`, review finding 544 of round 4, option B. The round 4 check confirmed it, kept B, and linked it to `plans/follow-ups/streaming-filter-rescans-held-text.md`.
-- **Location:** `crates/runner-core/src/filter/text.rs:142`, `match_ranges`, with its loop over each character at `:151`. `crates/runner-core/src/filter/text.rs:176`, `filter`, with its loop at `:198`. `crates/runner-core/src/filter/text.rs:5`, `MARKER`. `crates/runner-core/src/filter/mod.rs:62`, `OutputFilter::match_ranges`. `crates/runner-core/src/file_service.rs:286`, `mask_ranges`, with its own marker at `:295`. `crates/runner-core/src/runtime/file_commands.rs:211` to `:220`, the masking of a file diff reply, with `patch_ranges` at `:247`. `crates/runner-core/src/filter/chunks.rs:18`, `Chunks::push`, which `crates/runner-core/src/secrets/capture.rs:38` uses.
+- **Location:** `crates/runner-core/src/filter/text.rs:142`, `match_ranges`, with its loop over each character at `:151`. `crates/runner-core/src/filter/text.rs:176`, `filter`, with its loop at `:198`. `crates/runner-core/src/filter/text.rs:5`, `MARKER`. `crates/runner-core/src/filter/mod.rs:64`, `OutputFilter::match_ranges`. `crates/runner-core/src/file_service.rs:286`, `mask_ranges`, with its own marker at `:295`. `crates/runner-core/src/runtime/file_commands.rs:211` to `:220`, the masking of a file diff reply, with `patch_ranges` at `:247`. `crates/runner-core/src/filter/chunks.rs:18`, `Chunks::push`, which `crates/runner-core/src/secrets/capture.rs:38` uses.
 - **Reason:** Both paths mask the same values today, and one scanner also changes the streaming filter outside the file diff path.
 
 - **Terms:**
@@ -29,6 +29,5 @@
   - `plans/follow-ups/streaming-filter-rescans-held-text.md`: shared wider fix. Option B there builds one incremental matcher for complete fields and streamed text. The scanner of B here is that matcher with spans as its output, so one branch can do both.
   - `plans/follow-ups/released-only-filter-entries-never-removed.md`: same code. The held text and the released suffixes that the scanner of B returns are the `Held` entries of that item.
   - `plans/follow-ups/login-check-reply-skips-the-output-filter.md`: the same file, `crates/runner-core/src/runtime/file_commands.rs`. Option E of that item moves the masks of the file replies into one mask function on the send path of each reply. The later of the two branches moves the mask of the other.
-  - `plans/follow-ups/machine-turn-output-can-carry-reader-logins.md`: the same code. Its option E needs a format rule in each filter path. Option B here merges those paths into one scanner, so E then adds the rule in one place.
 - **Recommendation:** B. It shares the rules and keeps the different rendering needs.
 - **Action:** fix after merge, apply B, because it also changes streaming redaction outside the file diff path.

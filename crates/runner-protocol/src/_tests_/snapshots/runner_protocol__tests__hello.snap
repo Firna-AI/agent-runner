@@ -25,7 +25,8 @@ expression: wire
     "contextFolder",
     "ports",
     "skills",
-    "update"
+    "update",
+    "messageNotices"
   ],
   "extensions": [
     "acme"

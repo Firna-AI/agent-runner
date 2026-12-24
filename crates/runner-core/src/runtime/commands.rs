@@ -98,16 +98,10 @@ impl Engine {
                 return self.file_message(command, files, id).await;
             }
             BuiltinCommand::Notice(mut command) => {
-                if !command.notices.is_empty() {
-                    command.notices = self
-                        .shared
-                        .journal
-                        .inspect(|state| state.unread_notices(&command.thread_id, command.notices))
-                        .await;
-                }
-                command
-                    .notices
-                    .retain(|note| filter.identity(note.id.as_str()).is_ok());
+                command.notices = self
+                    .shared
+                    .new_notices(&command.thread_id, command.notices)
+                    .await;
                 return self
                     .steer(
                         TurnContext {

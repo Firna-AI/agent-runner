@@ -248,6 +248,7 @@ fn message(turn: &TurnCommand, command: &str, id: &MessageId) -> BuiltinCommand 
             text: "Answer this".into(),
         },
         attachments: None,
+        notices: None,
     })
 }
 

@@ -66,6 +66,7 @@ async fn a_tool_result_reaches_the_agent_at_zero_command_budget() {
                     text: "Deferred input".to_owned(),
                 },
                 attachments: None,
+                notices: None,
             }),
         )
         .await;

@@ -163,6 +163,11 @@ async fn send(connection: &Connection, command: Command) -> Result<(), Error> {
                 notices.retain(|note| !read_notice_ids.contains(&note.id));
             }
         }
+        Message::Command(Command::Builtin(BuiltinCommand::Message(command))) => {
+            if let Some(notices) = &mut command.notices {
+                notices.retain(|note| !read_notice_ids.contains(&note.id));
+            }
+        }
         Message::Command(Command::Builtin(BuiltinCommand::Notice(notice))) => {
             notice
                 .notices
@@ -248,7 +253,11 @@ fn thread_target(command: &BuiltinCommand) -> Option<ThreadCommand> {
             command.notices.as_deref().unwrap_or_default(),
         ),
         BuiltinCommand::Stop(command) => (&command.thread_id, Some(&command.turn_id), &[][..]),
-        BuiltinCommand::Message(command) => (&command.thread_id, None, &[][..]),
+        BuiltinCommand::Message(command) => (
+            &command.thread_id,
+            None,
+            command.notices.as_deref().unwrap_or_default(),
+        ),
         BuiltinCommand::Interrupt(command) => (&command.thread_id, None, &[][..]),
         BuiltinCommand::Settings(command) => (&command.thread_id, None, &[][..]),
         BuiltinCommand::Notice(command) => (&command.thread_id, None, command.notices.as_slice()),
@@ -268,6 +277,14 @@ fn required_capability(command: &BuiltinCommand) -> Option<KnownCapability> {
         BuiltinCommand::AttachmentPut(_) => Some(KnownCapability::Attachments),
         BuiltinCommand::SkillRead(_) => Some(KnownCapability::Skills),
         BuiltinCommand::UpdateCheck(_) => Some(KnownCapability::Update),
+        BuiltinCommand::Message(command)
+            if command
+                .notices
+                .as_ref()
+                .is_some_and(|notices| !notices.is_empty()) =>
+        {
+            Some(KnownCapability::MessageNotices)
+        }
         BuiltinCommand::ReportRefresh(command) => match command.report {
             RefreshReport::Ports => Some(KnownCapability::Ports),
             RefreshReport::Skills => Some(KnownCapability::Skills),

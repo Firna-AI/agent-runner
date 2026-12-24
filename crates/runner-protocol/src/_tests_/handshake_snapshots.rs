@@ -20,7 +20,7 @@ message_snapshot!(
             {"agent": "codex", "version": "0.140.0", "loginKinds": ["api-key"]}
         ],
         "roots": ["repo", "notes"],
-        "capabilities": ["attachments", "contextFolder", "ports", "skills", "update"],
+        "capabilities": ["attachments", "contextFolder", "ports", "skills", "update", "messageNotices"],
         "extensions": ["acme"]
     })
 );

@@ -74,6 +74,7 @@ fn message(turn: &TurnCommand, id: &str) -> BuiltinCommand {
             text: "one more message".into(),
         },
         attachments: None,
+        notices: None,
     })
 }
 

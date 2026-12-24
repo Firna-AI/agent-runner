@@ -284,7 +284,10 @@ async fn embedded_runner_advertises_the_host_release_and_passes_welcome_to_its_u
         assert_eq!(hello.release, release);
         assert_eq!(
             hello.capabilities,
-            [Capability::Known(KnownCapability::Update)]
+            [
+                Capability::Known(KnownCapability::Update),
+                Capability::Known(KnownCapability::MessageNotices),
+            ]
         );
         welcome_and_wait_ready(&*transport, &hello, accepted.to_vec()).await;
         assert_eq!(*updater.0.lock().unwrap(), [accepted.to_vec()]);

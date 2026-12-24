@@ -29,7 +29,7 @@ commands and the events, and the limits.
 The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
 `credential`. It can also hold `attachments`, `instructions`,
 `commitAuthor`, `mcpServers`, and `notices`. The `message` command holds
-`threadId`, `turnId`, `message`, and optional `attachments`.
+`threadId`, `turnId`, `message`, and optional `attachments` and `notices`.
 
 - `choice` holds `agent`, `model`, `effort`, and `fast`. `agent` is
   `claude` or `codex`. `model` is a model name of the agent. `effort` is
@@ -123,6 +123,13 @@ The `turn` command holds `threadId`, `turnId`, `choice`, `message`, and
   See [Command budget](protocol.md#command-budget).
 - The `notices` of a `turn` reach the agent in the prompt of its message,
   after the message.
+- The `notices` of a `message` reach the agent in the same input as that
+  message, after the message. So a note that belongs to a message cannot
+  arrive after it. The backend sends `notices` in a `message` only when the
+  `welcome` accepts the `messageNotices` capability. The receiver refuses
+  such a `message` otherwise.
+- A `message` with notes spends an ordinary slot, as a `turn` with notes
+  does.
 - The agent gets the notes of a thread in the order of the backend.
 - The runner sends `notice.read` with the ID of each note that the agent
   took in, before the end of its turn. It suppresses retries through the

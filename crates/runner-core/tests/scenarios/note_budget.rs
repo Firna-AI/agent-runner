@@ -178,6 +178,7 @@ async fn held_notes_leave_room_for_user_input_and_other_turns() {
         turn_id: first.turn_id.clone(),
         message: message.clone(),
         attachments: None,
+        notices: None,
     }));
     assert_eq!(
         pin!(sender.send(input)).poll(&mut Context::from_waker(Waker::noop())),

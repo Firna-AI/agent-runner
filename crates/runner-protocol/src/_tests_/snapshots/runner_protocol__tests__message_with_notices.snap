@@ -1,0 +1,20 @@
+---
+source: crates/runner-protocol/src/_tests_/mod.rs
+expression: wire
+---
+{
+  "commandId": "cmd-5",
+  "message": {
+    "id": "msg-5",
+    "text": "Make this bigger."
+  },
+  "notices": [
+    {
+      "id": "context-msg-5",
+      "text": "The member selected button.hero-action."
+    }
+  ],
+  "threadId": "thr-1",
+  "turnId": "turn-3",
+  "type": "message"
+}

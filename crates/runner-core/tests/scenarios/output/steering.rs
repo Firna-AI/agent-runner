@@ -54,6 +54,7 @@ async fn interrupt_resumes_waiting_inputs_in_order_and_stops_once_the_queue_is_e
             text: "Second input".to_owned(),
         },
         attachments: None,
+        notices: None,
     };
     send(&backend, BuiltinCommand::Message(input.clone())).await;
     assert!(
@@ -147,6 +148,7 @@ async fn interrupt_keeps_driver_queued_messages_until_each_reply_completes() {
                 turn_id: command.turn_id.clone(),
                 message: message.clone(),
                 attachments: None,
+                notices: None,
             }),
         )
         .await;

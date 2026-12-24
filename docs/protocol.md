@@ -127,6 +127,7 @@ answers with `welcome`. The runner takes commands only after `welcome`.
 | `ports` | `ports.enabled`, on Linux | `ports.updated` |
 | `skills` | `skills.enabled` | `skills.updated`, `skill.read`, and the Codex skill input |
 | `update` | `update.enabled`, on Linux | `update.check` |
+| `messageNotices` | None | `notices` in `message` |
 
 - The runner offers a capability only when its gate is on.
 - The runner sends the events of a capability only when the `welcome`
@@ -235,7 +236,7 @@ is confirmed. The backend owns retries after it stores the end, as
 | Command | Fields | Effect |
 | --- | --- | --- |
 | `turn` | `threadId`, `turnId`, `choice`, `message`, `credential`, and optional `attachments`, `instructions`, `commitAuthor`, `mcpServers`, `notices` | Starts a turn. |
-| `message` | `threadId`, `turnId`, `message`, optional `attachments` | Adds a message to the running turn. |
+| `message` | `threadId`, `turnId`, `message`, optional `attachments` and `notices` | Adds a message to the running turn. |
 | `interrupt` | `threadId`, `turnId` | Ends the current reply of the agent. |
 | `stop` | `threadId`, `turnId` | Ends the turn as stopped. |
 | `settings` | `threadId`, `choice` | Changes the choice of the running turn. |

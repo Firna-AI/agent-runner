@@ -62,6 +62,15 @@ message_snapshot!(
 );
 
 message_snapshot!(
+    message_with_notices,
+    json!({
+        "type": "message", "commandId": "cmd-5", "threadId": "thr-1", "turnId": "turn-3",
+        "message": {"id": "msg-5", "text": "Make this bigger."},
+        "notices": [{"id": "context-msg-5", "text": "The member selected button.hero-action."}]
+    })
+);
+
+message_snapshot!(
     interrupt,
     json!({
         "type": "interrupt", "commandId": "cmd-4", "threadId": "thr-1", "turnId": "turn-3"

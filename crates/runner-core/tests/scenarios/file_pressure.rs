@@ -104,6 +104,7 @@ async fn an_orphan_message_does_not_hold_a_stop_behind_attachment_io() {
             turn_id: target.turn_id.clone(),
             message: target.message.clone(),
             attachments: Some(vec![AttachmentId::new("file").unwrap()]),
+            notices: None,
         }),
     )
     .await;

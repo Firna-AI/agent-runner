@@ -213,7 +213,7 @@ impl Shared {
                     self.settings.files.context_folder
                         || self.settings.files.attachments_dir.is_some()
                 }
-                KnownCapability::Update => false,
+                KnownCapability::Update | KnownCapability::MessageNotices => false,
             };
             if enabled && !capabilities.contains(&Capability::Known(capability)) {
                 capabilities.push(Capability::Known(capability));
@@ -222,6 +222,7 @@ impl Shared {
         if self.update.enabled {
             capabilities.push(Capability::Known(KnownCapability::Update));
         }
+        capabilities.push(Capability::Known(KnownCapability::MessageNotices));
         Ok(Hello {
             protocol_version: PROTOCOL_VERSION,
             runner_id: self.settings.runner.id.clone(),

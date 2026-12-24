@@ -204,6 +204,9 @@ pub struct MessageCommand {
     /// Complete attached files, in order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<AttachmentId>>,
+    /// App notes given with the message. Capability `messageNotices`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices: Option<Vec<Notice>>,
 }
 
 /// Control a specific turn.

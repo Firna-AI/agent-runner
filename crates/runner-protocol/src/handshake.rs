@@ -43,6 +43,8 @@ pub enum KnownCapability {
     Skills,
     /// The runner accepts on-demand update checks.
     Update,
+    /// The runner takes app notes in a `message` command.
+    MessageNotices,
 }
 
 /// An offered or accepted capability name.

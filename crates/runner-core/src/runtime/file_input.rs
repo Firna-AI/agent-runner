@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use runner_protocol::files::AttachmentPut;
 use runner_protocol::handshake::KnownCapability;
-use runner_protocol::ids::{AttachmentId, CommandId, MessageId};
+use runner_protocol::ids::{AttachmentId, CommandId, MessageId, ThreadId};
 use runner_protocol::turn_events::TurnContext;
-use runner_protocol::turns::{Agent, MessageCommand};
+use runner_protocol::turns::{Agent, MessageCommand, Notice};
 use tokio::sync::watch;
 
 use crate::agent::{AgentInput, AgentStart};
@@ -88,9 +88,11 @@ impl Engine {
         let work = if missing_attachments(command.attachments.as_deref(), &files.attachments) {
             Steering::AttachmentMissing(command.message.id)
         } else {
+            let notices = command.notices.unwrap_or_default();
             Steering::Input(AgentInput {
                 message: Some(command.message),
                 attachments: files.attachments.unwrap_or_default(),
+                notices: self.shared.new_notices(&command.thread_id, notices).await,
                 ..Default::default()
             })
         };
@@ -118,6 +120,20 @@ impl Engine {
 }
 
 impl Shared {
+    /// The notes of a command that the thread has not read, with a valid ID.
+    pub(super) async fn new_notices(&self, thread: &ThreadId, notices: Vec<Notice>) -> Vec<Notice> {
+        if notices.is_empty() {
+            return notices;
+        }
+        let mut notices = self
+            .journal
+            .inspect(|state| state.unread_notices(thread, notices))
+            .await;
+        let filter = &self.services.filter;
+        notices.retain(|note| filter.identity(note.id.as_str()).is_ok());
+        notices
+    }
+
     pub(super) async fn turn_started(&self, turn: &TurnContext) -> bool {
         self.journal
             .inspect(|state| {

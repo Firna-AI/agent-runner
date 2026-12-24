@@ -100,6 +100,7 @@ async fn begin() -> (Host, Receiver, AgentPeer, Arc<HeldAttachment>, TurnCommand
                 text: "Read the attached file.".into(),
             },
             attachments: Some(vec![AttachmentId::new("notes").unwrap()]),
+            notices: None,
         }),
     )
     .await;

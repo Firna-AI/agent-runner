@@ -1,5 +1,7 @@
 //! Command preparation and transport ordering under controlled waits.
 
+#[path = "connection_message_notes.rs"]
+mod message_notes;
 #[path = "connection_stop_slots.rs"]
 mod stop_slots;
 
@@ -227,6 +229,7 @@ fn message(thread: &str, id: &str) -> Command {
             text: "A message".into(),
         },
         attachments: None,
+        notices: None,
     }))
 }
 
